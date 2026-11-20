@@ -158,3 +158,68 @@ eval/runs/<date>-<stage>/
 ```
 
 The report is the artifact. If a number cannot be reproduced from the report, it does not exist.
+
+## Role quality harness
+
+Every renderer change is measured against one harness: `scripts/eval_quality.py`.
+It renders every role × seed in isolation (no texture, no bed) and scores each
+clip with model-free metrics plus, optionally, three learned judges. The
+metrics live in `src/orb/eval/quality.py` (pure NumPy/SciPy, no torch at import
+time); the judges import torch/transformers lazily so the harness runs on a
+numpy-only box with `--judges none`.
+
+### Metrics
+
+| metric | meaning |
+|---|---|
+| `ringing_frac` | fraction of energy in narrow spectral lines that persist > 300 ms (the "clanky" detector). A bell rings; a noisy role that rings is a bug. Tonal roles are flagged `tonal`. |
+| `n_lines` | number of persistent spectral lines. |
+| `max_prominence_db` | the most prominent line, dB above its ±1/3-octave neighbourhood. |
+| `above_6k` / `above_12k` | fraction of energy above 6 kHz / 12 kHz (fizz / brightness). |
+| `rolloff_95` | frequency below which 95% of the energy lies. |
+| `lufs` | BS.1770-4 integrated loudness (K-weighting + gating). |
+| `true_peak_dbtp` | true peak, 4× oversampled, in dBTP. |
+| `onset_ms` | first sample above −60 dB re peak, minus the scheduled event time, in ms. |
+| `dc` | DC offset. |
+| `n_clicks` | count of sample-to-sample jumps > 10× the local RMS of the derivative. |
+| `ast` | max AudioSet label probability over the role's labels (MIT AST). |
+| `clap_rank` | rank of the correct role text among all role texts (1 = best; laion CLAP). |
+| `esc_sim` | CLAP cosine similarity to the centroid of the matching ESC-50 class. |
+
+### Running
+
+```bash
+# model-free only (no torch, no weights) — the fast smoke test
+python scripts/eval_quality.py --roles thunder,keyboard_typing,church_bell \
+    --seeds 0-1 --judges none --out /tmp/q1
+
+# full run with the learned judges (needs torch + ESC-50-master)
+python scripts/eval_quality.py --judges ast,clap,esc --esc-dir ESC-50-master \
+    --jobs 6 --out runs/quality
+```
+
+`--roles` is a comma list or `all` (default); `--seeds` is a range `0-5` or a
+list `0,2,4`; `--jobs` parallelises rendering. Outputs are `scorecard.json`
+(per role: per-seed + mean of every metric) and `scorecard.md` (one row per
+role). ESC-50 CLAP embeddings are cached in `<out>/../esc_cache.npz` (override
+with `--cache`) so later runs skip re-embedding the dataset.
+
+### Comparing two runs
+
+```bash
+python scripts/eval_quality.py --judges ast,clap,esc --esc-dir ESC-50-master \
+    --out runs/quality-new --compare runs/quality-old/scorecard.json
+```
+
+`--compare` adds before → after columns to the table and a `Regressions`
+section. A role regresses when: AST down > 20% relative, CLAP rank worse by
+> 1, ESC similarity down > 0.03, `ringing_frac` up > 50%, any new clicks, or
+onset worse by > 1 ms. The command exits non-zero if any role regressed, so it
+can gate CI.
+
+### On the remote box
+
+The judges need more RAM than a laptop: run the full `--judges ast,clap,esc`
+command on the GPU box (the Mac runs `--judges none` only). The model-free
+metrics are identical everywhere, so a `--judges none` run is a valid smoke
+test for renderer changes; the judges add the learned-quality signal.

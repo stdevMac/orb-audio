@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""The role quality harness: render every role x seed and score it.
+
+Model-free metrics (``orb.eval.quality``) are always computed. The learned
+judges — AST (AudioSet label probability), CLAP (zero-shot rank of the correct
+role text) and ESC (CLAP similarity to the matching ESC-50 class centroid) —
+are optional and import torch/transformers lazily, so the harness runs on a
+numpy-only box with ``--judges none``.
+
+Usage::
+
+    python scripts/eval_quality.py --roles thunder,keyboard_typing,church_bell \
+        --seeds 0-1 --judges none --out /tmp/q1
+
+    python scripts/eval_quality.py --judges ast,clap,esc --esc-dir ESC-50-master \
+        --jobs 6 --out runs/quality
+
+    python scripts/eval_quality.py --judges ast,clap,esc --esc-dir ESC-50-master \
+        --out runs/quality-new --compare runs/quality-old/scorecard.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing as mp
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+SR = 48000
+
+# Metric columns in scorecard order. Judge columns are inserted only when the
+# corresponding judge ran.
+JUDGE_COLS = {"ast": "ast", "clap": "clap_rank", "esc": "esc_sim"}
+NUMPY_COLS = [
+    "ringing_frac",
+    "n_lines",
+    "max_prominence_db",
+    "above_6k",
+    "above_12k",
+    "rolloff_95",
+    "lufs",
+    "true_peak_dbtp",
+    "onset_ms",
+    "dc",
+    "n_clicks",
+]
+
+# Decimal places per column in the markdown table.
+PRECISION = {
+    "ast": 3,
+    "clap_rank": 1,
+    "esc_sim": 3,
+    "ringing_frac": 3,
+    "n_lines": 1,
+    "max_prominence_db": 1,
+    "above_6k": 3,
+    "above_12k": 3,
+    "rolloff_95": 0,
+    "lufs": 2,
+    "true_peak_dbtp": 2,
+    "onset_ms": 2,
+    "dc": 4,
+    "n_clicks": 1,
+}
+
+
+# -- argument parsing ---------------------------------------------------------
+
+
+def parse_seeds(spec: str) -> list[int]:
+    """``0-5`` -> [0..5], ``0,2,4`` -> [0,2,4], ``3`` -> [3]."""
+    out: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out.extend(range(int(a), int(b) + 1))
+        else:
+            out.append(int(part))
+    return out
+
+
+def parse_roles(spec: str, all_roles: list[str]) -> list[str]:
+    if spec.strip().lower() in ("", "all"):
+        return list(all_roles)
+    roles = [r.strip() for r in spec.split(",") if r.strip()]
+    unknown = [r for r in roles if r not in all_roles]
+    if unknown:
+        raise SystemExit(f"unknown roles: {unknown}")
+    return roles
+
+
+# -- rendering ----------------------------------------------------------------
+
+
+def _render_job(job: tuple[str, int]) -> tuple[str, int, np.ndarray, dict]:
+    role, seed = job
+    from orb.eval.quality import measure, render_role
+
+    x = render_role(role, seed, SR)
+    m = measure(x, SR, role)
+    return role, seed, x, m
+
+
+def render_all(roles: list[str], seeds: list[int], jobs: int) -> dict[tuple[str, int], tuple[np.ndarray, dict]]:
+    work = [(r, s) for r in roles for s in seeds]
+    if jobs > 1 and len(work) > 1:
+        try:
+            mp.set_start_method("fork")
+        except RuntimeError:
+            pass
+        with mp.Pool(jobs) as pool:
+            results = pool.map(_render_job, work)
+    else:
+        results = [_render_job(w) for w in work]
+    return {(r, s): (x, m) for r, s, x, m in results}
+
+
+# -- judges -------------------------------------------------------------------
+#
+# Each judge imports torch/transformers lazily and returns a dict
+# {(role, seed): float}. They are only called when the judge is requested, so
+# a numpy-only box never touches torch.
+
+
+def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> dict[tuple[str, int], float]:
+    import torch
+    from scipy.signal import resample_poly
+    from transformers import ASTForAudioClassification, AutoFeatureExtractor
+
+    am = "MIT/ast-finetuned-audioset-10-10-0.4593"
+    model = ASTForAudioClassification.from_pretrained(am).eval()
+    fe = AutoFeatureExtractor.from_pretrained(am)
+    lab = {v: k for k, v in model.config.id2label.items()}
+
+    keys = list(audio)
+    xs = [resample_poly(audio[k], 1, 3).astype("float32") for k in keys]  # 48k -> 16k
+    probs = []
+    with torch.no_grad():
+        for i in range(0, len(xs), 16):
+            batch = xs[i : i + 16]
+            logits = model(**fe(batch, sampling_rate=16000, return_tensors="pt")).logits
+            probs.append(torch.sigmoid(logits))
+    P = torch.cat(probs).numpy()
+
+    out: dict[tuple[str, int], float] = {}
+    for i, (role, seed) in enumerate(keys):
+        labels = [l for l in table[role][2] if l in lab]
+        if not labels:
+            out[(role, seed)] = float("nan")
+            continue
+        out[(role, seed)] = float(max(P[i, lab[l]] for l in labels))
+    return out
+
+
+def _clap_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> dict[tuple[str, int], float]:
+    import torch
+    from transformers import ClapModel, ClapProcessor
+
+    cm = ClapModel.from_pretrained("laion/clap-htsat-unfused").eval()
+    cp = ClapProcessor.from_pretrained("laion/clap-htsat-unfused")
+
+    def nrm(a):
+        a = getattr(a, "pooler_output", a)
+        return a / a.norm(dim=-1, keepdim=True)
+
+    keys = list(audio)
+    xs = [audio[k] for k in keys]
+    E = []
+    with torch.no_grad():
+        for i in range(0, len(xs), 16):
+            E.append(nrm(cm.get_audio_features(**cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"))))
+    E = torch.cat(E)
+
+    texts = ["the sound of " + table[r][3] for r in roles]
+    with torch.no_grad():
+        T = nrm(cm.get_text_features(**cp(text=texts, return_tensors="pt", padding=True)))
+
+    sims = (E @ T.T).numpy()
+    out: dict[tuple[str, int], float] = {}
+    for i, (role, seed) in enumerate(keys):
+        j = roles.index(role)
+        out[(role, seed)] = float(int((sims[i] > sims[i, j]).sum()) + 1)
+    return out
+
+
+def _esc_judge(
+    audio: dict[tuple[str, int], np.ndarray],
+    roles: list[str],
+    table: dict,
+    esc_dir: str,
+    cache_path: str,
+) -> dict[tuple[str, int], float]:
+    import csv
+
+    import torch
+    from scipy.signal import resample_poly
+    from transformers import ClapModel, ClapProcessor
+
+    cm = ClapModel.from_pretrained("laion/clap-htsat-unfused").eval()
+    cp = ClapProcessor.from_pretrained("laion/clap-htsat-unfused")
+
+    def nrm(a):
+        a = getattr(a, "pooler_output", a)
+        return a / a.norm(dim=-1, keepdim=True)
+
+    def clap_embed(xs):
+        out = []
+        with torch.no_grad():
+            for i in range(0, len(xs), 16):
+                out.append(nrm(cm.get_audio_features(**cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"))))
+        return torch.cat(out)
+
+    # Load the ESC-50 meta and audio once.
+    meta = list(csv.DictReader(open(os.path.join(esc_dir, "meta", "esc50.csv"))))
+    by_cat: dict[str, list[str]] = {}
+    for m in meta:
+        by_cat.setdefault(m["category"], []).append(m["filename"])
+
+    cache: dict[str, np.ndarray] = {}
+    if os.path.exists(cache_path):
+        with np.load(cache_path, allow_pickle=False) as z:
+            cache = {k: z[k] for k in z.files}
+
+    classes = sorted({table[r][1] for r in roles if table[r][1]})
+    centroids: dict[str, np.ndarray] = {}
+    dirty = False
+    for c in classes:
+        if c not in cache:
+            import soundfile as sf
+
+            xs = []
+            for fn in by_cat.get(c, []):
+                x, _ = sf.read(os.path.join(esc_dir, "audio", fn), dtype="float32")
+                xs.append(resample_poly(x, 160, 147).astype("float32"))  # 44.1k -> 48k
+            if not xs:
+                continue
+            cache[c] = clap_embed(xs).numpy()
+            dirty = True
+        e = cache[c]
+        m_ = e.mean(0)
+        m_ = m_ / (np.linalg.norm(m_) + 1e-12)
+        centroids[c] = m_
+    if dirty:
+        os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
+        np.savez(cache_path, **cache)
+
+    keys = list(audio)
+    E = clap_embed([audio[k] for k in keys]).numpy()
+    out: dict[tuple[str, int], float] = {}
+    for i, (role, seed) in enumerate(keys):
+        c = table[role][1]
+        if c is None or c not in centroids:
+            out[(role, seed)] = float("nan")
+            continue
+        out[(role, seed)] = float(E[i] @ centroids[c])
+    return out
+
+
+# -- scorecard ----------------------------------------------------------------
+
+
+def _mean_metrics(seed_metrics: dict[str, dict]) -> dict:
+    keys = [k for k in seed_metrics[next(iter(seed_metrics))] if k != "tonal"]
+    mean: dict = {}
+    for k in keys:
+        vals = [seed_metrics[s][k] for s in seed_metrics if seed_metrics[s].get(k) is not None]
+        if vals and all(isinstance(v, (int, float)) and not (isinstance(v, float) and np.isnan(v)) for v in vals):
+            mean[k] = float(np.mean(vals))
+        else:
+            mean[k] = None
+    return mean
+
+
+def _fmt(v, nd: int = 3) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, float) and np.isnan(v):
+        return "—"
+    if isinstance(v, float):
+        return f"{v:.{nd}f}"
+    return str(v)
+
+
+def _regressions(before: dict, after: dict) -> list[str]:
+    """Return a list of human-readable regression strings for one role."""
+    regs: list[str] = []
+    b, a = before.get("mean", {}), after.get("mean", {})
+
+    def has(k):
+        return b.get(k) is not None and a.get(k) is not None
+
+    if has("ast") and a["ast"] < b["ast"] * 0.8:
+        regs.append(f"AST {b['ast']:.3f} -> {a['ast']:.3f} (down >20%)")
+    if has("clap_rank") and a["clap_rank"] > b["clap_rank"] + 1:
+        regs.append(f"CLAP rank {b['clap_rank']:.1f} -> {a['clap_rank']:.1f} (worse by >1)")
+    if has("esc_sim") and a["esc_sim"] < b["esc_sim"] - 0.03:
+        regs.append(f"ESC sim {b['esc_sim']:.3f} -> {a['esc_sim']:.3f} (down >0.03)")
+    if has("ringing_frac") and a["ringing_frac"] > b["ringing_frac"] * 1.5:
+        regs.append(f"ringing_frac {b['ringing_frac']:.3f} -> {a['ringing_frac']:.3f} (up >50%)")
+    if has("n_clicks") and a["n_clicks"] > b["n_clicks"]:
+        regs.append(f"clicks {b['n_clicks']:.1f} -> {a['n_clicks']:.1f} (new clicks)")
+    if has("onset_ms") and abs(a["onset_ms"]) > abs(b["onset_ms"]) + 1.0:
+        regs.append(f"onset {b['onset_ms']:.2f} -> {a['onset_ms']:.2f} ms (worse by >1 ms)")
+    return regs
+
+
+def _write_markdown(path: str, scorecard: dict, before: dict | None) -> None:
+    roles = scorecard["meta"]["roles"]
+    judges = scorecard["meta"]["judges"]
+    cols = [JUDGE_COLS[j] for j in ("ast", "clap", "esc") if j in judges] + NUMPY_COLS
+
+    lines: list[str] = []
+    lines.append("# Role quality scorecard")
+    lines.append("")
+    lines.append(f"roles: {', '.join(roles)}")
+    lines.append(f"seeds: {scorecard['meta']['seeds']}")
+    lines.append(f"judges: {', '.join(judges) if judges else 'none'}")
+    lines.append("")
+
+    header = ["role"] + (["tonal"] if before is None else []) + cols
+    lines.append("| " + " | ".join(header) + " |")
+    lines.append("|" + "|".join(["---"] * len(header)) + "|")
+
+    for role in roles:
+        cur = scorecard["roles"][role]
+        mean = cur["mean"]
+        row = [role]
+        if before is None:
+            row.append("✓" if cur.get("tonal") else "")
+        for c in cols:
+            v = mean.get(c)
+            nd = PRECISION.get(c, 3)
+            if before is not None and role in before.get("roles", {}):
+                bv = before["roles"][role]["mean"].get(c)
+                cell = f"{_fmt(bv, nd)} → {_fmt(v, nd)}"
+            else:
+                cell = _fmt(v, nd)
+            row.append(cell)
+        lines.append("| " + " | ".join(row) + " |")
+
+    if before is not None:
+        lines.append("")
+        lines.append("## Regressions")
+        lines.append("")
+        all_regs: list[str] = []
+        for role in roles:
+            if role not in before.get("roles", {}):
+                continue
+            regs = _regressions(before["roles"][role], scorecard["roles"][role])
+            if regs:
+                all_regs.append(f"- **{role}**: " + "; ".join(regs))
+        if all_regs:
+            lines.extend(all_regs)
+        else:
+            lines.append("_none_")
+        lines.append("")
+
+    Path(path).write_text("\n".join(lines) + "\n")
+
+
+# -- main ---------------------------------------------------------------------
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Role quality harness")
+    ap.add_argument("--roles", default="all", help="comma-separated roles, or 'all'")
+    ap.add_argument("--seeds", default="0-5", help="seed range '0-5' or list '0,2,4'")
+    ap.add_argument("--judges", default="ast,clap,esc", help="comma-separated subset of ast,clap,esc, or 'none'")
+    ap.add_argument("--esc-dir", default=None, help="path to ESC-50-master (needed for the esc judge)")
+    ap.add_argument("--jobs", type=int, default=1, help="multiprocessing render workers")
+    ap.add_argument("--out", required=True, help="output directory")
+    ap.add_argument("--compare", default=None, help="old scorecard.json to compare against")
+    ap.add_argument("--cache", default=None, help="ESC embedding cache path (default: <out>/../esc_cache.npz)")
+    args = ap.parse_args()
+
+    from orb.eval.quality import TONAL_ROLES, role_table
+
+    table = role_table()
+    all_roles = list(table)
+    roles = parse_roles(args.roles, all_roles)
+    seeds = parse_seeds(args.seeds)
+    judges = [] if args.judges.strip().lower() in ("", "none") else [j.strip() for j in args.judges.split(",") if j.strip()]
+    unknown_judges = [j for j in judges if j not in JUDGE_COLS]
+    if unknown_judges:
+        raise SystemExit(f"unknown judges: {unknown_judges} (choose from ast,clap,esc)")
+    if "esc" in judges and not args.esc_dir:
+        raise SystemExit("--esc-dir is required when the esc judge is enabled")
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = args.cache or str(out_dir.parent / "esc_cache.npz")
+
+    print(f"rendering {len(roles)} roles x {len(seeds)} seeds = {len(roles) * len(seeds)} clips", flush=True)
+    rendered = render_all(roles, seeds, args.jobs)
+    audio = {k: v[0] for k, v in rendered.items()}
+    metrics = {k: v[1] for k, v in rendered.items()}
+
+    # judges
+    judge_results: dict[str, dict] = {}
+    if "ast" in judges:
+        print("running AST judge", flush=True)
+        judge_results["ast"] = _ast_judge(audio, roles, table)
+    if "clap" in judges:
+        print("running CLAP judge", flush=True)
+        judge_results["clap"] = _clap_judge(audio, roles, table)
+    if "esc" in judges:
+        print("running ESC judge", flush=True)
+        judge_results["esc"] = _esc_judge(audio, roles, table, args.esc_dir, cache_path)
+
+    # assemble per-role, per-seed metrics
+    scorecard: dict = {
+        "meta": {"roles": roles, "seeds": seeds, "judges": judges, "sr": SR},
+        "roles": {},
+    }
+    for role in roles:
+        entry: dict = {"tonal": role in TONAL_ROLES, "seeds": {}}
+        for seed in seeds:
+            m = dict(metrics[(role, seed)])
+            for jname, jcol in JUDGE_COLS.items():
+                if jname in judge_results:
+                    m[jcol] = judge_results[jname].get((role, seed))
+            entry["seeds"][str(seed)] = m
+        entry["mean"] = _mean_metrics(entry["seeds"])
+        scorecard["roles"][role] = entry
+
+    json_path = out_dir / "scorecard.json"
+    json_path.write_text(json.dumps(scorecard, indent=2, sort_keys=True))
+
+    before = None
+    if args.compare:
+        before = json.loads(Path(args.compare).read_text())
+    _write_markdown(str(out_dir / "scorecard.md"), scorecard, before)
+
+    print(f"wrote {json_path}", flush=True)
+    print(f"wrote {out_dir / 'scorecard.md'}", flush=True)
+
+    # exit non-zero if any regression
+    if before is not None:
+        n_regs = 0
+        for role in roles:
+            if role in before.get("roles", {}):
+                n_regs += len(_regressions(before["roles"][role], scorecard["roles"][role]))
+        if n_regs:
+            print(f"{n_regs} regression(s) found", flush=True)
+            return 1
+        print("no regressions", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
