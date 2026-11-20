@@ -270,6 +270,17 @@
   let unlocked = false;
   const unlockEvents = ["pointerdown", "touchend", "keydown"];
 
+  /** A tiny silent WAV; the fallback <audio> element plays it during the
+   * unlock gesture so iOS latches onto that SAME element and lets a later
+   * play() (outside any gesture) actually sound. */
+  let primeWavUrl = null;
+  function primeFallbackUrl() {
+    if (primeWavUrl) return primeWavUrl;
+    const pcm = new Float32Array(100);
+    primeWavUrl = URL.createObjectURL(wavBlob(pcm, 1, 8000));
+    return primeWavUrl;
+  }
+
   /** The first touch/click/key on the page must also be the moment the
    * AudioContext is created and started: iOS Safari otherwise leaves a lazily
    * created context suspended and refuses to start it. Runs synchronously in
@@ -292,6 +303,19 @@
         s.buffer = b;
         s.connect(ctx.destination);
         s.start();
+      } catch (_) { /* ignore */ }
+      // Prime the HTML <audio> fallback inside the gesture: iOS only lets an
+      // element play later (outside a gesture) if it played during one.
+      try {
+        const el = fallbackAudio();
+        if (!el.src) el.src = primeFallbackUrl();
+        const p = el.play();
+        if (!p || !p.then) el.pause();
+        else {
+          el.onended = () => { try { el.pause(); } catch (_) {} };
+          p.then(() => { try { el.pause(); } catch (_) { /* ignore */ } })
+            .catch(() => { /* rejected: no audible output is expected here */ });
+        }
       } catch (_) { /* ignore */ }
     }
     if (ctx.state !== "running") {
@@ -336,10 +360,6 @@
       for (let i = 0; i < n; i++) ch[i] = pcm[i * channels + c];
     }
     return buf;
-  }
-  /** Interleaved PCM Float32Array -> WAV Blob (the HTML <audio> fallback). */
-  function pcmToWavBlob(pcm, channels, sr) {
-    return wavBlob(pcm, channels, sr);
   }
   function stop() {
     player.seq++;                       // invalidate any in-flight resume
@@ -404,6 +424,8 @@
       fbAudio.hidden = true;
       fbAudio.style.display = "none";
       fbAudio.preload = "auto";
+      fbAudio.src = primeFallbackUrl();   // silent: ready for the unlock gesture
+      fbAudio.load();
       document.body.appendChild(fbAudio);
     }
     return fbAudio;
@@ -411,7 +433,8 @@
 
   /** Web Audio refused to run (iOS kept it suspended): play the same buffer
    * through a hidden <audio> element so the cue is always audible. Ticks and
-   * onEnd still fire, so the waveform and play icon keep behaving. */
+   * onEnd still fire, so the waveform and play icon keep behaving. Reuses the
+   * element primed during the unlock gesture, so iOS lets play() through. */
   function playFallback(buffer, token, onTick, onEnd) {
     const el = fallbackAudio();
     const url = URL.createObjectURL(bufferWav(buffer));
@@ -429,11 +452,16 @@
       el.onended = el.onerror = null;
       try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
       player.fbUrl = null;
+      try { el.pause(); } catch (_) { /* ignore */ }
       el.removeAttribute("src");
+      // Re-arm the silent prime so the element stays playable in a gesture.
+      try { el.src = primeFallbackUrl(); el.load(); } catch (_) { /* ignore */ }
       stop();
     };
     el.onended = done;
     el.onerror = done;
+    el.src = url;
+    el.load();
     const p = el.play();
     if (p && p.catch) p.catch(done);
     const tick = () => {
@@ -1028,7 +1056,7 @@
       const d = buf.getChannelData(c);
       for (let i = 0; i < n; i++) pcm[i * ch + c] = d[i];
     }
-    return pcmToWavBlob(pcm, ch, buf.sampleRate);
+    return wavBlob(pcm, ch, buf.sampleRate);
   }
   /** Fresh event seeds for another take of the same score. Thunder keeps
    * its distance (seed % 4). */
