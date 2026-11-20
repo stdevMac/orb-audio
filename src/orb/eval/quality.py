@@ -420,6 +420,8 @@ def loudness(x: np.ndarray, sr: int) -> dict[str, float]:
     (G=1.0 for L and R), it is not downmixed to mono.
     """
     x = np.asarray(x, dtype=np.float64)
+    if x.ndim == 2 and x.shape[0] > x.shape[1]:
+        x = x.T  # ORB renders are (samples, channels); the helpers want (channels, samples)
     return {"lufs": _integrated_lufs(x, sr), "true_peak_dbtp": _true_peak_dbtp(x, sr)}
 
 

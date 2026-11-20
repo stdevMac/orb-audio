@@ -251,3 +251,14 @@ def test_bandwidth_sine():
     r = bandwidth(_sine(1000.0, SR), SR)
     assert r["above_6k"] < 1e-6
     assert r["rolloff_95"] == pytest.approx(1000.0, rel=0.05)
+
+
+def test_loudness_accepts_samples_by_channels():
+    """ORB renders are (samples, channels): identical L/R reads +3 dB over mono."""
+    from orb.eval.quality import loudness
+
+    sr = 48000
+    x = 0.1 * np.random.default_rng(1).standard_normal(2 * sr)
+    mono = loudness(x, sr)["lufs"]
+    stereo = loudness(np.c_[x, x], sr)["lufs"]
+    assert abs(stereo - mono - 3.01) < 0.05
