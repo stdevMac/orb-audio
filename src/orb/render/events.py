@@ -58,6 +58,22 @@ ROLE_PARAMS: dict[str, dict[str, float]] = {
 }
 
 
+def _bloom(n: int, sr: int, level_db: float = -44.0) -> np.ndarray:
+    """A short, quiet, deterministic onset for a continuous role.
+
+    The swell's own noise is STFT-filtered (``bandpass_timevarying``), whose
+    window fades the first few ms to silence, and the slow envelope starts at
+    zero, so the role would otherwise begin late. This smooth raised-cosine
+    bump sits at -44 dB -- inaudible, and comfortably under the -40 dBFS
+    onset-step limit -- and only brings the first -60 dBFS crossing to the
+    event start, after which the swell takes over.
+    """
+    k = min(n, int(0.004 * sr))
+    out = np.zeros(n)
+    out[:k] = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(k) / k)
+    return db_to_gain(level_db) * out
+
+
 def _whoosh(ev: Event, sr: int, rng: np.random.Generator, p: dict) -> np.ndarray:
     n = max(1, int(ev.dur * sr))
     apex_frac = float(np.clip((ev.apex - ev.t) / ev.dur, 0.05, 0.95))
@@ -247,6 +263,8 @@ def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False) -> np.nd
     if ev.role in CONTINUOUS_ROLES:
         mono = align_peak(mono, sr, ev.apex - ev.t)
     mono = _edges(mono, sr, ev.role)
+    if ev.role in CONTINUOUS_ROLES:
+        mono = mono + _bloom(len(mono), sr)
     wet = float(p.get("reverb", 0.0))
     if wet > 0:
         mono = _wet(mono, sr, p, wet, int(rng.integers(1 << 31)), tail)
@@ -257,6 +275,8 @@ def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False) -> np.nd
         mono2 = fn(ev, sr, rng2, p)
         mono2 = mono2 - mono2.mean()
         mono2 = _edges(mono2, sr, ev.role)
+        if ev.role in CONTINUOUS_ROLES:
+            mono2 = mono2 + _bloom(len(mono2), sr)
         if wet > 0:
             mono2 = _wet(mono2, sr, p, wet, int(rng2.integers(1 << 31)), tail)
         mid = 0.5 * (mono + mono2)

@@ -281,7 +281,7 @@ def _thunder(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Gener
     # span more than the event allows, the whole time axis is scaled to fit
     # (a power below 1 keeps the opening a little more spread out).
     t_real = (r - r.min()) / C_AIR
-    onset = 0.03
+    onset = 0.0
     span = max(0.4, K['span'] * dur)
     t_max = float(t_real.max()) + 1e-9
     t_arr = onset + (span * (t_real / t_max) ** K['t_pow'] if t_max > span else t_real) + offsets
@@ -462,7 +462,7 @@ def _knock(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Generat
     gap = float(np.clip((dur - 0.15) / max(1, raps - 1), 0.07, crng.uniform(0.15, 0.21)))
     force = np.zeros(n)
     click = np.zeros(n)
-    tm = 0.002
+    tm = 0.0
     for i in range(raps):
         at = int(tm * sr)
         if at >= n:
@@ -524,7 +524,7 @@ def _footsteps(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Gen
         s, e = _step_env(n, sr, at, rise, tau, length)
         dst[s : s + len(e)] += a * e
 
-    tm = crng.uniform(0.02, 0.12)
+    tm = 0.0
     step = 0
     while tm < dur - 0.2 or step == 0:
         foot = step % 2
@@ -649,7 +649,7 @@ def _water_drop(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Ge
     n_ev = max(1, int(ev.dur * sr))
     # everything has died away within 0.6 s: render that much, then pad
     n = min(n_ev, int(0.6 * sr))
-    t0 = 0.004
+    t0 = 0.0
     if seed % 2 == 0:
         # drip: a 3-4 mm drop, bubble ~1 mm: 1.2 - 2.6 kHz
         f0 = crng.uniform(1200.0, 2600.0)
@@ -746,10 +746,10 @@ def _smooth_lowpass(x: np.ndarray, sr: int, f_pass: float = HI_PASS, f_stop: flo
     return np.fft.irfft(np.fft.rfft(np.pad(x, (pad, pad)), m) * mag, m)[pad : pad + n]
 
 
-def _edges(x: np.ndarray, sr: int) -> np.ndarray:
-    """Raised-cosine fades: 1.5 ms in, 12 ms out, both ends exactly zero."""
+def _edges(x: np.ndarray, sr: int, fade_in: float = 0.0015) -> np.ndarray:
+    """Raised-cosine fades: `fade_in` in, 12 ms out, both ends exactly zero."""
     n = len(x)
-    a = min(n, max(2, int(0.0015 * sr)))
+    a = min(n, max(2, int(fade_in * sr)))
     b = min(n, max(2, int(0.012 * sr)))
     x[:a] *= 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, a))
     x[-b:] *= 0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, b))
@@ -788,9 +788,11 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
         right = reverb(right, sr, decay=decay, wet=wet, seed=s2, tail=tail)
 
     # The reverb follows the band limit; band-limit and fade once more at the
-    # very end, so nothing added after `_finish` can reach past HI.
-    left = _edges(_smooth_lowpass(left, sr), sr)
-    right = _edges(_smooth_lowpass(right, sr), sr)
+    # very end, so nothing added after `_finish` can reach past HI. The onset
+    # is already faded by `_finish`; fading it in again would only delay the
+    # first sample, so this pass fades the tail only.
+    left = _edges(_smooth_lowpass(left, sr), sr, fade_in=0.0)
+    right = _edges(_smooth_lowpass(right, sr), sr, fade_in=0.0)
 
     # Narrow the image as it is panned, then place the mid with the same
     # constant-power law as the mono roles (centre = 0.707 per channel).
