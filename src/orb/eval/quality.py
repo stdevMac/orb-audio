@@ -151,12 +151,50 @@ def render_role(role: str, seed: int, sr: int = 48000) -> np.ndarray:
 # -- clank --------------------------------------------------------------------
 
 
-def _neighbourhood_bounds(n_bins: int) -> tuple[np.ndarray, np.ndarray]:
-    """Inclusive-exclusive bin bounds of each bin's +/-1/3-octave neighbourhood."""
+def _neighbourhood_masks(n_bins: int) -> tuple[np.ndarray, np.ndarray]:
+    """Bin-index matrix for every bin's prominence neighbourhood.
+
+    The neighbourhood is the union of the +/-1/3-octave window and the +/-8-bin
+    window around ``k``, excluding the +/-2 bins around ``k`` (the peak's own
+    Hann main lobe). Returns ``(idx, valid)``: ``idx[k]`` holds the member bin
+    indices padded to a fixed width (0 where unused) and ``valid[k]`` marks the
+    real members, so ``col[idx]`` together with ``valid`` yields each bin's
+    neighbourhood values.
+    """
     k = np.arange(n_bins)
     lo = np.floor(k * 2.0 ** (-1.0 / 6.0)).astype(int)
     hi = np.ceil(k * 2.0 ** (1.0 / 6.0)).astype(int) + 1
-    return lo, np.minimum(hi, n_bins)
+    L = np.minimum(lo, k - 8)
+    U = np.maximum(hi, k + 9)
+    L.clip(0, n_bins, out=L)
+    U.clip(0, n_bins, out=U)
+    left_len = np.maximum(0, (k - 2) - L)  # [L, k-2)
+    right_len = np.maximum(0, U - (k + 3))  # [k+3, U)
+    M = int((left_len + right_len).max(initial=0))
+    idx = np.zeros((n_bins, M), dtype=np.intp)
+    valid = np.zeros((n_bins, M), dtype=bool)
+    for kk in range(n_bins):
+        ll = left_len[kk]
+        if ll > 0:
+            idx[kk, :ll] = np.arange(L[kk], kk - 2)
+            valid[kk, :ll] = True
+        rr = right_len[kk]
+        if rr > 0:
+            s = slice(ll, ll + rr)
+            idx[kk, s] = np.arange(kk + 3, U[kk])
+            valid[kk, s] = True
+    return idx, valid
+
+
+def _masked_median(vals: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Column-wise median of ``vals``, ignoring entries where ``valid`` is False."""
+    v = np.where(valid, vals, np.inf)
+    v.sort(axis=1)
+    counts = valid.sum(axis=1)
+    rows = np.arange(v.shape[0])
+    lo = (counts - 1) // 2
+    hi = counts // 2
+    return (v[rows, lo] + v[rows, hi]) * 0.5
 
 
 def clank(x: np.ndarray, sr: int, tonal: bool = False) -> dict[str, float | int | bool]:
@@ -164,8 +202,9 @@ def clank(x: np.ndarray, sr: int, tonal: bool = False) -> dict[str, float | int 
 
     STFT with a 46 ms Hann window and 75% overlap. For each frame after the
     first 50 ms, a spectral peak is a local maximum more than 25 dB above the
-    median of its +/-1/3-octave neighbourhood. Peaks that persist (same bin
-    +/-1) for more than 300 ms are "lines".
+    median of its neighbourhood (the +/-1/3-octave window ∪ +/-8 bins, with the
+    peak's own +/-2 bins excluded). Peaks that persist (same bin +/-1) for more
+    than 300 ms are "lines".
 
     Returns ``ringing_frac`` (energy in persistent lines / total energy),
     ``n_lines``, ``max_prominence_db``, and ``tonal`` (the flag passed in).
@@ -181,56 +220,69 @@ def clank(x: np.ndarray, sr: int, tonal: bool = False) -> dict[str, float | int 
     n_bins, n_frames = S.shape
     hop_s = float(t[1] - t[0]) if n_frames > 1 else float(nperseg - noverlap) / sr
 
-    lo, hi = _neighbourhood_bounds(n_bins)
+    idx, valid = _neighbourhood_masks(n_bins)
     total_energy = float(np.sum(S**2))
 
-    # Per-frame peak detection (skip the first 50 ms).
+    # Per-frame peak detection (skip the first 50 ms), vectorised: the median
+    # of every candidate peak's neighbourhood is taken in one masked sort.
     start = int(np.searchsorted(t, 0.05))
-    peaks_per_frame: list[list[int]] = []
+    peaks_per_frame: list[np.ndarray] = []
     max_prom = 0.0
     for j in range(start, n_frames):
         col = S[:, j]
-        # local maxima (strictly above both neighbours, above a tiny floor)
+        frame_max = float(col.max()) if col.size else 0.0
+        if frame_max <= 0.0:
+            peaks_per_frame.append(np.empty(0, dtype=int))
+            continue
         is_max = np.zeros(n_bins, dtype=bool)
         is_max[1:-1] = (col[1:-1] > col[:-2]) & (col[1:-1] > col[2:])
-        is_max &= col > 1e-12
-        frame_peaks: list[int] = []
-        for k in np.nonzero(is_max)[0]:
-            med = float(np.median(col[lo[k] : hi[k]]))
-            if med <= 0.0:
-                continue
-            prom = 20.0 * np.log10(float(col[k]) / med)
-            if prom > 25.0:
-                frame_peaks.append(int(k))
-                max_prom = max(max_prom, prom)
-        peaks_per_frame.append(frame_peaks)
+        # ignore bins below -100 dB re the frame max
+        is_max &= col > frame_max * 1e-5
+        cand = np.nonzero(is_max)[0]
+        if cand.size == 0:
+            peaks_per_frame.append(np.empty(0, dtype=int))
+            continue
+        smed = _masked_median(col[idx[cand]], valid[cand])
+        peak = col[cand]
+        # floor the median at peak*1e-6 so prominence is capped at 120 dB and a
+        # near-zero neighbourhood cannot read as a 300 dB line
+        smed = np.maximum(smed, peak * 1e-6)
+        prom = 20.0 * np.log10(peak / smed)
+        keep = cand[prom > 25.0]
+        peaks_per_frame.append(keep)
+        if keep.size:
+            pmax = float(prom[prom > 25.0].max())
+            if pmax > max_prom:
+                max_prom = pmax
 
     # Track peaks across frames: a line is a peak that persists (bin +/-1) for
-    # more than 300 ms. Tracks are (start_frame, end_frame, bins, energy).
+    # more than 300 ms. Tracks store the (frame, bin) pair of every step.
     min_frames = max(1, int(np.ceil(0.3 / hop_s)))
-    active: list[dict] = []  # {"last_frame", "last_bin", "bins", "energy"}
+    active: list[dict] = []  # {"last_frame", "last_bin", "frames", "bins"}
     lines: list[dict] = []
     for j, frame_peaks in enumerate(peaks_per_frame):
         fj = j + start
-        matched = [False] * len(frame_peaks)
+        matched = [False] * frame_peaks.size
         for tr in active:
             # nearest peak within +/-1 bin of the track's last bin
             best = None
-            for i, k in enumerate(frame_peaks):
+            last = tr["last_bin"]
+            for i in range(frame_peaks.size):
                 if matched[i]:
                     continue
-                if abs(k - tr["last_bin"]) <= 1:
-                    if best is None or abs(k - tr["last_bin"]) < abs(frame_peaks[best] - tr["last_bin"]):
+                k = frame_peaks[i]
+                if abs(k - last) <= 1:
+                    if best is None or abs(k - last) < abs(frame_peaks[best] - last):
                         best = i
             if best is not None:
                 matched[best] = True
-                k = frame_peaks[best]
+                k = int(frame_peaks[best])
                 tr["last_bin"] = k
                 tr["last_frame"] = fj
+                tr["frames"].append(fj)
                 tr["bins"].append(k)
-                tr["energy"] += float(S[k, fj] ** 2)
         # close tracks that did not extend this frame
-        still = []
+        still: list[dict] = []
         for tr in active:
             if tr["last_frame"] == fj:
                 still.append(tr)
@@ -238,15 +290,23 @@ def clank(x: np.ndarray, sr: int, tonal: bool = False) -> dict[str, float | int 
                 lines.append(tr)
         active = still
         # start new tracks for unmatched peaks
-        for i, k in enumerate(frame_peaks):
+        for i in range(frame_peaks.size):
             if not matched[i]:
-                active.append({"last_frame": fj, "last_bin": k, "bins": [k], "energy": float(S[k, fj] ** 2)})
+                k = int(frame_peaks[i])
+                active.append({"last_frame": fj, "last_bin": k, "frames": [fj], "bins": [k]})
     lines.extend(active)
 
     # a track's duration in frames is len(bins); require it to exceed 300 ms
     persistent = [tr for tr in lines if len(tr["bins"]) >= min_frames]
 
-    ringing_energy = float(sum(tr["energy"] for tr in persistent))
+    # Ringing energy: the +/-2 bins (the Hann main lobe) around every persistent
+    # line's bin, per frame; a union mask so overlapping lines count once.
+    mask = np.zeros_like(S, dtype=bool)
+    for tr in persistent:
+        for fj, k in zip(tr["frames"], tr["bins"]):
+            mask[max(0, k - 2) : min(n_bins, k + 3), fj] = True
+
+    ringing_energy = float(np.sum(S[mask] ** 2))
     ringing_frac = ringing_energy / total_energy if total_energy > 0.0 else 0.0
 
     return {
@@ -308,15 +368,29 @@ def _k_weighting(x: np.ndarray, sr: int) -> np.ndarray:
 
 
 def _integrated_lufs(x: np.ndarray, sr: int) -> float:
-    """BS.1770-4 integrated loudness of a mono signal, in LUFS."""
-    kw = _k_weighting(x, sr)
+    """BS.1770-4 integrated loudness, in LUFS.
+
+    ``x`` is mono (1D) or (channels, samples). Per-channel K-weighted mean
+    squares are summed with the spec's channel weights (G=1.0 for L/R/C, 1.41
+    for the surrounds), so identical L/R reads +3 dB over mono — never
+    downmixed. The absolute/relative gates are applied to those multichannel
+    block loudnesses.
+    """
+    x = np.atleast_2d(np.asarray(x, dtype=np.float64))  # (channels, samples)
+    n_ch = x.shape[0]
+    gains = np.array([1.0, 1.0, 1.0, 1.41, 1.41])[:n_ch]
+    kw = np.stack([_k_weighting(x[c], sr) for c in range(n_ch)])
     block = int(0.4 * sr)
     hop = int(0.1 * sr)
-    n = kw.size
+    n = kw.shape[1]
     if n < block:
-        energies = np.array([float(np.mean(kw**2))])
+        energies = np.array([float(np.sum(gains * np.mean(kw**2, axis=1)))])
     else:
-        energies = np.array([float(np.mean(kw[i : i + block] ** 2)) for i in range(0, n - block + 1, hop)])
+        n_blocks = (n - block) // hop + 1
+        energies = np.empty(n_blocks)
+        for i in range(n_blocks):
+            seg = kw[:, i * hop : i * hop + block]
+            energies[i] = float(np.sum(gains * np.mean(seg**2, axis=1)))
 
     # absolute gate: -70 LUFS
     abs_gate = 10.0 ** ((-70.0 + 0.691) / 10.0)
@@ -334,15 +408,19 @@ def _integrated_lufs(x: np.ndarray, sr: int) -> float:
 
 def _true_peak_dbtp(x: np.ndarray, sr: int) -> float:
     """True peak in dBTP: 4x oversampled, then the max absolute sample."""
-    up = resample_poly(x, 4, 1)
+    up = resample_poly(x, 4, 1, axis=-1)
     peak = float(np.max(np.abs(up))) if up.size else 0.0
     return float(20.0 * np.log10(peak + 1e-12))
 
 
 def loudness(x: np.ndarray, sr: int) -> dict[str, float]:
-    """BS.1770-4 integrated LUFS and true peak (dBTP) of a mono or stereo signal."""
-    mono = x.mean(axis=1) if x.ndim > 1 else np.asarray(x, dtype=np.float64)
-    return {"lufs": _integrated_lufs(mono, sr), "true_peak_dbtp": _true_peak_dbtp(mono, sr)}
+    """BS.1770-4 integrated LUFS and true peak (dBTP).
+
+    Stereo is measured per the spec: the per-channel mean squares are summed
+    (G=1.0 for L and R), it is not downmixed to mono.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    return {"lufs": _integrated_lufs(x, sr), "true_peak_dbtp": _true_peak_dbtp(x, sr)}
 
 
 # -- onset --------------------------------------------------------------------
@@ -370,25 +448,60 @@ def onset_ms(x: np.ndarray, sr: int, t: float) -> float:
 def dc_and_clicks(x: np.ndarray, sr: int) -> dict[str, float | int]:
     """DC offset and a count of discontinuities (clicks / dropouts).
 
-    A discontinuity is a sample-to-sample jump more than 10x the local RMS of
-    the derivative. The local RMS is taken over a 1 ms window with a small
-    guard band around the sample, so a click's own edges do not inflate it.
+    A click is a sample-to-sample jump that is both an outlier against the
+    local derivative (more than 10x the local RMS, over a 1 ms window with a
+    guard band around the sample) and large in absolute terms (more than 1% of
+    the clip peak), so a normal onset out of digital silence is never counted.
     """
     mono = x.mean(axis=1) if x.ndim > 1 else np.asarray(x, dtype=np.float64)
     dc = float(np.mean(mono)) if mono.size else 0.0
     d = np.diff(mono)
     if d.size < 3:
         return {"dc": dc, "n_clicks": 0}
+    peak_x = float(np.max(np.abs(mono))) if mono.size else 0.0
     w = max(1, int(0.001 * sr))
     g = 2  # guard band: exclude [n-g, n+g] so a click's edges do not count
     win = np.ones(2 * w + 1)
     win[w - g : w + g + 1] = 0.0
     sumsq = np.convolve(d**2, win, mode="same")
     cnt = np.convolve(np.ones_like(d), win, mode="same")
-    local_var = sumsq / np.maximum(cnt, 1.0)
-    local_rms = np.sqrt(local_var)
-    n_clicks = int(np.sum(np.abs(d) > 10.0 * local_rms))
+    local_rms = np.sqrt(sumsq / np.maximum(cnt, 1.0))
+    is_click = (np.abs(d) > 10.0 * local_rms) & (np.abs(d) > 0.01 * peak_x)
+    n_clicks = int(np.sum(is_click))
     return {"dc": dc, "n_clicks": n_clicks}
+
+
+# -- regression gating --------------------------------------------------------
+
+
+def regressions(before: dict, after: dict) -> list[str]:
+    """Human-readable regressions for one role.
+
+    ``before``/``after`` are the scorecard entries for a role (each carrying a
+    ``mean`` metric table). A role regresses when: AST down > 20% relative,
+    CLAP rank worse by > 1, ESC similarity down > 0.03, ``ringing_frac`` up
+    > 50% relative *and* > 0.02 absolute, mean clicks rise by >= 1, or onset
+    worse by > 1 ms.
+    """
+    regs: list[str] = []
+    b, a = before.get("mean", {}), after.get("mean", {})
+
+    def has(k: str) -> bool:
+        return b.get(k) is not None and a.get(k) is not None
+
+    if has("ast") and a["ast"] < b["ast"] * 0.8:
+        regs.append(f"AST {b['ast']:.3f} -> {a['ast']:.3f} (down >20%)")
+    if has("clap_rank") and a["clap_rank"] > b["clap_rank"] + 1:
+        regs.append(f"CLAP rank {b['clap_rank']:.1f} -> {a['clap_rank']:.1f} (worse by >1)")
+    if has("esc_sim") and a["esc_sim"] < b["esc_sim"] - 0.03:
+        regs.append(f"ESC sim {b['esc_sim']:.3f} -> {a['esc_sim']:.3f} (down >0.03)")
+    if has("ringing_frac") and a["ringing_frac"] > b["ringing_frac"] * 1.5 and a["ringing_frac"] > b["ringing_frac"] + 0.02:
+        regs.append(f"ringing_frac {b['ringing_frac']:.3f} -> {a['ringing_frac']:.3f} (up >50% and >0.02)")
+    if has("n_clicks") and a["n_clicks"] >= b["n_clicks"] + 1:
+        regs.append(f"clicks {b['n_clicks']:.1f} -> {a['n_clicks']:.1f} (up by >=1)")
+    if has("onset_ms") and abs(a["onset_ms"]) > abs(b["onset_ms"]) + 1.0:
+        regs.append(f"onset {b['onset_ms']:.2f} -> {a['onset_ms']:.2f} ms (worse by >1 ms)")
+    return regs
 
 
 # -- one-shot metric bundle ---------------------------------------------------

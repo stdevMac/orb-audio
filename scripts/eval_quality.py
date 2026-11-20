@@ -30,11 +30,15 @@ from pathlib import Path
 
 import numpy as np
 
+from orb.eval.quality import regressions
+
 SR = 48000
 
 # Metric columns in scorecard order. Judge columns are inserted only when the
-# corresponding judge ran.
+# corresponding judge ran. The esc judge adds two derived columns on top of
+# ``esc_sim``: ``esc_ratio`` (esc_sim / esc_ceiling) and ``esc_ceiling``.
 JUDGE_COLS = {"ast": "ast", "clap": "clap_rank", "esc": "esc_sim"}
+ESC_EXTRA_COLS = ["esc_ratio", "esc_ceiling"]
 NUMPY_COLS = [
     "ringing_frac",
     "n_lines",
@@ -54,6 +58,8 @@ PRECISION = {
     "ast": 3,
     "clap_rank": 1,
     "esc_sim": 3,
+    "esc_ratio": 3,
+    "esc_ceiling": 3,
     "ringing_frac": 3,
     "n_lines": 1,
     "max_prominence_db": 1,
@@ -125,8 +131,9 @@ def render_all(roles: list[str], seeds: list[int], jobs: int) -> dict[tuple[str,
 # -- judges -------------------------------------------------------------------
 #
 # Each judge imports torch/transformers lazily and returns a dict
-# {(role, seed): float}. They are only called when the judge is requested, so
-# a numpy-only box never touches torch.
+# {(role, seed): float} (the esc judge also returns per-role ceilings). They
+# are only called when the judge is requested, so a numpy-only box never
+# touches torch. The CLAP model is loaded once and shared by clap and esc.
 
 
 def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> dict[tuple[str, int], float]:
@@ -159,24 +166,42 @@ def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table
     return out
 
 
-def _clap_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> dict[tuple[str, int], float]:
+def _load_clap():
+    """Load the laion CLAP model + processor once (shared by both CLAP judges)."""
     import torch
     from transformers import ClapModel, ClapProcessor
 
     cm = ClapModel.from_pretrained("laion/clap-htsat-unfused").eval()
     cp = ClapProcessor.from_pretrained("laion/clap-htsat-unfused")
+    return cm, cp
+
+
+def _clap_embed(cm, cp, xs: list[np.ndarray]):
+    """Normalise and embed a list of audio arrays with the shared CLAP model."""
+    import torch
+
+    def nrm(a):
+        a = getattr(a, "pooler_output", a)
+        return a / a.norm(dim=-1, keepdim=True)
+
+    out = []
+    with torch.no_grad():
+        for i in range(0, len(xs), 16):
+            out.append(nrm(cm.get_audio_features(**cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"))))
+    return torch.cat(out)
+
+
+def _clap_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict, clap) -> dict[tuple[str, int], float]:
+    import torch
+
+    cm, cp = clap
 
     def nrm(a):
         a = getattr(a, "pooler_output", a)
         return a / a.norm(dim=-1, keepdim=True)
 
     keys = list(audio)
-    xs = [audio[k] for k in keys]
-    E = []
-    with torch.no_grad():
-        for i in range(0, len(xs), 16):
-            E.append(nrm(cm.get_audio_features(**cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"))))
-    E = torch.cat(E)
+    E = _clap_embed(cm, cp, [audio[k] for k in keys])
 
     texts = ["the sound of " + table[r][3] for r in roles]
     with torch.no_grad():
@@ -190,32 +215,41 @@ def _clap_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], tabl
     return out
 
 
+def _leave_one_out_ceiling(E: np.ndarray) -> float:
+    """Mean leave-one-out cosine of normalised embeddings ``E`` (n, d) to their
+    own class centroid (each clip's centroid excludes itself)."""
+    E = np.asarray(E)
+    n = E.shape[0]
+    if n <= 1:
+        return float("nan")
+    total = E.sum(0)
+    sims = []
+    for i in range(n):
+        c = total - E[i]
+        c = c / (np.linalg.norm(c) + 1e-12)
+        sims.append(float(E[i] @ c))
+    return float(np.mean(sims))
+
+
 def _esc_judge(
     audio: dict[tuple[str, int], np.ndarray],
     roles: list[str],
     table: dict,
     esc_dir: str,
     cache_path: str,
-) -> dict[tuple[str, int], float]:
+    clap,
+) -> tuple[dict[tuple[str, int], float], dict[str, float]]:
+    """CLAP similarity to the matching ESC-50 class centroid, plus per-class
+    realism ceilings (mean leave-one-out cosine of the real clips).
+
+    Returns ``(esc_sim, esc_ceiling)``: ``esc_sim`` maps (role, seed) -> cosine
+    to the class centroid; ``esc_ceiling`` maps role -> the class's ceiling.
+    """
     import csv
 
-    import torch
     from scipy.signal import resample_poly
-    from transformers import ClapModel, ClapProcessor
 
-    cm = ClapModel.from_pretrained("laion/clap-htsat-unfused").eval()
-    cp = ClapProcessor.from_pretrained("laion/clap-htsat-unfused")
-
-    def nrm(a):
-        a = getattr(a, "pooler_output", a)
-        return a / a.norm(dim=-1, keepdim=True)
-
-    def clap_embed(xs):
-        out = []
-        with torch.no_grad():
-            for i in range(0, len(xs), 16):
-                out.append(nrm(cm.get_audio_features(**cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"))))
-        return torch.cat(out)
+    cm, cp = clap
 
     # Load the ESC-50 meta and audio once.
     meta = list(csv.DictReader(open(os.path.join(esc_dir, "meta", "esc50.csv"))))
@@ -230,6 +264,7 @@ def _esc_judge(
 
     classes = sorted({table[r][1] for r in roles if table[r][1]})
     centroids: dict[str, np.ndarray] = {}
+    ceilings: dict[str, float] = {}
     dirty = False
     for c in classes:
         if c not in cache:
@@ -241,26 +276,29 @@ def _esc_judge(
                 xs.append(resample_poly(x, 160, 147).astype("float32"))  # 44.1k -> 48k
             if not xs:
                 continue
-            cache[c] = clap_embed(xs).numpy()
+            cache[c] = _clap_embed(cm, cp, xs).numpy()
             dirty = True
         e = cache[c]
         m_ = e.mean(0)
         m_ = m_ / (np.linalg.norm(m_) + 1e-12)
         centroids[c] = m_
+        ceilings[c] = _leave_one_out_ceiling(e)
     if dirty:
         os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
         np.savez(cache_path, **cache)
 
     keys = list(audio)
-    E = clap_embed([audio[k] for k in keys]).numpy()
-    out: dict[tuple[str, int], float] = {}
+    E = _clap_embed(cm, cp, [audio[k] for k in keys]).numpy()
+    esc_sim: dict[tuple[str, int], float] = {}
+    esc_ceiling: dict[str, float] = {}
     for i, (role, seed) in enumerate(keys):
         c = table[role][1]
         if c is None or c not in centroids:
-            out[(role, seed)] = float("nan")
+            esc_sim[(role, seed)] = float("nan")
             continue
-        out[(role, seed)] = float(E[i] @ centroids[c])
-    return out
+        esc_sim[(role, seed)] = float(E[i] @ centroids[c])
+        esc_ceiling[role] = ceilings[c]
+    return esc_sim, esc_ceiling
 
 
 # -- scorecard ----------------------------------------------------------------
@@ -288,33 +326,20 @@ def _fmt(v, nd: int = 3) -> str:
     return str(v)
 
 
-def _regressions(before: dict, after: dict) -> list[str]:
-    """Return a list of human-readable regression strings for one role."""
-    regs: list[str] = []
-    b, a = before.get("mean", {}), after.get("mean", {})
-
-    def has(k):
-        return b.get(k) is not None and a.get(k) is not None
-
-    if has("ast") and a["ast"] < b["ast"] * 0.8:
-        regs.append(f"AST {b['ast']:.3f} -> {a['ast']:.3f} (down >20%)")
-    if has("clap_rank") and a["clap_rank"] > b["clap_rank"] + 1:
-        regs.append(f"CLAP rank {b['clap_rank']:.1f} -> {a['clap_rank']:.1f} (worse by >1)")
-    if has("esc_sim") and a["esc_sim"] < b["esc_sim"] - 0.03:
-        regs.append(f"ESC sim {b['esc_sim']:.3f} -> {a['esc_sim']:.3f} (down >0.03)")
-    if has("ringing_frac") and a["ringing_frac"] > b["ringing_frac"] * 1.5:
-        regs.append(f"ringing_frac {b['ringing_frac']:.3f} -> {a['ringing_frac']:.3f} (up >50%)")
-    if has("n_clicks") and a["n_clicks"] > b["n_clicks"]:
-        regs.append(f"clicks {b['n_clicks']:.1f} -> {a['n_clicks']:.1f} (new clicks)")
-    if has("onset_ms") and abs(a["onset_ms"]) > abs(b["onset_ms"]) + 1.0:
-        regs.append(f"onset {b['onset_ms']:.2f} -> {a['onset_ms']:.2f} ms (worse by >1 ms)")
-    return regs
-
-
 def _write_markdown(path: str, scorecard: dict, before: dict | None) -> None:
     roles = scorecard["meta"]["roles"]
     judges = scorecard["meta"]["judges"]
-    cols = [JUDGE_COLS[j] for j in ("ast", "clap", "esc") if j in judges] + NUMPY_COLS
+    cols: list[str] = []
+    for j in ("ast", "clap", "esc"):
+        if j in judges:
+            cols.append(JUDGE_COLS[j])
+            if j == "esc":
+                cols += ESC_EXTRA_COLS
+    cols += NUMPY_COLS
+
+    def cell_value(cur: dict, c: str):
+        # esc_ceiling is a per-role value, not a per-seed mean.
+        return cur.get("esc_ceiling") if c == "esc_ceiling" else cur.get("mean", {}).get(c)
 
     lines: list[str] = []
     lines.append("# Role quality scorecard")
@@ -330,15 +355,14 @@ def _write_markdown(path: str, scorecard: dict, before: dict | None) -> None:
 
     for role in roles:
         cur = scorecard["roles"][role]
-        mean = cur["mean"]
         row = [role]
         if before is None:
             row.append("✓" if cur.get("tonal") else "")
         for c in cols:
-            v = mean.get(c)
+            v = cell_value(cur, c)
             nd = PRECISION.get(c, 3)
             if before is not None and role in before.get("roles", {}):
-                bv = before["roles"][role]["mean"].get(c)
+                bv = cell_value(before["roles"][role], c)
                 cell = f"{_fmt(bv, nd)} → {_fmt(v, nd)}"
             else:
                 cell = _fmt(v, nd)
@@ -353,7 +377,7 @@ def _write_markdown(path: str, scorecard: dict, before: dict | None) -> None:
         for role in roles:
             if role not in before.get("roles", {}):
                 continue
-            regs = _regressions(before["roles"][role], scorecard["roles"][role])
+            regs = regressions(before["roles"][role], scorecard["roles"][role])
             if regs:
                 all_regs.append(f"- **{role}**: " + "; ".join(regs))
         if all_regs:
@@ -404,15 +428,20 @@ def main() -> int:
 
     # judges
     judge_results: dict[str, dict] = {}
+    esc_ceiling: dict[str, float] = {}
+    clap = None
+    if "clap" in judges or "esc" in judges:
+        print("loading CLAP model", flush=True)
+        clap = _load_clap()
     if "ast" in judges:
         print("running AST judge", flush=True)
         judge_results["ast"] = _ast_judge(audio, roles, table)
     if "clap" in judges:
         print("running CLAP judge", flush=True)
-        judge_results["clap"] = _clap_judge(audio, roles, table)
+        judge_results["clap"] = _clap_judge(audio, roles, table, clap)
     if "esc" in judges:
         print("running ESC judge", flush=True)
-        judge_results["esc"] = _esc_judge(audio, roles, table, args.esc_dir, cache_path)
+        judge_results["esc"], esc_ceiling = _esc_judge(audio, roles, table, args.esc_dir, cache_path, clap)
 
     # assemble per-role, per-seed metrics
     scorecard: dict = {
@@ -421,11 +450,18 @@ def main() -> int:
     }
     for role in roles:
         entry: dict = {"tonal": role in TONAL_ROLES, "seeds": {}}
+        if "esc" in judges:
+            entry["esc_ceiling"] = esc_ceiling.get(role)
         for seed in seeds:
             m = dict(metrics[(role, seed)])
             for jname, jcol in JUDGE_COLS.items():
                 if jname in judge_results:
                     m[jcol] = judge_results[jname].get((role, seed))
+            if "esc" in judges:
+                ceil = entry.get("esc_ceiling")
+                sim = m.get("esc_sim")
+                if ceil is not None and sim is not None and not (isinstance(sim, float) and np.isnan(sim)) and ceil > 0:
+                    m["esc_ratio"] = sim / ceil
             entry["seeds"][str(seed)] = m
         entry["mean"] = _mean_metrics(entry["seeds"])
         scorecard["roles"][role] = entry
@@ -446,7 +482,7 @@ def main() -> int:
         n_regs = 0
         for role in roles:
             if role in before.get("roles", {}):
-                n_regs += len(_regressions(before["roles"][role], scorecard["roles"][role]))
+                n_regs += len(regressions(before["roles"][role], scorecard["roles"][role]))
         if n_regs:
             print(f"{n_regs} regression(s) found", flush=True)
             return 1

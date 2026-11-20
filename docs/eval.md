@@ -174,17 +174,19 @@ numpy-only box with `--judges none`.
 |---|---|
 | `ringing_frac` | fraction of energy in narrow spectral lines that persist > 300 ms (the "clanky" detector). A bell rings; a noisy role that rings is a bug. Tonal roles are flagged `tonal`. |
 | `n_lines` | number of persistent spectral lines. |
-| `max_prominence_db` | the most prominent line, dB above its ±1/3-octave neighbourhood. |
+| `max_prominence_db` | the most prominent line, dB above its neighbourhood (±1/3 octave ∪ ±8 bins, peak's own ±2 bins excluded), capped at 120 dB. |
 | `above_6k` / `above_12k` | fraction of energy above 6 kHz / 12 kHz (fizz / brightness). |
 | `rolloff_95` | frequency below which 95% of the energy lies. |
-| `lufs` | BS.1770-4 integrated loudness (K-weighting + gating). |
+| `lufs` | BS.1770-4 integrated loudness (K-weighting + gating), per-channel mean squares summed (G=1.0 for L/R). |
 | `true_peak_dbtp` | true peak, 4× oversampled, in dBTP. |
 | `onset_ms` | first sample above −60 dB re peak, minus the scheduled event time, in ms. |
 | `dc` | DC offset. |
-| `n_clicks` | count of sample-to-sample jumps > 10× the local RMS of the derivative. |
+| `n_clicks` | count of sample-to-sample jumps > 10× the local RMS of the derivative *and* > 1% of the clip peak. |
 | `ast` | max AudioSet label probability over the role's labels (MIT AST). |
 | `clap_rank` | rank of the correct role text among all role texts (1 = best; laion CLAP). |
 | `esc_sim` | CLAP cosine similarity to the centroid of the matching ESC-50 class. |
+| `esc_ceiling` | that ESC-50 class's own ceiling: mean leave-one-out cosine of the real clips to their class centroid. |
+| `esc_ratio` | `esc_sim` / `esc_ceiling` — how close the render is to the class centroid, relative to real clips. |
 
 ### Running
 
@@ -213,9 +215,9 @@ python scripts/eval_quality.py --judges ast,clap,esc --esc-dir ESC-50-master \
 
 `--compare` adds before → after columns to the table and a `Regressions`
 section. A role regresses when: AST down > 20% relative, CLAP rank worse by
-> 1, ESC similarity down > 0.03, `ringing_frac` up > 50%, any new clicks, or
-onset worse by > 1 ms. The command exits non-zero if any role regressed, so it
-can gate CI.
+> 1, ESC similarity down > 0.03, `ringing_frac` up > 50% relative *and*
+> 0.02 absolute, mean clicks rise by ≥ 1, or onset worse by > 1 ms. The command
+exits non-zero if any role regressed, so it can gate CI.
 
 ### On the remote box
 
