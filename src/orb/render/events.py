@@ -11,17 +11,18 @@ import numpy as np
 
 from ..score import EVENT_ROLES, Event
 from .dsp import (
-    align_peak,
     bandlimit,
     bandpass_timevarying,
     db_to_gain,
     env_apex,
+    envelope_peak,
     fade,
     modal,
     pan,
     reverb,
     saturate,
     shaped_burst,
+    shift_clip,
     sweep_sine,
 )
 from .foley import FOLEY_PARAMS, render_foley
@@ -239,30 +240,51 @@ def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False) -> np.nd
 
     # A one-sided transient (glitch steps, modal impact) carries DC. Remove it
     # before the fade, so the fade windows the offset to zero at the edges.
-    # Continuous roles are aligned to their apex first and faded after: the
-    # alignment can shift the clip up to 50 ms left, which used to discard the
-    # fade-in and start the clip mid-waveform (a broadband click on whoosh).
     mono = fn(ev, sr, rng, p)
     mono = mono - mono.mean()
-    if ev.role in CONTINUOUS_ROLES:
-        mono = align_peak(mono, sr, ev.apex - ev.t)
-    mono = _edges(mono, sr, ev.role)
-    wet = float(p.get("reverb", 0.0))
-    if wet > 0:
-        mono = _wet(mono, sr, p, wet, int(rng.integers(1 << 31)), tail)
 
     width = float(np.clip(p.get("width", 0.0), 0.0, 1.0))
+    wet = float(p.get("reverb", 0.0))
+
+    # Draw the reverb and second-render seeds up front, in the same order as
+    # before, so every role keeps rendering bit-identically.
+    wet_seed = int(rng.integers(1 << 31)) if wet > 0 else 0
+    rng2 = None
+    mono2 = None
+    wet_seed2 = 0
     if width > 0:
         rng2 = np.random.default_rng(int(rng.integers(1 << 31)))
         mono2 = fn(ev, sr, rng2, p)
         mono2 = mono2 - mono2.mean()
-        mono2 = _edges(mono2, sr, ev.role)
-        if wet > 0:
-            mono2 = _wet(mono2, sr, p, wet, int(rng2.integers(1 << 31)), tail)
-        mid = 0.5 * (mono + mono2)
-        side = 0.5 * (mono - mono2) * width
-        left, right = mid + side, mid - side
-    else:
-        left, right = pan(mono, ev.pan)
+        wet_seed2 = int(rng2.integers(1 << 31)) if wet > 0 else 0
 
-    return np.stack([left, right], axis=1) * db_to_gain(ev.gain_db)
+    def _finish(m: np.ndarray, m2: np.ndarray | None) -> np.ndarray:
+        m = _edges(m, sr, ev.role)
+        if wet > 0:
+            m = _wet(m, sr, p, wet, wet_seed, tail)
+        if m2 is not None:
+            m2 = _edges(m2, sr, ev.role)
+            if wet > 0:
+                m2 = _wet(m2, sr, p, wet, wet_seed2, tail)
+            mid = 0.5 * (m + m2)
+            side = 0.5 * (m - m2) * width
+            left, right = mid + side, mid - side
+        else:
+            left, right = pan(m, ev.pan)
+        return np.stack([left, right], axis=1) * db_to_gain(ev.gain_db)
+
+    if ev.role in CONTINUOUS_ROLES:
+        # Continuous roles fade in by design; their sync promise is the apex.
+        # Measure the shift on the FINAL stereo event (after the edge fades,
+        # reverb and mid/side), then apply it to the dry mono signals so the
+        # edge fade still starts the clip at zero (no click). The shift is
+        # never skipped, so the apex lands on the score's peak time.
+        target = int(np.clip(ev.apex - ev.t, 0.0, len(mono) / sr) * sr)
+        shift = target - envelope_peak(_finish(mono, mono2), sr)
+        if shift:
+            mono = shift_clip(mono, shift)
+            if mono2 is not None:
+                mono2 = shift_clip(mono2, shift)
+        return _finish(mono, mono2)
+
+    return _finish(mono, mono2)

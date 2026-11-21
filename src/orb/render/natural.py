@@ -142,6 +142,25 @@ def _n(ev: Event, sr: int) -> int:
     return max(1, int(ev.dur * sr))
 
 
+def _fast_attack(env: np.ndarray, sr: int, level_db: float = -40.0) -> np.ndarray:
+    """A fast onset under a slow envelope.
+
+    A note, chirp or peep whose own amplitude envelope rises over tens of
+    milliseconds would make the event's first audible sample late. This ramps
+    the envelope to `level_db` over ~0.5 ms and holds it there until the
+    envelope's own rise catches up, so the sound begins on the event start.
+    """
+    n = len(env)
+    a = min(n, max(2, int(0.0005 * sr)))
+    floor = np.zeros(n)
+    floor[:a] = 10.0 ** (level_db / 20.0) * (0.5 - 0.5 * np.cos(np.pi * (np.arange(a) + 0.5) / a))
+    floor[a:] = 10.0 ** (level_db / 20.0)
+    peak = int(np.argmax(env)) if n else 0
+    if peak > a:
+        env[:peak] = np.maximum(env[:peak], floor[:peak])
+    return env
+
+
 def _tone(freq: np.ndarray, sr: int, phase: float = 0.0) -> np.ndarray:
     """A sine following the instantaneous frequency curve `freq` (Hz)."""
     return np.sin(phase + TAU * np.cumsum(freq) / sr)
@@ -298,7 +317,7 @@ def _bird_note(sr: int, kind: str, f_a: float, f_b: float, length: float, crng: 
     ph = TAU * np.cumsum(f) / sr + crng.uniform(0, TAU)
     y = np.sin(ph) + h2 * np.sin(2 * ph + 0.4) + 0.3 * h2 * np.sin(3 * ph + 1.1) * (3 * f < 0.45 * sr)
     # Louder where the sweep is higher: the syrinx's output rises with tension.
-    return y * env * (f / f.mean()) ** 0.7
+    return y * _fast_attack(env, sr) * (f / f.mean()) ** 0.7
 
 
 def _bird_song(n: int, sr: int, kind: int, crng: np.random.Generator, start: float, base: float,
@@ -358,7 +377,7 @@ def _bird_chirp(ev, sr, rng, crng, p, seed):
     in any real recording of birds."""
     n = _n(ev, sr)
     kind = seed % 4
-    near = _bird_song(n, sr, kind, crng, 0.01, crng.uniform(0.88, 1.12))
+    near = _bird_song(n, sr, kind, crng, 0.0, crng.uniform(0.88, 1.12))
     far_l = np.zeros(n)
     far_r = np.zeros(n)
     for _ in range(int(crng.integers(1, 3))):
@@ -390,7 +409,7 @@ def _cricket_voice(n: int, sr: int, crng: np.random.Generator, fc: float, trill:
     pulse = (np.sin(ph) + h2 * np.sin(2 * ph + 0.5) + 0.3 * h2 * np.sin(3 * ph + 1.3)) * _anim_env(k, 0.25, 0.8)
     if trill:
         level = 0.35 + 0.65 * _smooth(crng, n, sr, crng.uniform(0.3, 0.8))
-        tm = crng.uniform(0.0, 0.3)
+        tm = 0.0
         while tm < dur:
             at = int(tm * sr)
             _anim_add(out, at, level[min(at, n - 1)] * crng.uniform(0.85, 1.0) * pulse)
@@ -399,7 +418,7 @@ def _cricket_voice(n: int, sr: int, crng: np.random.Generator, fc: float, trill:
     per = int(crng.integers(3, 6))
     shape = 0.65 + 0.35 * np.sin(np.pi * (np.arange(per) + 0.6) / (per + 0.2))
     chirp_period = 1.0 / crng.uniform(1.6, 3.0)
-    tm = crng.uniform(0.0, chirp_period)
+    tm = 0.0
     while tm < dur:
         for j in range(per):
             _anim_add(out, int((tm + j / rate) * sr), shape[j] * crng.uniform(0.88, 1.0) * pulse)
@@ -626,10 +645,13 @@ def _wave_crash(ev, sr, rng, crng, p, seed):
     small = _norm(cloud(wash_env, 500.0, 0.6, 2.2, 2.8, 0.5, 1.2))
     thump = _water_band(_burst(rng, n, int(t_b * sr), int(0.5 * sr), 0.06 + 0.06 * size, sr, rise=0.02), sr, 30.0, 160.0, order=2)
     thump = (0.12 if kind == 0 else 0.3 * size) * _norm(thump)
+    # the wave's leading edge arrives at the event start: a low swell of the
+    # rumble over ~4 ms, before the main build.
+    arrival = _attack(n, sr, 0.0, 0.004) * np.exp(-t / 0.2)
 
     def chan(common):
         # turbulence: brown-ish rumble and a pinkish roar
-        rumble = _water_noise(rng, n, sr, 60.0, 400.0) * (0.5 * pre + roar_env + 0.4 * wash_env)
+        rumble = _water_noise(rng, n, sr, 60.0, 400.0) * (0.5 * pre + roar_env + 0.4 * wash_env + 0.5 * arrival)
         roar_n = _water_noise(rng, n, sr, 250.0, 3000.0) * roar_env
         # the plunge hits: crackle of impacts, dense
         splat = _water_crackle(rng, crng, n, sr, 6000.0 * roar_env + 1.0, 300.0, 7000.0, alpha=1.8)
@@ -705,11 +727,11 @@ def _air_narrow(rng, n, sr, f, bw):
 
 def _air_doppler(x, sr, dist, c=343.0):
     """`x` as heard from `dist(t)` metres away: the travel time dist/c is a
-    moving delay (the Doppler shift falls out of it), relative to the closest
-    point so nothing is pushed out of the clip."""
+    moving delay (the Doppler shift falls out of it), relative to the start so
+    the sound's first audible sample stays at the event start."""
     n = len(x)
     i = np.arange(n, dtype=np.float64)
-    d = (dist - dist.min()) / c * sr
+    d = (dist - dist[0]) / c * sr
     return np.interp(i - d, i, x, left=0.0)
 
 
@@ -739,7 +761,7 @@ def _wind_gust(ev, sr, rng, crng, p, seed):
     eddies = 0.5 * _smooth(crng, n, sr, 0.9) + 0.3 * _smooth(crng, n, sr, 2.5) + 0.2 * _smooth(crng, n, sr, 7.0) - 0.5
     u = np.clip(base + (1.0 - base) * gust + 0.6 * eddies, 0.05, None)
     u = u / u.max()
-    shape = _attack(n, sr, 0.0, min(0.15, 0.05 * dur)) * _fade_out(n, sr, min(0.3, 0.1 * dur))
+    shape = _attack(n, sr, 0.0, 0.002) * _fade_out(n, sr, min(0.3, 0.1 * dur))
     if kind == 0:  # pressure slaps: eddies the size of the listener's head hitting it
         buffet = 0.3 + 2.0 * _smooth(crng, n, sr, 5.0) ** 4
     else:
@@ -783,7 +805,7 @@ def _splash(ev, sr, rng, crng, p, seed):
     t = np.arange(n) / sr
     kind = seed % 3
     size = (0.35, 0.75, 1.4)[kind]
-    t0 = 0.008
+    t0 = 0.0
     a0 = int(t0 * sr)
     after = np.maximum(t - t0, 0.0)
     slap = _water_band(_burst(rng, n, a0, int(0.12 * sr), 0.003 + 0.008 * size, sr, rise=0.0007), sr, 200.0, 9000.0, order=2)
@@ -866,7 +888,7 @@ def _frog_pulse(sr: int, fd: float, length: float, crng: np.random.Generator, lo
     t = np.arange(k) / sr
     ph = TAU * np.cumsum(fd * (1.0 + 0.04 * t / length)) / sr + crng.uniform(0, TAU)
     y = np.sin(ph) + 0.15 * np.sin(2 * ph + 0.5) + low * np.sin(0.5 * ph + 0.9)
-    env = (1.0 - np.exp(-t / 0.0012)) * np.exp(-t / (0.4 * length))
+    env = _fast_attack((1.0 - np.exp(-t / 0.0012)) * np.exp(-t / (0.4 * length)), sr)
     return y * env * _fade_out(k, sr, 0.25 * length)
 
 
@@ -904,7 +926,7 @@ def _frog_peeps(n: int, sr: int, crng: np.random.Generator, out: np.ndarray, sta
         k = int(L * sr)
         u = np.arange(k) / k
         ph = TAU * np.cumsum(f0 * (0.86 + 0.14 * u**0.7)) / sr
-        y = (np.sin(ph) + 0.08 * np.sin(2 * ph)) * _anim_env(k, 0.5, 0.8)
+        y = (np.sin(ph) + 0.08 * np.sin(2 * ph)) * _fast_attack(_anim_env(k, 0.5, 0.8), sr)
         _anim_add(out, int(t * sr), gain * crng.uniform(0.85, 1.0) * y)
         t += period * crng.uniform(0.85, 1.15)
 
@@ -925,7 +947,7 @@ def _frog(ev, sr, rng, crng, p, seed):
         s_near, s_far = crng.uniform(0.92, 1.08), crng.uniform(0.9, 1.1)
         for c in range(1 + others):
             f0 = crng.uniform(95, 125)
-            t = 0.03 if c == 0 else crng.uniform(0.9, 1.6)
+            t = 0.0 if c == 0 else crng.uniform(0.9, 1.6)
             notes = []
             for _ in range(int(crng.integers(2, 4)) if c == 0 else 2):
                 if t + 0.1 > dur:
@@ -949,7 +971,7 @@ def _frog(ev, sr, rng, crng, p, seed):
         far_r = _frog_sac(far_r, sr, sac(s_far), 0.0016)
     else:
         call = _frog_ribbit if kind == 0 else _frog_peeps
-        call(n, sr, crng, near, 0.02, 1.0)
+        call(n, sr, crng, near, 0.0, 1.0)
         for _ in range(others):
             y = np.zeros(n)
             call(n, sr, crng, y, crng.uniform(0.0, 0.9), crng.uniform(0.2, 0.45) if kind == 0 else crng.uniform(0.2, 0.9))
@@ -996,7 +1018,7 @@ def _owl_hoot(sr: int, f0: float, L: float, crng, rng, tremolo: float = 0.0) -> 
         env *= 1.0 - tremolo * (0.5 + 0.5 * np.sin(TAU * crng.uniform(9, 13) * t)) * np.clip((u - 0.25) / 0.3, 0, 1)
     m = int(0.07 * sr)
     h = m // 2
-    hb = _norm(_anim_lowpass(rng.standard_normal(m), sr, 900.0, order=4)) * np.sin(np.pi * np.arange(m) / m) ** 2 * 0.25
+    hb = _norm(_anim_lowpass(rng.standard_normal(m), sr, 900.0, order=4)) * _owl_env(m, sr, 0.003, 0.03) * 0.25
     y = np.concatenate([hb[:h], y * env])
     y[h:m] += hb[h:m]
     return y
@@ -1025,7 +1047,7 @@ def _owl(ev, sr, rng, crng, p, seed):
     span = pattern[-1][0] + pattern[-1][1]
     sc = min(1.0, (dur - 0.08) / span) if dur > 0.12 else 0.0
     mono = np.zeros(n)
-    start = 0.03
+    start = 0.0
     while sc > 0 and start + span * sc < dur:
         for off, L, a, trem in pattern:
             _anim_add(mono, int((start + off * sc) * sr), a * _owl_hoot(sr, f0 * crng.uniform(0.99, 1.01), L * sc, crng, rng, trem))
@@ -1123,7 +1145,7 @@ def _glass_break(ev, sr, rng, crng, p, seed):
     n = _n(ev, sr)
     dur = n / sr
     kind = seed % 3
-    t0 = 0.004
+    t0 = 0.0
     at0 = int(t0 * sr)
     crack = np.zeros(n)
     _bells_place(crack, at0, bandlimit(_burst(rng, int(0.08 * sr), 0, int(0.07 * sr), (0.01, 0.016, 0.012)[kind], sr, rise=0.0003), sr, 500.0, None, order=2, pad=1024))
@@ -1209,7 +1231,7 @@ def _clock_tick(ev, sr, rng, crng, p, seed):
     beat = crng.uniform(0.0, 0.04) if kind != 1 else 0.0  # out of beat
     pal = [int(crng.integers(1 << 31)) for _ in range(2)]
     out = np.zeros(n)
-    tm = crng.uniform(0.005, 0.03)
+    tm = 0.0
     i = 0
     while tm < dur - 0.04:
         tock = i % 2
@@ -1267,7 +1289,7 @@ def _phone_vibrate(n, sr, rng, crng):
     cycle = on + crng.uniform(0.8, 1.1)
     exc = np.zeros(n)
     hum = np.zeros(n)
-    start = 0.01
+    start = 0.0
     while start < dur - 0.2:
         at = int(start * sr)
         k = min(int(on * sr), n - at - int(0.02 * sr))
@@ -1305,7 +1327,7 @@ def _phone_ring(ev, sr, rng, crng, p, seed):
         else:
             cadence = [(0.0, 0.4), (0.6, 0.4)]
             cycle = 3.0
-        start = 0.01
+        start = 0.0
         while start < dur - 0.2:
             for off, L in cadence:
                 at = int((start + off) * sr)
@@ -1324,7 +1346,7 @@ def _phone_ring(ev, sr, rng, crng, p, seed):
         bars = {}
         w = int(0.0015 * sr)
         mallet = np.sin(np.pi * (np.arange(w) + 0.5) / w)  # a soft mallet's contact
-        start = 0.01
+        start = 0.0
         while start < dur - 0.2:
             for j, s in enumerate(steps):
                 at = int((start + j * note) * sr)
@@ -1449,7 +1471,7 @@ def _keyboard_typing(ev, sr, rng, crng, p, seed):
         ((900.0, 7000.0), 0.006, 0.03, (120.0, 1100.0, 0.05, 14), 1.0, 0.3, 0.2),  # typewriter
     )[kind]
     line = int(crng.integers(14, 30))
-    tm = crng.uniform(0.01, 0.06)
+    tm = 0.0
     word = int(crng.integers(2, 9))
     i = 0
     chars = 0
@@ -1521,7 +1543,7 @@ def _mouse_click(ev, sr, rng, crng, p, seed):
     out = np.zeros(n)
     sw = int(crng.integers(1 << 31))  # one switch, one shell
     shell = int(crng.integers(1 << 31))
-    presses = [0.004]
+    presses = [0.0]
     if seed % 2 == 1:
         presses.append(0.004 + crng.uniform(0.11, 0.16))
     for tm in presses:
@@ -1572,7 +1594,7 @@ def _camera_shutter(ev, sr, rng, crng, p, seed):
         _desk_add(out, at, _norm(w), 0.18)
 
     if kind == 1:
-        tm = 0.004
+        tm = 0.0
         fps = crng.uniform(6.0, 8.0)
         while tm < dur - 0.13:
             at = int(tm * sr)
@@ -1583,16 +1605,16 @@ def _camera_shutter(ev, sr, rng, crng, p, seed):
             tm += 1.0 / fps * crng.uniform(0.99, 1.01)
     elif kind == 0:
         sp = crng.uniform(0.04, 0.07)
-        clack(int(0.004 * sr), 1.0, 0)
-        clack(int((0.004 + sp) * sr), 0.85, 1, 0.8)
-        whirr(int((0.01 + sp) * sr), crng.uniform(0.07, 0.1))
+        clack(0, 1.0, 0)
+        clack(int(sp * sr), 0.85, 1, 0.8)
+        whirr(int((0.006 + sp) * sr), crng.uniform(0.07, 0.1))
     else:
         sp = crng.uniform(0.012, 0.025)
-        clack(int(0.004 * sr), 0.9, 0, 1.4)
-        clack(int((0.004 + sp) * sr), 0.6, 1, 1.4)
+        clack(0, 0.9, 0, 1.4)
+        clack(int(sp * sr), 0.6, 1, 1.4)
         # wind-on: ratchet teeth at an uneven pace (the thumb speeds up and
         # slows down), a friction drag, then the lever springs home
-        st = 0.004 + crng.uniform(0.18, 0.26)
+        st = crng.uniform(0.18, 0.26)
         span = min(crng.uniform(0.2, 0.28), max(0.05, dur - st - 0.08))
         tt = st
         while tt < st + span:
@@ -1623,7 +1645,7 @@ def _paper_rustle(ev, sr, rng, crng, p, seed):
     crumple = seed % 2 == 1
     t = np.arange(n) / sr
     gest = []  # (start, length, intensity)
-    tm = crng.uniform(0.0, 0.08)
+    tm = 0.0
     while tm < dur - 0.1:
         ln = crng.uniform(0.25, 0.7) if crumple else crng.uniform(0.2, 0.6)
         gest.append((tm, min(ln, dur - tm - 0.02), crng.uniform(0.5, 1.0)))
@@ -1634,6 +1656,8 @@ def _paper_rustle(ev, sr, rng, crng, p, seed):
         act = np.maximum(act, gi * np.where((t >= g0) & (t <= g0 + gl), np.sin(np.pi * u) ** 0.7, 0.0))
     if crumple:
         act *= 1.0 - 0.45 * t / dur  # the ball tightens
+    # the first grab of the sheet is immediate, so the rustle begins on time
+    act = np.maximum(act, 0.8 * _attack(n, sr, 0.0, 0.001) * np.exp(-t / 0.015))
 
     def chan(r):
         out = np.zeros(n)
@@ -1657,7 +1681,7 @@ def _paper_rustle(ev, sr, rng, crng, p, seed):
                 _desk_add(flex, int((g0 + r.uniform(0.0, 0.6) * gl) * sr), fl, gi)
         return _norm(out) + (0.12 if crumple else 0.22) * swish + (0.15 if crumple else 0.3) * flex
 
-    a = _attack(n, sr, 0.0, 0.01)
+    a = _attack(n, sr, 0.0, 0.001)
     return chan(rng) * a, chan(np.random.default_rng(int(rng.integers(1 << 31)))) * a
 
 
@@ -1677,15 +1701,15 @@ def _cork_pop(ev, sr, rng, crng, p, seed):
     dur = n / sr
     t = np.arange(n) / sr
     champ = seed % 2 == 1
-    t0 = min(0.3 * dur, crng.uniform(0.12, 0.2) if not champ else crng.uniform(0.03, 0.06))
+    t0 = 0.0 if champ else min(0.3 * dur, crng.uniform(0.12, 0.2))
     at = int(t0 * sr)
     tt = np.maximum(t - t0, 0.0)
     mono = np.zeros(n)
 
     if not champ:
         # the cork twisting out: two or three short rubbery squeaks
-        for _ in range(int(crng.integers(2, 4))):
-            s0 = crng.uniform(0.0, max(0.01, t0 - 0.06))
+        for i in range(int(crng.integers(2, 4))):
+            s0 = 0.0 if i == 0 else crng.uniform(0.001, max(0.01, t0 - 0.06))
             L = crng.uniform(0.02, 0.05)
             k = int(L * sr)
             a0 = int(s0 * sr)
@@ -1696,8 +1720,12 @@ def _cork_pop(ev, sr, rng, crng, p, seed):
             ph = np.cumsum(rate) / sr
             pul = np.zeros(k)
             pul[np.nonzero(np.diff(np.floor(ph), prepend=0.0) > 0)[0]] = 1.0
+            env = np.sin(np.pi * u)
+            if i == 0:
+                pul[0] = 1.0  # the cork's first slip lands on the event start
+                env[0] = 1.0
             sq = np.zeros(n)
-            sq[a0 : a0 + k] = pul * np.sin(np.pi * u) * crng.uniform(0.5, 1.0)
+            sq[a0 : a0 + k] = pul * env * crng.uniform(0.5, 1.0)
             mono += 0.12 * _norm(_fftconv(sq, _modes_ir((1400.0, 2300.0, 3300.0), (0.006, 0.004, 0.003), (1.0, 0.6, 0.3), sr, n), n))
 
     # the pulse: a smooth 0.5-1 ms push (a suck for wine), then the neck's
@@ -1780,7 +1808,7 @@ def _coin_drop(ev, sr, rng, crng, p, seed):
         exc_free = np.zeros(n)
         exc_damp = np.zeros(n)
         if kind == 0:
-            tm, a = 0.005, 1.0
+            tm, a = 0.0, 1.0
             gap = crng.uniform(0.16, 0.26)
             ratio = crng.uniform(0.5, 0.62)
             for _b in range(int(crng.integers(4, 7))):
@@ -1799,8 +1827,8 @@ def _coin_drop(ev, sr, rng, crng, p, seed):
             t_set = tm
             end = settle(t_set, 0.5 * a + 0.25, min(crng.uniform(0.35, 0.7), dur - t_set - 0.08), crng.uniform(18, 30), 140.0, exc_damp)
         else:
-            exc_free[int(0.005 * sr)] = 0.8
-            clicks_t.append(0.005)
+            exc_free[0] = 0.8
+            clicks_t.append(0.0)
             clicks_a.append(0.8)
             t_set = 0.02
             T = crng.uniform(0.7, 0.85) * dur
@@ -1826,7 +1854,7 @@ def _coin_drop(ev, sr, rng, crng, p, seed):
         coins = [_coin_ir(sr, crng, crng.uniform(0.85, 1.3), crng.uniform(0.15, 0.35)) for _ in range(k)]
         exc_dish = np.zeros(n)
         for c in range(k):
-            tm = 0.005 + crng.gamma(1.5, 0.035)
+            tm = crng.gamma(1.5, 0.035) if c else 0.0
             a = crng.uniform(0.5, 1.0)
             gap = crng.uniform(0.03, 0.08)
             for _b in range(int(crng.integers(2, 5))):
@@ -1899,6 +1927,8 @@ def _wood_creak(ev, sr, rng, crng, p, seed):
     idx = np.nonzero(np.diff(np.floor(ph)) > 0)[0]
     amps = act[idx] * crng.uniform(0.6, 1.0, len(idx))
     slips = np.zeros(n)
+    # the creak begins on the event start, not when the first slip happens to fire
+    slips[0] = crng.uniform(0.6, 1.0)
     slips[idx] = amps
     f = crng.uniform(380, 520) * (0.7 if kind == 2 else 1.0)
     freqs = f * np.array((1.0, 1.9, 2.7, 3.8, 5.2))
@@ -1940,7 +1970,7 @@ def _heartbeat(ev, sr, rng, crng, p, seed):
         mono[at : at + k] += amp * y
         tex[at : at + k] += amp * env
 
-    tm = 0.03
+    tm = 0.0
     while tm < dur - 0.2:
         insp = 0.5 + 0.5 * np.sin(TAU * tm / resp + rph)
         a = crng.uniform(0.88, 1.0) * (1.0 - 0.08 * insp)
@@ -1988,6 +2018,7 @@ def _applause(ev, sr, rng, crng, p, seed):
     cfg = np.arange(people) % n_cfg  # each person's usual hand shape
     rate = crng.uniform(2.5, 4.5, people) if kind == 0 else crng.uniform(3.0, 5.5, people)
     onset = crng.gamma(2.0, 0.06 if kind else 0.1, people)
+    onset -= onset.min()  # the first clap lands on the event start; the rest spread after it
     stop = np.minimum(dur * crng.uniform(0.72, 0.97, people), dur - L / sr - 0.01)
     level = crng.lognormal(0.0, 0.35, people)
     w = crng.uniform(0.1, 0.9, people) if kind else crng.uniform(0.25, 0.75, people)
@@ -2027,9 +2058,9 @@ def _pouring_water(ev, sr, rng, crng, p, seed):
     dur = n / sr
     t = np.arange(n) / sr
     glass = seed % 2 == 0
-    t_on = 0.02
+    t_on = 0.0
     t_off = max(0.4, dur - crng.uniform(0.25, 0.45))
-    flow = _attack(n, sr, t_on, 0.06) * (1.0 - _attack(n, sr, t_off, 0.18))
+    flow = _attack(n, sr, t_on, 0.005) * (1.0 - _attack(n, sr, t_off, 0.18))
     wob = 0.8 + 0.2 * _smooth(crng, n, sr, 4.0)
     if not glass:
         # glugging: air bubbles back into the jug through the spout choke the
@@ -2080,7 +2111,7 @@ def _can_opening(ev, sr, rng, crng, p, seed):
     dur = n / sr
     t = np.arange(n) / sr
     beer = seed % 2 == 1
-    t_lift = 0.02 + crng.uniform(0.0, 0.03)
+    t_lift = 0.0
     lift = _strike(n, sr, int(t_lift * sr), (3100.0, 4700.0, 6900.0), (0.006, 0.004, 0.003), (1, 0.6, 0.4), rng, 0.0002, noise=0.8)
     t_c = t_lift + crng.uniform(0.07, 0.14)
     ac = int(t_c * sr)
@@ -2133,7 +2164,7 @@ def _clock_alarm(ev, sr, rng, crng, p, seed):
             g = np.array((0.7, 0.6, 1.0, 0.6)) * crng.uniform(0.6, 1.0, 4)
             irs.append(_bells_modes(np.r_[fa, fb], np.r_[ta, tb], np.r_[g, 0.7 * g], sr))
             excs.append(np.zeros(n))
-        tm = 0.005
+        tm = 0.0
         hits_t = []
         while tm < dur - 0.03:
             per = (1.0 / fh) * (1.0 + 0.05 * tm / dur) * crng.uniform(0.96, 1.04)
@@ -2156,7 +2187,7 @@ def _clock_alarm(ev, sr, rng, crng, p, seed):
         beeps = int(crng.integers(2, 5))
         on = crng.uniform(0.05, 0.08)
         gap = crng.uniform(0.11, 0.14)
-        start = 0.005
+        start = 0.0
         while start < dur - 0.1:
             for j in range(beeps):
                 at = int((start + j * gap) * sr)
@@ -2207,6 +2238,7 @@ def _punch(ev, sr, rng, crng, p, seed):
     # centre climbs as the fist speeds up, cut off by the hit
     u = np.clip(t / t0, 0.0, 1.0)
     swish_env = np.sin(0.5 * np.pi * u) ** 3 * (t < t0)
+    swish_env = np.maximum(swish_env, _attack(n, sr, 0.0, 0.002) * 0.35 * np.exp(-t / 0.03))
     noise = rng.standard_normal(n)
     sw_lo = bandlimit(noise, sr, 250.0, 900.0, order=2)
     sw_hi = bandlimit(noise, sr, 900.0, 3500.0, order=2)
@@ -2265,12 +2297,21 @@ def _sword_clash(ev, sr, rng, crng, p, seed):
         for s in range(0, n, blk):
             e = min(n, s + 2 * blk)
             c = 1800 + 2600 * float(u[s])
-            scrape[s:e] += bandlimit(noise[s:e], sr, c * 0.8, c * 1.2, order=2) * np.hanning(e - s)
+            k = e - s
+            win = np.hanning(k)
+            if s == 0:
+                # the shing starts at the event start, not at the window centre
+                a = min(k, max(2, int(0.002 * sr)))
+                win[:a] = np.sin(np.pi * (np.arange(a) + 0.5) / (2 * a))
+                win[a:] = 1.0
+                win[-blk:] = np.hanning(2 * blk)[blk:]
+            scrape[s:e] += bandlimit(noise[s:e], sr, c * 0.8, c * 1.2, order=2) * win
         env = np.sin(0.5 * np.pi * u) ** 2 * np.exp(-np.maximum(t - L, 0) / 0.05)
+        env = np.maximum(env, _attack(n, sr, 0.0, 0.002) * 0.4 * np.exp(-t / 0.04))
         ring = _blade(n, sr, int(L * sr), rng, crng)
         mono = 0.8 * _norm(scrape) * env + 0.7 * _norm(ring)
     else:
-        hits = (0.004,) if kind == 0 else (0.004, crng.uniform(0.18, 0.3))
+        hits = (0.0,) if kind == 0 else (0.0, crng.uniform(0.18, 0.3))
         mono = np.zeros(n)
         for h in hits:
             at = int(h * sr)
@@ -2325,7 +2366,7 @@ def _gunshot(ev, sr, rng, crng, p, seed):
     dur = n / sr
     t = np.arange(n) / sr
     kind = seed % 3  # 0 pistol, 1 rifle, 2 distant
-    t0 = 0.004
+    t0 = 0.0
     at = int(t0 * sr)
 
     T = (crng.uniform(0.0011, 0.0016), crng.uniform(0.0016, 0.0024), crng.uniform(0.002, 0.003))[kind]
@@ -2383,7 +2424,7 @@ def _car_horn(ev, sr, rng, crng, p, seed):
     kind = seed % 3
     f1 = crng.uniform(390, 430)
     f2 = f1 * crng.uniform(1.2, 1.26)
-    honks = {0: [(0.01, min(0.45, dur - 0.05))], 1: [(0.01, 0.16), (0.27, 0.22)], 2: [(0.01, dur - 0.08)]}[kind]
+    honks = {0: [(0.0, min(0.45, dur - 0.05))], 1: [(0.0, 0.16), (0.27, 0.22)], 2: [(0.0, dur - 0.08)]}[kind]
     mono = np.zeros(n)
     amps = [1.0 / k ** 0.9 for k in range(1, 18)]
     for st, L in honks:
@@ -2396,7 +2437,7 @@ def _car_horn(ev, sr, rng, crng, p, seed):
         tt = np.arange(k) / sr
         wob = 1.0 + 0.002 * np.sin(TAU * 6 * tt)
         y = _harmonic(f1 * wob, sr, amps) + 0.9 * _harmonic(f2 * wob, sr, amps, phase=1.0)
-        env = np.clip(tt / 0.012, 0, 1) * np.clip((L - tt) / 0.02, 0, 1)
+        env = np.clip(tt / 0.002, 0, 1) * np.clip((L - tt) / 0.02, 0, 1)
         mono[at : at + k] += y * env
     # the flare: a broad resonance around 2-3 kHz, little below 300 Hz
     mono = bandlimit(mono, sr, 300.0, 4500.0, order=2) + 0.6 * bandlimit(mono, sr, 1800.0, 3200.0, order=2)
@@ -2461,7 +2502,7 @@ def _siren(ev, sr, rng, crng, p, seed):
         d = int(crng.uniform(0.04, 0.3) * sr)
         wet[d:] += crng.uniform(0.15, 0.35) * echo[: n - d]
     rumble = _norm(_air_band(rng.standard_normal(n), sr, (40.0, 300.0, 2, 1.0))) * (d0 / dist) * 0.05
-    env = _attack(n, sr, 0.0, 0.12) * _fade_out(n, sr, min(0.5, 0.2 * dur))
+    env = _attack(n, sr, 0.0, 0.002) * _fade_out(n, sr, min(0.5, 0.2 * dur))
     mono = (_norm(wet) + rumble) * env
     p["reverb"], p["reverb_decay"] = 0.25, 1.4
     return mono, _decorrelate(mono, sr, crng, span=0.04)
@@ -2547,9 +2588,9 @@ def _engine(ev, sr, rng, crng, p, seed):
         mono = _norm(mono) + tyres
         mono = _air_doppler(_air_absorb(mono, sr, d0 / dist) * (d0 / dist), sr, dist)
         side = x / dist
-        env = _attack(n, sr, 0.0, 0.05) * _fade_out(n, sr, min(0.4, 0.2 * dur))
+        env = _attack(n, sr, 0.0, 0.002) * _fade_out(n, sr, min(0.4, 0.2 * dur))
         return mono * np.sqrt(0.5 * (1 - side)) * env, mono * np.sqrt(0.5 * (1 + side)) * env
-    mono = mono * _attack(n, sr, 0.0, 0.1) * _fade_out(n, sr, min(0.4, 0.2 * dur))
+    mono = mono * _attack(n, sr, 0.0, 0.002) * _fade_out(n, sr, min(0.4, 0.2 * dur))
     return mono, _decorrelate(mono, sr, crng, span=0.02)
 
 
@@ -2690,7 +2731,7 @@ def _fireworks(ev, sr, rng, crng, p, seed):
                 crackle[c] += level * _grains(rng, n, tt, amp * gc, sr)
 
     if kind == 2:  # a distant show
-        tm = crng.uniform(0.0, 0.3)
+        tm = 0.0
         while tm < dur - 1.0:
             far = crng.uniform(0.5, 1.0)
             shell(tm - crng.uniform(1.2, 2.0), tm, False, crng.random() < 0.3, crng.uniform(0.4, 1.0), far)
@@ -2701,7 +2742,7 @@ def _fireworks(ev, sr, rng, crng, p, seed):
         hi_crackle = 5000.0
     else:
         flight = crng.uniform(0.9, 1.4) * min(1.0, dur / 3.0)
-        shell(0.02, 0.02 + flight, kind == 0 or crng.random() < 0.5, kind == 1, 1.0, crng.uniform(0.0, 0.25))
+        shell(0.0, flight, kind == 0 or crng.random() < 0.5, kind == 1, 1.0, crng.uniform(0.0, 0.25))
         p["reverb"], p["reverb_decay"] = 0.25, 1.6
         hi_crackle = 8000.0
 
