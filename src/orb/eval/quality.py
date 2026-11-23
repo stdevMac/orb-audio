@@ -147,13 +147,21 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "rain_on_umbrella": (5.0, "rain", ["Rain", "Raindrop", "Rain on surface"], "rain on an umbrella"),
     "bath_filling": (5.0, None, ["Bathtub (filling or washing)", "Water tap, faucet"], "a bath filling with water"),
     "shower": (5.0, None, ["Water tap, faucet", "Bathtub (filling or washing)", "Spray"], "a shower running"),
+    "helicopter": (5.0, "helicopter", ["Helicopter"], "a helicopter"),
+    "airplane": (5.0, "airplane", ["Fixed-wing aircraft, airplane", "Aircraft", "Jet engine", "Propeller, airscrew"],
+                 "an airplane flying"),
+    "train": (5.0, "train", ["Train", "Rail transport", "Railroad car, train wagon", "Train wheels squealing"],
+              "a train passing"),
+    "chainsaw": (4.0, "chainsaw", ["Chainsaw"], "a chainsaw"),
+    "hand_saw": (4.0, "hand_saw", ["Sawing"], "a hand saw cutting wood"),
+    "insects_buzz": (4.0, "insects", ["Insect", "Fly, housefly", "Bee, wasp, etc.", "Buzz"], "a buzzing fly"),
 }
 
 
 def role_table() -> dict[str, tuple[float, str | None, list[str], str]]:
     """The role -> (event dur, ESC-50 class, AudioSet labels, CLAP text) table.
 
-    Covers every role in :data:`orb.score.EVENT_ROLES` (57). The ESC-50 class
+    Covers every role in :data:`orb.score.EVENT_ROLES` (77). The ESC-50 class
     is ``None`` where no ESC-50 category matches (all ten designed roles, and
     a few foley roles with no close category).
     """

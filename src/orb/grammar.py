@@ -135,6 +135,12 @@ EVENT_STYLE = {
     "rain_on_umbrella": ("pattering, close", 0.00, -14.0, 5.00),
     "bath_filling": ("roaring, bubbly", 0.00, -14.0, 5.00),
     "shower": ("hissing spray, tiled", 0.00, -14.0, 5.00),
+    "helicopter": ("thudding, chopping", 0.00, -10.0, 5.00),
+    "airplane": ("roaring, droning", 0.50, -12.0, 5.00),
+    "train": ("rumbling, clattering", 0.00, -10.0, 5.00),
+    "chainsaw": ("buzzing, snarling", 0.00, -10.0, 4.00),
+    "hand_saw": ("rasping, rhythmic", 0.00, -12.0, 4.00),
+    "insects_buzz": ("buzzing, droning", 0.00, -16.0, 4.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
