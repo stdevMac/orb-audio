@@ -2820,3 +2820,13 @@ VARIANTS.update(_kh.VARIANTS)
 PARAMS.update(_kh.PARAMS)
 TONAL = TONAL + _kh.TONAL
 FNS.update(_kh.FNS)
+# The "surfaces" kit (footsteps per surface, branch snap, rock fall, fire
+# crackle) lives in its own module and joins the natural roles here.
+from . import kit_surfaces as _ks  # noqa: E402
+
+ROLES = ROLES + _ks.ROLES
+VARIANTS.update(_ks.VARIANTS)
+PARAMS.update(_ks.PARAMS)
+FNS.update(_ks.FNS)
+TONAL = TONAL + _ks.TONAL
+assert set(FNS) == set(ROLES) == set(VARIANTS) == set(PARAMS)

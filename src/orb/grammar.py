@@ -128,6 +128,15 @@ EVENT_STYLE = {
     "phone_vibrate": ("buzzing, rattling", 0.00, -14.0, 3.00),
     "light_switch": ("clicking, sharp", 0.00, -14.0, 0.40),
     "book_close": ("thudding, papery", 0.15, -12.0, 0.60),
+    "footsteps_gravel": ("crunching, steady", 0.00, -14.0, 3.00),
+    "footsteps_snow": ("crunching, soft", 0.00, -14.0, 3.00),
+    "footsteps_wood": ("hollow, steady", 0.00, -14.0, 3.00),
+    "footsteps_leaves": ("crackling, rustling", 0.00, -14.0, 3.00),
+    "footsteps_metal": ("clanging, ringing", 0.00, -14.0, 3.00),
+    "footsteps_water": ("splashing, wet", 0.00, -14.0, 3.00),
+    "branch_snap": ("sharp, woody", 0.00, -10.0, 1.00),
+    "rock_fall": ("rocky, tumbling", 0.00, -10.0, 3.00),
+    "fire_crackle": ("crackling, warm", 0.00, -14.0, 5.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
