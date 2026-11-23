@@ -916,9 +916,10 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     fn = _FNS.get(ev.role)
     if fn is None:  # the everyday / nature / action library (v0.3), the game kit (v2)
         from .kit_game import FNS as _KIT
+        from .kit_home import FNS as _HOME
         from .natural import FNS as _NAT
 
-        fn = _NAT.get(ev.role) or _KIT[ev.role]
+        fn = _NAT.get(ev.role) or _KIT.get(ev.role) or _HOME[ev.role]
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     cap = _stop(ev.role)
@@ -952,3 +953,6 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     side = 0.5 * (left - right) * width * np.sqrt(0.5)
     out_l, out_r = pan(mid, ev.pan)
     return np.stack([out_l + side, out_r - side], axis=1) * db_to_gain(ev.gain_db)
+
+# home (v0.2): a doorbell's chime bars are tuned; round robin must not detune them.
+FIXED_PITCH = FIXED_PITCH | {"doorbell"}

@@ -158,6 +158,23 @@ ROLE_PHRASES: dict[str, list[str]] = {
                   "falling to the ground", "body drop|body drops", "knocked down"],
     "landing": ["landing|landings", "jump landing", "landing from a jump", "feet landing", "hitting the ground",
                 "landing on the floor", "heavy landing"],
+    # the home kit (v2)
+    "keys_jingle": ["keys jingling", "jingling keys", "keys jangling", "bunch of keys", "set of keys", "car keys",
+                    "keyring", "house keys", "shaking keys", "keys rattling"],
+    "doorbell": ["doorbell|doorbells", "doorbell ringing", "door chime", "someone ringing the doorbell",
+                 "front door bell", "doorbell chime"],
+    "scissors_cut": ["scissors", "scissors cutting", "cutting with scissors", "snipping scissors", "scissors snip",
+                     "cutting paper", "shears snipping"],
+    "tape_pull": ["packing tape", "tape being pulled", "tape pull", "tape ripping", "duct tape", "tape gun",
+                  "sticky tape", "pulling tape off the roll", "taping a box"],
+    "plastic_bag_rustle": ["plastic bag|plastic bags", "plastic bag rustling", "rustling bag", "crinkling plastic",
+                           "carrier bag", "shopping bag rustle", "crinkly wrapper", "bin bag"],
+    "phone_vibrate": ["phone vibrating", "phone vibrate", "vibrating phone", "phone on vibrate", "phone buzzing",
+                      "buzzing phone on a table", "silent mode phone", "vibration alert"],
+    "light_switch": ["light switch|light switches", "flicking the light switch", "lights switched on",
+                     "flipping a light switch", "wall switch", "lamp switch", "turning on the lights"],
+    "book_close": ["book closing", "closing a book", "book slammed shut", "book shut", "shutting a book",
+                   "hardback book closing", "book being closed"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -167,6 +184,7 @@ COUNTABLE = {
     "metal_clang", "punch", "sword_clash", "gunshot", "car_horn", "can_opening", "wave_crash", "wind_gust",
     "church_bell", "frog", "owl", "wood_creak", "noise_sweep", "swell",
     "bow_shot", "arrow_hit", "gun_reload", "sword_draw", "chest_open", "lever_pull", "body_fall", "landing",
+    "doorbell", "scissors_cut", "tape_pull", "light_switch", "book_close",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -178,6 +196,7 @@ SPACING = {
     "noise_sweep": 1.6, "swell": 1.6,
     "bow_shot": 1.2, "arrow_hit": 0.9, "gun_reload": 1.8, "sword_draw": 1.6, "chest_open": 2.2, "lever_pull": 2.2,
     "body_fall": 1.4, "landing": 0.9,
+    "doorbell": 3.0, "scissors_cut": 1.6, "tape_pull": 1.4, "light_switch": 0.5, "book_close": 0.8,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
@@ -190,6 +209,7 @@ CONTINUOUS = {
     "footsteps", "bird_chirp", "crickets", "keyboard_typing", "clock_tick", "phone_ring", "heartbeat", "applause",
     "pouring_water", "paper_rustle", "engine", "siren", "clock_alarm", "fireworks",
     "vacuum_cleaner", "washing_machine", "brushing_teeth",
+    "keys_jingle", "plastic_bag_rustle", "phone_vibrate",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -275,6 +295,9 @@ HOME = {
     "sword_clash": "wind", "gunshot": "drone",
     "toilet_flush": "room_cold", "vacuum_cleaner": "room_cold", "washing_machine": "room_cold",
     "brushing_teeth": "room_cold",
+    "keys_jingle": "room_cold", "doorbell": "room_cold", "scissors_cut": "room_cold", "tape_pull": "room_cold",
+    "plastic_bag_rustle": "room_cold", "phone_vibrate": "room_cold", "light_switch": "room_cold",
+    "book_close": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -435,6 +458,14 @@ _VERB_FORMS = {
     "vacuum_cleaner": ["someone vacuums the carpet", "the vacuum cleaner starts", "someone hoovers the floor"],
     "washing_machine": ["the washing machine spins", "the laundry tumbles", "the washer runs"],
     "brushing_teeth": ["someone brushes their teeth", "he brushes his teeth", "she brushes her teeth"],
+    "keys_jingle": ["someone jingles their keys", "she pulls out her keys", "he tosses his keys on the table"],
+    "doorbell": ["someone rings the doorbell", "the doorbell rings", "a visitor rings at the door"],
+    "scissors_cut": ["someone cuts paper with scissors", "she snips the ribbon", "he cuts out a coupon"],
+    "tape_pull": ["someone tapes up a box", "he pulls a strip of tape", "she seals the parcel with tape"],
+    "plastic_bag_rustle": ["someone rummages in a plastic bag", "he scrunches up a bag", "she unpacks the shopping"],
+    "phone_vibrate": ["a phone vibrates on the table", "his phone buzzes", "her phone goes off on silent"],
+    "light_switch": ["someone flicks the light switch", "she turns off the light", "he switches on the lamp"],
+    "book_close": ["someone closes a book", "she snaps the book shut", "he shuts his book"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -580,7 +611,9 @@ _AFFINITY = {
     "room_cold": ["door_slam", "knock", "footsteps", "glass_break", "phone_ring", "keyboard_typing", "mouse_click",
                   "clock_tick", "paper_rustle", "pouring_water", "can_opening", "cork_pop", "metal_clang",
                   "clock_alarm", "heartbeat", "applause", "coin_drop", "camera_shutter", "punch",
-                  "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth"],
+                  "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth",
+                  "keys_jingle", "doorbell", "scissors_cut", "tape_pull", "plastic_bag_rustle", "phone_vibrate",
+                  "light_switch", "book_close"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],
     "fire": ["wood_creak", "footsteps", "owl", "crickets", "explosion", "sword_clash"],
