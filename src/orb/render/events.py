@@ -223,19 +223,23 @@ _RENDERERS = {
 }
 
 
-def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False) -> np.ndarray:
+def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False, hit: int = 0) -> np.ndarray:
     """Render one event to stereo, shape (n, 2).
 
     By default the clip is exactly `ev.dur` long and the reverb is faded out
     with it. With `tail=True` the reverb rings out past `ev.dur` (the mixer
     uses this), so an event never ends on a cut-off tail.
+
+    `hit` counts earlier events of the same object in the cue: a physical
+    role struck again keeps its object (same `seed`) and varies a little
+    (`foley._round_robin`). The synthesised UI and sync roles ignore it.
     """
     idx = EVENT_ROLES.index(ev.role)
     rng = np.random.default_rng((seed * 1_000_003 + idx * 7_919 + int(ev.t * 1000)) & 0xFFFFFFFF)
     p = {**ROLE_PARAMS[ev.role], **ev.params}
     if ev.role in FOLEY_ROLES:
         # Stereo physical models with their own edges, reverb and panning.
-        return render_foley(ev, sr, rng, p, seed, tail)
+        return render_foley(ev, sr, rng, p, seed, tail, hit=hit)
     fn = _RENDERERS[ev.role]
 
     # A one-sided transient (glitch steps, modal impact) carries DC. Remove it

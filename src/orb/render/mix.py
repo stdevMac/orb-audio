@@ -75,10 +75,23 @@ def render_stems(score: Score, normalize: bool = True) -> dict[str, np.ndarray]:
         _add_at(texture, clip, tex.t, sr)
         if tex.character in DSP_ONLY_TEXTURES:
             _add_at(tex_dsp, clip, tex.t, sr)
+    # One object per physical role per cue: three knocks are one door knocked
+    # three times, not three doors. The first event of a role picks the object
+    # (its seed, as before); each later one is a round-robin hit of it. An
+    # explicit event seed is its own object.
+    first: dict[tuple[str, int], int] = {}
+    hits: dict[tuple[str, int], int] = {}
     for i, event in enumerate(score.events):
-        seed = event.seed if event.seed else score.seed + 200 + i
+        if event.seed:
+            seed, key = event.seed, (event.role, event.seed)
+        else:
+            seed = first.setdefault((event.role, -1), score.seed + 200 + i) if event.role in FOLEY_ROLES \
+                else score.seed + 200 + i
+            key = (event.role, -1)
+        hit = hits.get(key, 0) if event.role in FOLEY_ROLES else 0
+        hits[key] = hits.get(key, 0) + 1
         # tail=True: reverb rings out past the event instead of being cut.
-        clip = render_event(event, sr, seed=seed, tail=True)
+        clip = render_event(event, sr, seed=seed, tail=True, hit=hit)
         _add_at(events, clip, event.t, sr)
         if event.role in DSP_ONLY_ROLES:
             _add_at(ev_dsp, clip, event.t, sr)

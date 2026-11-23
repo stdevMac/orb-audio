@@ -764,8 +764,43 @@ def _finish(x: np.ndarray, sr: int) -> np.ndarray:
     return _edges(x - x.mean(), sr)
 
 
-def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: int, tail: bool) -> np.ndarray:
-    """Render one foley event to stereo, shape (n, 2). See `render_event`."""
+# Objects whose pitch is fixed: a phone, an alarm, a horn or a bell sounds the
+# same note every time, and a struck metal object keeps its modes (only where
+# it is hit changes). These vary in tilt and level only. (A coin dropped again
+# is usually another coin, so coin_drop does change pitch.)
+FIXED_PITCH = frozenset({"phone_ring", "clock_alarm", "car_horn", "siren", "church_bell", "engine", "clock_tick",
+                         "metal_clang", "sword_clash", "camera_shutter"})
+
+
+def _round_robin(left: np.ndarray, right: np.ndarray, sr: int, seed: int, idx: int, hit: int, role: str = ""):
+    """The same object struck again: a little higher or lower (pitch 1-3 %),
+    a little brighter or darker (a gentle tilt), a little louder or softer
+    (up to 1 dB). Hit 0 is returned untouched. Its own random stream, so the
+    object (the variant, the modes) is exactly the first hit's. No timing
+    jitter: an event still starts at its `t`. `FIXED_PITCH` roles keep their
+    pitch."""
+    if hit <= 0:
+        return left, right
+    r = np.random.default_rng((seed * 2_246_822_519 + idx * 3_266_489_917 + hit * 668_265_263) & 0xFFFFFFFF)
+    ratio = 1.0 + r.choice((-1.0, 1.0)) * r.uniform(0.01, 0.03)
+    tilt = r.uniform(-0.25, 0.25)
+    gain = 10.0 ** (r.uniform(-1.0, 1.0) / 20.0)
+
+    def vary(x: np.ndarray) -> np.ndarray:
+        n = len(x)
+        # play it back `ratio` times faster from sample 0, so the onset stays put
+        y = x if role in FIXED_PITCH else np.interp(np.arange(n) * ratio, np.arange(n), x, right=0.0)
+        lp = bandlimit(y, sr, None, 2500.0, order=2)
+        return gain * (y + tilt * (y - lp))  # tilt > 0 brighter, < 0 darker
+
+    return vary(left), vary(right)
+
+
+def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: int, tail: bool,
+                 hit: int = 0) -> np.ndarray:
+    """Render one foley event to stereo, shape (n, 2). See `render_event`.
+
+    `hit` > 0 is a repeat of the same object in the cue (see `_round_robin`)."""
     idx = EVENT_ROLES.index(ev.role)
     # The variant (distance, surface, door size...) depends on the seed only,
     # not on where the event sits in the cue.
@@ -776,6 +811,7 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
 
         fn = _NAT[ev.role]
     left, right = fn(ev, sr, rng, crng, p, int(seed))
+    left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     left, right = _finish(left, sr), _finish(right, sr)
     peak = max(float(np.abs(left).max()), float(np.abs(right).max()), 1e-12)
     left, right = left / peak, right / peak
