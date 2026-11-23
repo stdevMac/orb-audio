@@ -110,6 +110,14 @@ EVENT_ROLES = (
     "branch_snap",
     "rock_fall",
     "fire_crackle",
+    # kitchen (v0.2): kit_kitchen
+    "frying_sizzle",
+    "cutlery_clink",
+    "chopping",
+    "microwave_beep",
+    "cup_set_down",
+    "cabinet_close",
+    "bottle_open_fizz",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

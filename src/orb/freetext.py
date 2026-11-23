@@ -213,6 +213,26 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "fire_crackle": ["fire crackling up close", "crackling logs", "logs popping", "popping embers",
                      "fire pops and crackles", "wood crackling in the fireplace", "crackling campfire logs",
                      "embers crackling"],
+    # kitchen (v0.2)
+    "frying_sizzle": ["frying", "sizzling", "bacon sizzling", "frying pan", "sizzling pan", "eggs frying",
+                      "deep fryer", "stir fry", "hot oil sizzling", "steak sizzling", "food frying",
+                      "onions frying"],
+    "cutlery_clink": ["cutlery clinking", "clinking cutlery", "silverware", "knife and fork", "fork on a plate",
+                      "spoon stirring", "stirring a cup", "spoon in a mug", "utensils clinking",
+                      "cutlery in a drawer", "eating with a knife and fork"],
+    "chopping": ["chopping", "chopping vegetables", "knife chopping", "cutting board", "dicing onions",
+                 "slicing carrots", "mincing herbs", "cleaver chopping", "chopping onions", "chopping on a board"],
+    "microwave_beep": ["microwave beep|microwave beeps", "microwave beeping", "microwave done", "microwave ding",
+                       "microwave running", "microwave oven", "microwave humming", "microwave|microwaves"],
+    "cup_set_down": ["mug set down", "cup set down", "putting a mug down", "setting down a cup",
+                     "coffee mug on a table", "cup on a saucer", "mug placed on the table", "teacup on a saucer",
+                     "mug on the table"],
+    "cabinet_close": ["cabinet closing", "cupboard closing", "cupboard door", "kitchen cabinet",
+                      "cabinet door shutting", "drawer closing", "closing a drawer", "shutting the cupboard",
+                      "cupboard|cupboards"],
+    "bottle_open_fizz": ["soda bottle opening", "opening a soda bottle", "fizzy drink", "bottle opening",
+                         "beer bottle opening", "bottle cap", "sparkling water", "opening a bottle of soda",
+                         "carbonated drink", "bottle of pop opening"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -224,6 +244,7 @@ COUNTABLE = {
     "bow_shot", "arrow_hit", "gun_reload", "sword_draw", "chest_open", "lever_pull", "body_fall", "landing",
     "doorbell", "scissors_cut", "tape_pull", "light_switch", "book_close",
     "branch_snap", "rock_fall",
+    "cup_set_down", "cabinet_close",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -237,6 +258,7 @@ SPACING = {
     "body_fall": 1.4, "landing": 0.9,
     "doorbell": 3.0, "scissors_cut": 1.6, "tape_pull": 1.4, "light_switch": 0.5, "book_close": 0.8,
     "branch_snap": 0.9, "rock_fall": 2.5,
+    "cup_set_down": 0.9, "cabinet_close": 1.2,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
@@ -244,6 +266,7 @@ HOLD = {
     "swell": None, "fireworks": 3.0, "glass_break": 1.0, "metal_clang": 1.0, "sub_drop": 0.8, "impact": 0.6,
     "door_slam": 0.7, "splash": 0.8, "car_horn": 1.0, "coin_drop": 1.0, "cork_pop": 0.6,
     "branch_snap": 0.5, "rock_fall": 2.0,
+    "microwave_beep": 2.0, "bottle_open_fizz": 1.0, "cup_set_down": 0.3, "cabinet_close": 0.5,
 }
 # Long, continuous sources that layer under the rest instead of queueing.
 CONTINUOUS = {
@@ -254,6 +277,7 @@ CONTINUOUS = {
     "dripping_tap", "tap_running", "boiling_water", "rain_on_window", "rain_on_umbrella", "bath_filling", "shower",
     "footsteps_gravel", "footsteps_snow", "footsteps_wood", "footsteps_leaves", "footsteps_metal", "footsteps_water",
     "fire_crackle",
+    "frying_sizzle", "cutlery_clink", "chopping",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -346,6 +370,8 @@ HOME = {
     "rain_on_umbrella": "rain", "bath_filling": "room_cold", "shower": "room_cold",
     "footsteps_leaves": "forest", "footsteps_snow": "wind", "footsteps_water": "rain", "footsteps_gravel": "forest",
     "branch_snap": "forest", "rock_fall": "wind", "fire_crackle": "night",
+    "frying_sizzle": "room_cold", "cutlery_clink": "room_cold", "chopping": "room_cold", "microwave_beep": "room_cold",
+    "cup_set_down": "room_cold", "cabinet_close": "room_cold", "bottle_open_fizz": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -513,6 +539,13 @@ _VERB_FORMS = {
     "phone_vibrate": ["a phone vibrates on the table", "his phone buzzes", "her phone goes off on silent"],
     "light_switch": ["someone flicks the light switch", "she turns off the light", "he switches on the lamp"],
     "book_close": ["someone closes a book", "she snaps the book shut", "he shuts his book"],
+    "frying_sizzle": ["bacon sizzles in the pan", "eggs fry in a pan", "something sizzles in the pan"],
+    "cutlery_clink": ["someone eats with a knife and fork", "a spoon stirs a mug", "cutlery clinks"],
+    "chopping": ["someone chops vegetables", "a knife chops on a board", "the chef chops onions"],
+    "microwave_beep": ["the microwave beeps", "the microwave finishes", "someone heats food in the microwave"],
+    "cup_set_down": ["someone sets a mug down", "a cup is put down on the table", "a mug lands on the table"],
+    "cabinet_close": ["a cupboard door shuts", "someone closes the cabinet", "a drawer slides shut"],
+    "bottle_open_fizz": ["someone opens a soda bottle", "a bottle of soda is opened", "a fizzy drink is opened"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -687,7 +720,9 @@ _AFFINITY = {
                   "clock_alarm", "heartbeat", "applause", "coin_drop", "camera_shutter", "punch",
                   "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth",
                   "doorbell", "scissors_cut", "tape_pull", "plastic_bag_rustle", "phone_vibrate",
-                  "light_switch", "book_close"],
+                  "light_switch", "book_close",
+                  "frying_sizzle", "cutlery_clink", "chopping",
+                  "microwave_beep", "cup_set_down", "cabinet_close", "bottle_open_fizz"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],
     "fire": ["wood_creak", "footsteps", "owl", "crickets", "explosion", "sword_clash"],

@@ -920,10 +920,11 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
         from .kit_water import FNS as _KW
         from .kit_machines import FNS as _MACH
         from .kit_surfaces import FNS as _SURF
+        from .kit_kitchen import FNS as _KK
         from .natural import FNS as _NAT
 
         fn = (_NAT.get(ev.role) or _KIT.get(ev.role) or _HOME.get(ev.role) or _KW.get(ev.role)
-              or _MACH.get(ev.role) or _SURF[ev.role])
+              or _MACH.get(ev.role) or _SURF.get(ev.role) or _KK[ev.role])
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     cap = _stop(ev.role)

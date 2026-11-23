@@ -57,6 +57,10 @@ TONAL_ROLES = frozenset(
         "sword_draw",
         "doorbell",
         "phone_vibrate",
+        "microwave_beep",
+        "cutlery_clink",
+        "cup_set_down",
+        "cabinet_close",
     }
 )
 
@@ -164,6 +168,13 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "branch_snap": (1.0, None, ["Crack", "Wood", "Snap"], "a branch snapping"),
     "rock_fall": (3.0, None, ["Rumble", "Thump, thud", "Clatter"], "rocks falling"),
     "fire_crackle": (5.0, "crackling_fire", ["Crackle", "Fire"], "a crackling fire"),
+    "frying_sizzle": (4.0, None, ["Frying (food)", "Sizzle"], "food sizzling in a frying pan"),
+    "cutlery_clink": (3.0, None, ["Cutlery, silverware", "Chink, clink"], "cutlery clinking on a plate"),
+    "chopping": (3.0, None, ["Chopping (food)"], "chopping vegetables on a cutting board"),
+    "microwave_beep": (3.0, None, ["Microwave oven", "Beep, bleep"], "a microwave oven beeping"),
+    "cup_set_down": (1.0, None, ["Dishes, pots, and pans", "Knock"], "a mug set down on a table"),
+    "cabinet_close": (1.5, None, ["Cupboard open or close", "Door"], "a kitchen cupboard door closing"),
+    "bottle_open_fizz": (3.0, None, ["Hiss", "Liquid"], "a fizzy drink bottle being opened"),
 }
 
 
