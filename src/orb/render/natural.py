@@ -19,6 +19,7 @@ import numpy as np
 
 from ..score import Event
 from .dsp import LN1000, TAU, bandlimit, saturate
+from . import modal
 from .foley import _attack, _burst, _fade_out, _fftconv, _modes_ir, _norm, _pulse, _ring, _smooth, _bubble
 
 ROLES = (
@@ -1131,6 +1132,11 @@ def _glass_frag(sr, crng, f0, t60):
     modes, the higher ones dying sooner."""
     r = np.array((1.0, crng.uniform(1.3, 1.55), crng.uniform(1.9, 2.4), crng.uniform(2.6, 3.2), crng.uniform(3.4, 4.2)))
     g = np.array((1.0, 0.8, 0.6, 0.45, 0.3)) * crng.uniform(0.4, 1.0, 5)
+    # Fragment modes below ~4 kHz are quieter than the hand set had them:
+    # real breaking glass (ESC-50) has much less ringing energy at 1-4 kHz
+    # than ours did (the bright pass's finding). Ramp from 0.15 at 1 kHz to
+    # full at 4 kHz. Over 8 seeds: ESC 0.713 -> 0.737, AST 0.161 -> 0.187.
+    g = g * np.clip((f0 * r - 1000.0) / 3000.0, 0.15, 1.0)
     return _bells_modes(f0 * r, t60 * np.array((1.0, 0.8, 0.6, 0.5, 0.4)), g, sr)
 
 
@@ -1904,6 +1910,13 @@ def _metal_clang(ev, sr, rng, crng, p, seed):
         freqs = f * np.array((1.0, 1.58, 2.33, 3.1, 4.4))
         t60 = np.array((2.8, 1.8, 1.1, 0.7, 0.4))
         g = (1.0, 0.6, 0.45, 0.3, 0.2)
+    # Decay from real metal hits (modal.FITS "metal", FSD50K hammer, tools,
+    # dishes...): T60 falls with frequency as ~f^-0.31, so the upper modes die
+    # well before the fundamental instead of all ringing on as a chord. The
+    # recordings are mostly hand-held or resting objects; a free-hanging pipe
+    # or anvil rings ~4x longer. The pitches stay as they were. Over 8 seeds:
+    # CLAP rank 1.625 -> 1.25, AST 0.672 -> 0.690, ringing 0.71 -> 0.60.
+    t60 = 4.0 * modal.decay_law("metal", freqs)
     ring = _strike(n, sr, at, freqs * crng.uniform(0.99, 1.01, len(freqs)), t60, g, rng, 0.0004, noise=0.4)
     hit = bandlimit(_burst(rng, n, at, int(0.02 * sr), 0.003, sr, rise=0.0005), sr, 400.0, 8000.0, order=4)
     mono = _norm(ring) + 0.35 * _norm(hit)
@@ -2669,18 +2682,34 @@ def _church_bell(ev, sr, rng, crng, p, seed):
         ir_r[:k] *= np.linspace(0.0, 1.0, k)
     strikes = [0.005] if seed % 2 == 0 else list(np.arange(0.005, max(0.01, dur - 0.5), 2.5))
     amps = crng.uniform(0.85, 1.0, len(strikes))
-    # the clapper's clank: iron on bronze, a few ms
-    k = int(0.05 * sr)
+    # The clapper's clank, iron on bronze, as measured on real tower bells
+    # (modal.FITS "church_bell", fitted on ESC-50's church bells): the
+    # non-modal part of a strike lasts ~11 ms, sits ~14 dB under the
+    # partials and is centred near 830 Hz, a dull thud rather than a tick.
+    # (The old 3 ms, 1-6 kHz tick at -26 dB read as a synth bell to the
+    # judges: ESC-50 similarity 0.33 -> 0.38 over 8 seeds, AST unchanged.)
+    fit = modal.material("church_bell")
+    c_tau = fit["contact_ms"][1] * 1e-3
+    c_lo, c_hi = fit["contact_centroid"][1] / 2.5, fit["contact_centroid"][1] * 2.0
+    k = int(max(0.05, 6.0 * c_tau) * sr)
     clank = np.zeros(n)
+    # its noise has its own generator; `rng` gives exactly the draws the old
+    # 20 ms tick took, so the room and everything after it stay as they were
+    c_rng = np.random.default_rng((seed, 0xB311))
     for st in strikes:
-        _bells_place(clank, int(st * sr), bandlimit(_burst(rng, k, 0, int(0.02 * sr), 0.003, sr), sr, 1000.0, 6000.0, order=2, pad=1024))
+        rng.standard_normal(int(0.02 * sr))
+        _bells_place(clank, int(st * sr), bandlimit(_burst(c_rng, k, 0, int(max(0.02, 5.0 * c_tau) * sr), c_tau, sr), sr, c_lo, c_hi, order=2, pad=1024))
     fo = _fade_out(n, sr, min(1.5, 0.3 * dur))
     out = []
     for ir in (ir_l, ir_r):
         y = np.zeros(n)
         for st, a in zip(strikes, amps):
             _bells_place(y, int(st * sr), ir, a)
-        out.append((_norm(y) + 0.05 * (2.0 * hard) ** 2 * _norm(clank)) * fo)
+        # the clank's energy at the fitted level under the first 0.3 s of the strike
+        seg = slice(0, min(n, int(0.3 * sr)))
+        yy = _norm(y)
+        c = clank * np.sqrt(np.sum(yy[seg] ** 2) * 10 ** (fit["contact_db"][1] / 10) / max(np.sum(clank[seg] ** 2), 1e-12))
+        out.append((yy + (2.0 * hard) ** 2 * c) * fo)
     return out[0], out[1]
 
 
