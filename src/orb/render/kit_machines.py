@@ -31,7 +31,7 @@ ROLES = ("helicopter", "airplane", "train", "chainsaw", "hand_saw", "insects_buz
 VARIANTS = {
     "helicopter": ("hovering close", "flying over", "far off, passing", "approaching or leaving"),
     "airplane": ("jet passing low", "propeller plane passing low", "airliner very low, landing", "airliner climbing out"),
-    "train": ("train passing on a curve", "fast train passing", "freight train passing", "long train, squealing wheels"),
+    "train": ("train passing on a curve", "fast train passing, sounding its horn", "freight train passing", "long train, squealing wheels"),
     "chainsaw": ("revving", "cutting in short pulls", "long cuts through a log", "revving and cutting"),
     "hand_saw": ("crosscut, push strokes", "fast rip strokes", "pull saw", "long slow strokes"),
     "insects_buzz": ("house fly", "bumblebee", "honeybee or wasp", "fly at a window"),
@@ -239,9 +239,10 @@ def _airplane(ev, sr, rng, crng, p, seed):
     """An aeroplane passing low, as it is heard from the ground: a jet's
     exhaust mixing noise (broadband, peaking a few hundred Hz) whose big
     eddies make the level flicker a few times a second, the fan and shaft
-    orders as faint lines (a 'buzz' at 25-60 Hz and its harmonics), and for a
-    propeller plane the blade-pass series (2 blades at 2100-3000 rpm: 70-100
-    Hz). The plane comes in fast (90-140 m/s on approach or climb-out) from
+    orders as faint lines (a 'buzz' at 25-60 Hz and its harmonics), the
+    fan's blade-pass whine (20-30 blades at a few thousand rpm: 2-4 kHz), and
+    for a propeller plane the blade-pass series instead (2 blades at
+    2100-3000 rpm: 70-100 Hz). The plane comes in fast (90-140 m/s on approach or climb-out) from
     60-120 m up, so over a few seconds its level climbs by 15-25 dB and its
     closest point is at or past the end: ESC-50 aeroplane clips are this
     rising, dark roar (centroid 150-1000 Hz). The ground reflection makes the
@@ -265,6 +266,9 @@ def _airplane(ev, sr, rng, crng, p, seed):
     if kind == 1:  # propeller: blade-pass series, unsteady blade to blade
         fp = crng.uniform(70.0, 100.0) * (1 + 0.004 * _jitter(rng, ns, sr, 20.0))
         src = src + 0.3 * _norm(_harmonic(fp, sr, [1.0 / k**0.8 for k in range(1, 20)], crng.uniform(0, TAU)))
+    else:  # turbofan: the fan's blade-pass whine (2-4 kHz) and its octave
+        fw = crng.uniform(2000.0, 4000.0) * (1 + 0.002 * _jitter(rng, ns, sr, 2.0))
+        src = src + 0.3 * _norm(sum(_air_narrow(rng, ns, sr, fw * h, 30.0 * h) / h for h in (1, 2)))
     src = _match(src, sr, "airplane", crng, amount=0.3)
     left, right = _place(src, sr, x, dist, d0, n, f_dark=2500.0, h_src=d0 * 0.8, refl=0.5)
     env = _edge_env(n, sr, dur)
@@ -286,7 +290,8 @@ def _train(ev, sr, rng, crng, p, seed):
     a curve the wheel flanges rub the rail and squeal: narrow tones at 2-6
     kHz that come and go (ESC-50 trains are this mix: a steady roar, the
     clatter and often a squeal). The train is long: its level swells into the
-    pass and stays."""
+    pass and stays. A fast train may sound its horn: two or three air horns
+    tuned to a chord, reed-driven and so rich in harmonics."""
     n = _n(ev, sr)
     dur = n / sr
     kind = seed % 4
@@ -326,6 +331,14 @@ def _train(ev, sr, rng, crng, p, seed):
     src = src + (0.7 if kind == 3 else 0.6) * _norm(sq) * _smooth(crng, n, sr, 0.8) ** 2
     sq2 = _air_narrow(rng, n, sr, crng.uniform(3500.0, 6000.0) * (1 + 0.01 * (_smooth(crng, n, sr, 1.0) - 0.5)), 25.0)
     src = src + 0.2 * _norm(sq2) * _smooth(crng, n, sr, 1.5) ** 3
+    if kind == 1:  # the fast train sounds its horn: reed-driven air horns, a chord rich in harmonics
+        h0 = crng.uniform(0.1, 0.5) * dur
+        hl = crng.uniform(0.8, 1.6)
+        g = np.clip((t - h0) / 0.05, 0, 1) * np.clip((h0 + hl - t) / 0.15, 0, 1)
+        base = crng.uniform(250.0, 340.0)
+        horn = sum(_harmonic(np.full(n, base * r) * (1 + 0.003 * _jitter(rng, n, sr, 6.0)), sr,
+                             [1.0 / k for k in range(1, 16)]) for r in (1.0, 1.2, 1.5))
+        src = src + 0.8 * _norm(horn) * g
     src = _match(src, sr, "train", crng, amount=0.9)
     rise = crng.uniform(0.15, 0.5) * dur
     src = src * (0.35 + 0.65 * np.clip(t / rise, 0, 1) ** 1.5)
@@ -462,7 +475,7 @@ def _hand_saw(ev, sr, rng, crng, p, seed):
     tooth_ph = np.cumsum(speed / pitch) / sr
     ti = np.nonzero(np.diff(np.floor(tooth_ph)) > 0)[0] + 1
     imp = np.zeros(n)
-    imp[ti] = (speed[ti] ** 0.8) * bite[ti] * np.exp(0.8 * rng.standard_normal(len(ti)))
+    imp[ti] = (speed[ti] ** 0.8) * bite[ti] * np.exp(0.5 * rng.standard_normal(len(ti)))
     lt = int(0.003 * sr)
     chip = _air_band(rng.standard_normal(lt), sr, (800.0, 7000.0, 2, 1.0)) * np.exp(-np.arange(lt) / sr / 0.0008)
     rasp = _fftconv(imp, chip, n)
@@ -471,7 +484,7 @@ def _hand_saw(ev, sr, rng, crng, p, seed):
     ring = _fftconv(imp, _modes_ir(np.concatenate([bf, board]), [0.02, 0.018, 0.015, 0.012, 0.01, 0.04, 0.03, 0.02],
                                    [0.5, 0.45, 0.4, 0.3, 0.25, 0.8, 0.5, 0.3], sr, int(0.08 * sr)), n)
     fric = _air_band(rng.standard_normal(n), sr, (1200.0, 8000.0, 2, 1.0)) * (speed / max(speed.max(), 1e-9)) * (0.4 + 0.6 * bite)
-    mono = _norm(rasp) + 0.25 * _norm(ring) + 1.0 * _norm(fric)
+    mono = _norm(rasp) + 0.25 * _norm(ring) + 1.3 * _norm(fric)
     mono = _match(mono, sr, "hand_saw", crng, amount=0.4)
     env = _edge_env(n, sr, dur, fade=0.2)
     mono = mono * env
