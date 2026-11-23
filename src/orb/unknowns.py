@@ -62,8 +62,6 @@ _UNKNOWN: list[tuple[str, str, str]] = [
     ("airplane", r"(?:air)?planes?|jets?|aircraft|airliners?", "engine rumble"),
     ("train", r"trains?|railway|locomotives?", "engine rumble"),
     ("power tool", r"chainsaws?|drills?|power\s+tools?|lawn\s*mowers?|leaf\s+blowers?", "engine"),
-    ("vacuum cleaner", r"vacuum(?:\s+cleaner)?s?|hoover", ""),
-    ("toilet", r"toilets?(?:\s+flush(?:ing)?)?|flush(?:es|ing)?", "pouring water"),
 ]
 
 # Words a noun may carry in front ("a big dog", "two dogs", "distant cows").

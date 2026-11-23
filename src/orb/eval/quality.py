@@ -51,6 +51,8 @@ TONAL_ROLES = frozenset(
         "glass_break",
         "coin_drop",
         "frog",
+        "vacuum_cleaner",
+        "washing_machine",
     }
 )
 
@@ -112,6 +114,11 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "engine": (4.0, "engine", ["Engine", "Idling", "Accelerating, revving, vroom"], "a car engine"),
     "church_bell": (4.0, "church_bells", ["Church bell"], "church bells"),
     "fireworks": (4.0, "fireworks", ["Fireworks", "Firecracker"], "fireworks"),
+    "toilet_flush": (4.0, "toilet_flush", ["Toilet flush", "Water"], "a toilet flushing"),
+    "vacuum_cleaner": (4.0, "vacuum_cleaner", ["Vacuum cleaner", "Mechanical fan"], "a vacuum cleaner running"),
+    "washing_machine": (4.0, "washing_machine", ["Washing machine", "Mechanisms"], "a washing machine running"),
+    "brushing_teeth": (4.0, "brushing_teeth", ["Toothbrush", "Electric toothbrush"], "someone brushing their teeth"),
+    "drinking_sip": (4.0, "drinking_sipping", ["Liquid", "Slosh"], "someone sipping a drink"),
 }
 
 
