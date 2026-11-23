@@ -1,4 +1,4 @@
-"""Sounds of the home: keys, a doorbell, scissors, packing tape, a plastic bag,
+"""Sounds of the home: a doorbell, scissors, packing tape, a plastic bag,
 a phone vibrating on a table, a light switch, a book shut.
 
 Built like the v0.3 library in `natural.py` (rendered through the same
@@ -30,7 +30,6 @@ from .foley import _fade_out, _fftconv, _modes_ir, _norm, _smooth
 from .natural import _air_band, _decorrelate, _desk_hit, _harmonic, _n, _water_fast
 
 ROLES = (
-    "keys_jingle",
     "doorbell",
     "scissors_cut",
     "tape_pull",
@@ -41,8 +40,6 @@ ROLES = (
 )
 
 VARIANTS = {
-    "keys_jingle": "seed % 4 = 0 a bunch of keys shaken, 1 keys handled (turned over in the hand), "
-                   "2 keys pulled out of a pocket and jingled, 3 keys tossed onto a table",
     "doorbell": "seed % 4 = 0 two-bar chime (ding on the press, dong on the release), 1 lower, larger chime, "
                 "2 pressed twice by an impatient visitor, 3 electronic ding-dong through a small speaker",
     "scissors_cut": "seed % 4 = 0 cutting paper in snips, 1 cutting fabric, 2 snipping the air, "
@@ -60,7 +57,6 @@ VARIANTS = {
 }
 
 PARAMS: dict[str, dict[str, float]] = {
-    "keys_jingle": dict(width=0.35, reverb=0.1, reverb_decay=0.4),
     "doorbell": dict(width=0.25, reverb=0.25, reverb_decay=0.8),
     "scissors_cut": dict(width=0.15, reverb=0.06, reverb_decay=0.35),
     "tape_pull": dict(width=0.25, reverb=0.1, reverb_decay=0.45),
@@ -70,9 +66,9 @@ PARAMS: dict[str, dict[str, float]] = {
     "book_close": dict(width=0.15, reverb=0.12, reverb_decay=0.45),
 }
 
-# Lines by nature: ringing keys and chime bars, a motor. The "no whistle
+# Lines by nature: chime bars, a motor. The "no whistle
 # line" checks do not apply to them.
-TONAL = ("keys_jingle", "doorbell", "phone_vibrate")
+TONAL = ("doorbell", "phone_vibrate")
 
 
 # -- helpers -----------------------------------------------------------------
@@ -198,106 +194,6 @@ def _onset(x, sr, level_db=-30.0):
         x = x.copy()
         x[: 2 * a] += peak * 10 ** (level_db / 20.0) * np.sin(np.pi * np.arange(2 * a) / (2 * a)) * np.hanning(2 * a)
     return x
-
-
-# =============================================================================
-# Keys
-# =============================================================================
-
-
-def _key_modes(crng):
-    """One key: a thin brass plate ~5 cm long, ~2 mm thick, free at both ends
-    (held on a ring). Free-free bar: f1 = 4.73^2/(2 pi L^2) sqrt(E h^2 / 12 rho)
-    ~ 2.5-4 kHz for brass; overtones at 2.76, 5.40, 8.93 f1, plus the cut
-    profile's torsional and plate modes in between. The class measures 8-16 kHz
-    loudest (-5.6, -4.7 dB of the total), lows at -26 dB: a key's sound is its
-    upper modes. In a bunch the keys lie on each other and the ring, which
-    damps them: the class decays to -20 dB in ~32 ms (t60 ~0.07-0.16 s)."""
-    f1 = crng.uniform(2300.0, 4200.0)
-    fb = f1 * np.array([1.0, 2.756, 5.404, 8.933]) * (1.0 + crng.uniform(-0.02, 0.02, 4))
-    ft = f1 * crng.uniform(1.5, 4.5, 3)  # torsion / plate modes of the cut blade
-    fr = np.concatenate([fb, ft])
-    t60 = np.concatenate([crng.uniform(0.07, 0.16, 4) * (fb[0] / fb) ** 0.3, crng.uniform(0.03, 0.08, 3)])
-    g = np.concatenate([np.array([0.5, 0.9, 1.0, 0.8]), crng.uniform(0.2, 0.5, 3)]) * crng.uniform(0.7, 1.0, 7)
-    return fr, t60, g
-
-
-def _keys_jingle(ev, sr, rng, crng, p, seed):
-    """A bunch of keys: 3-7 brass and steel keys and a split ring. Each key is
-    a free-free plate (`_key_modes`); a shake throws the keys against each
-    other, so every reversal of the hand is a cluster of 4-14 collisions over
-    ~40-90 ms with falling force, and the hand reverses 3-5 times a second
-    (the class: envelope modulation 2.4-4.6 Hz, 13 onsets/s, rise 8 ms,
-    decay to -20 dB 32 ms). The contact between two keys lasts tens of
-    microseconds, so it excites the upper modes most."""
-    n = _n(ev, sr)
-    dur = n / sr
-    kind = seed % 4
-    nk = int(crng.integers(3, 8))
-    keys = [_key_modes(crng) for _ in range(nk)]
-    # the split ring: a steel torus, modes 1.6-3 kHz and up, short
-    ring = (crng.uniform(1600, 2600) * np.array([1.0, 2.7, 5.1, 8.3]), (0.12, 0.08, 0.05, 0.03), (0.5, 0.6, 0.4, 0.3))
-    objs = keys + [ring]
-    trains = [np.zeros(n) for _ in objs]
-
-    def cluster(t0, count, force, span):
-        tt = t0 + np.sort(crng.uniform(0.0, span, count)) ** 1.3 / max(span, 1e-3) ** 0.3
-        tt[0] = t0
-        for i, t in enumerate(tt):
-            a = force * np.exp(-2.2 * (t - t0) / max(span, 1e-3)) * crng.lognormal(0.0, 0.5)
-            for j in crng.choice(len(objs), 2, replace=False):
-                k = int(t * sr)
-                if k < n:
-                    trains[j][k] += a * crng.choice((-1.0, 1.0)) * crng.uniform(0.5, 1.0)
-
-    t_end = dur - 0.25
-    table = None
-    if kind in (0, 2):
-        t = 0.0
-        if kind == 2:
-            # the pocket: fabric rubbing, the keys chattering as they come out
-            pk = min(crng.uniform(0.4, 0.7), 0.4 * dur)
-            for t0 in np.sort(crng.uniform(0.0, pk, int(crng.integers(4, 9)))):
-                cluster(t0, int(crng.integers(1, 4)), crng.uniform(0.15, 0.4), 0.03)
-            cluster(0.0, 2, 0.3, 0.01)
-            t = pk + crng.uniform(0.05, 0.15)
-        f_shake = crng.uniform(3.0, 5.0)
-        while t < t_end:
-            cluster(t, int(crng.integers(4, 15)), crng.uniform(0.6, 1.0), crng.uniform(0.04, 0.09))
-            t += 0.5 / f_shake * crng.uniform(0.8, 1.25)
-    elif kind == 1:
-        t = 0.0
-        while t < t_end:
-            cluster(t, int(crng.integers(1, 6)), crng.uniform(0.25, 0.8), crng.uniform(0.02, 0.12))
-            t += crng.uniform(0.12, 0.45)
-    else:
-        # tossed onto a table: every key lands at once, then they settle
-        cluster(0.0, int(crng.integers(10, 18)), 1.0, crng.uniform(0.04, 0.07))
-        t = crng.uniform(0.08, 0.14)
-        f = 0.6
-        settle = min(0.8 * dur, crng.uniform(0.4, 0.8) + 0.2 * dur)
-        while t < settle:
-            cluster(t, int(crng.integers(1, 4)), f, 0.02)
-            t += crng.uniform(0.04, 0.12) * (1.0 + 2.0 * t / settle)
-            f *= crng.uniform(0.6, 0.85)
-        # the table top under them: a short knock of a wooden panel
-        tf, tt6, tg = _dense_modes(crng, 120.0, 1500.0, 14, 0.08)
-        table = _hit(sr, tf, tt6, tg, crng, contact=0.0015, noise=0.4)
-    out = np.zeros(n)
-    for (fr, t60, g), tr in zip(objs, trains):
-        if np.any(tr):
-            exc = tr + 0.0  # a contact of ~30 us: an impulse at 48 kHz
-            out += _fftconv(exc, _modes_ir(fr, t60, g, sr, n), n)
-    # the collisions themselves: a tick of noise at each contact (the metal
-    # surfaces scraping past each other)
-    hits = np.sum(trains, axis=0)
-    crack = _fftconv(np.abs(hits), rng.standard_normal(int(0.002 * sr)) * np.exp(-np.arange(int(0.002 * sr)) / (0.0003 * sr)), n)
-    crack = _air_band(crack, sr, (3000.0, None, 2, 1.0))
-    out = out / (np.abs(out).max() + 1e-12) + 0.25 * crack / (np.abs(crack).max() + 1e-12)
-    if table is not None:
-        _place(out, 0, table, 0.6 / (np.abs(table).max() + 1e-12))
-    out = out * _fade_out(n, sr, min(0.15, 0.1 * dur))
-    return out, _decorrelate(out, sr, crng, span=0.01)
 
 
 # =============================================================================
@@ -813,7 +709,6 @@ _OCT_C = (63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0)
 _REF_OCT = {
     "book_close": (-2.8, -4.3, -15.7, -17.8, -16.0, -16.2, -22.0, -25.0),
     "doorbell": (-47.6, -44.2, -40.0, -17.8, -12.8, -16.5, -13.3, -19.2),
-    "keys_jingle": (-26.9, -26.7, -25.3, -24.2, -20.2, -15.0, -12.8, -5.6),
     "light_switch": (-17.9, -18.7, -16.0, -15.7, -14.5, -7.8, -3.5, -6.3),
     "phone_vibrate": (-23.7, -6.2, -3.2, -25.9, -28.6, -27.5, -30.6, -34.1),
     "plastic_bag_rustle": (-24.6, -22.0, -21.3, -16.9, -11.8, -7.7, -5.6, -5.7),
@@ -868,7 +763,6 @@ def _matched(role, fn):
 
 
 FNS = {
-    "keys_jingle": _keys_jingle,
     "doorbell": _doorbell,
     "scissors_cut": _scissors_cut,
     "tape_pull": _tape_pull,

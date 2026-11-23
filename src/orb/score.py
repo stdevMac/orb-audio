@@ -79,7 +79,6 @@ EVENT_ROLES = (
     "body_fall",
     "landing",
     # home (v0.2): kit_home
-    "keys_jingle",
     "doorbell",
     "scissors_cut",
     "tape_pull",

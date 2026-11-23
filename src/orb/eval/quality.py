@@ -55,7 +55,6 @@ TONAL_ROLES = frozenset(
         "washing_machine",
         "shell_drop",
         "sword_draw",
-        "keys_jingle",
         "doorbell",
         "phone_vibrate",
     }
@@ -134,7 +133,6 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "lever_pull": (2.0, None, ["Mechanisms", "Ratchet, pawl", "Clang"], "a heavy metal lever being pulled"),
     "body_fall": (1.2, None, ["Thump, thud"], "a body falling to the ground"),
     "landing": (0.8, "footsteps", ["Thump, thud", "Walk, footsteps"], "a jump landing thud"),
-    "keys_jingle": (2.0, None, ["Keys jangling", "Jingle, tinkle"], "a bunch of keys jingling"),
     "doorbell": (3.0, None, ["Doorbell", "Ding-dong"], "a doorbell ringing"),
     "scissors_cut": (1.5, None, ["Scissors"], "scissors cutting paper"),
     "tape_pull": (1.2, None, ["Tearing"], "packing tape being pulled off the roll"),

@@ -159,8 +159,6 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "landing": ["landing|landings", "jump landing", "landing from a jump", "feet landing", "hitting the ground",
                 "landing on the floor", "heavy landing"],
     # the home kit (v2)
-    "keys_jingle": ["keys jingling", "jingling keys", "keys jangling", "bunch of keys", "set of keys", "car keys",
-                    "keyring", "house keys", "shaking keys", "keys rattling"],
     "doorbell": ["doorbell|doorbells", "doorbell ringing", "door chime", "someone ringing the doorbell",
                  "front door bell", "doorbell chime"],
     "scissors_cut": ["scissors", "scissors cutting", "cutting with scissors", "snipping scissors", "scissors snip",
@@ -209,7 +207,7 @@ CONTINUOUS = {
     "footsteps", "bird_chirp", "crickets", "keyboard_typing", "clock_tick", "phone_ring", "heartbeat", "applause",
     "pouring_water", "paper_rustle", "engine", "siren", "clock_alarm", "fireworks",
     "vacuum_cleaner", "washing_machine", "brushing_teeth",
-    "keys_jingle", "plastic_bag_rustle", "phone_vibrate",
+    "plastic_bag_rustle", "phone_vibrate",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -295,7 +293,7 @@ HOME = {
     "sword_clash": "wind", "gunshot": "drone",
     "toilet_flush": "room_cold", "vacuum_cleaner": "room_cold", "washing_machine": "room_cold",
     "brushing_teeth": "room_cold",
-    "keys_jingle": "room_cold", "doorbell": "room_cold", "scissors_cut": "room_cold", "tape_pull": "room_cold",
+    "doorbell": "room_cold", "scissors_cut": "room_cold", "tape_pull": "room_cold",
     "plastic_bag_rustle": "room_cold", "phone_vibrate": "room_cold", "light_switch": "room_cold",
     "book_close": "room_cold",
 }
@@ -458,7 +456,6 @@ _VERB_FORMS = {
     "vacuum_cleaner": ["someone vacuums the carpet", "the vacuum cleaner starts", "someone hoovers the floor"],
     "washing_machine": ["the washing machine spins", "the laundry tumbles", "the washer runs"],
     "brushing_teeth": ["someone brushes their teeth", "he brushes his teeth", "she brushes her teeth"],
-    "keys_jingle": ["someone jingles their keys", "she pulls out her keys", "he tosses his keys on the table"],
     "doorbell": ["someone rings the doorbell", "the doorbell rings", "a visitor rings at the door"],
     "scissors_cut": ["someone cuts paper with scissors", "she snips the ribbon", "he cuts out a coupon"],
     "tape_pull": ["someone tapes up a box", "he pulls a strip of tape", "she seals the parcel with tape"],
@@ -612,7 +609,7 @@ _AFFINITY = {
                   "clock_tick", "paper_rustle", "pouring_water", "can_opening", "cork_pop", "metal_clang",
                   "clock_alarm", "heartbeat", "applause", "coin_drop", "camera_shutter", "punch",
                   "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth",
-                  "keys_jingle", "doorbell", "scissors_cut", "tape_pull", "plastic_bag_rustle", "phone_vibrate",
+                  "doorbell", "scissors_cut", "tape_pull", "plastic_bag_rustle", "phone_vibrate",
                   "light_switch", "book_close"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],

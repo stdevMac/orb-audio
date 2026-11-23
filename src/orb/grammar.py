@@ -121,7 +121,6 @@ EVENT_STYLE = {
     "lever_pull": ("heavy, mechanical", 0.00, -10.0, 2.00),
     "body_fall": ("heavy, thudding", 0.00, -9.0, 1.20),
     "landing": ("heavy, thudding", 0.00, -10.0, 0.80),
-    "keys_jingle": ("jingling, metallic", 0.05, -14.0, 2.00),
     "doorbell": ("chiming, ding-dong", 0.00, -12.0, 3.00),
     "scissors_cut": ("snipping, crisp", 0.10, -14.0, 1.50),
     "tape_pull": ("screeching, sticky", 0.20, -14.0, 1.20),
