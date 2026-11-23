@@ -32,6 +32,7 @@ import numpy as np
 from .eval.audit import audit_waveform, passes
 from .grammar import NO_BED, Spec, SpecEvent, parse_caption, score_from_spec
 from .render.mix import render as _render_score
+from .unknowns import UnsupportedPrompt, find_unknowns
 
 SAMPLE_RATE = 48000
 # ``None`` means "find the weights": see :func:`resolve_planner_path`.
@@ -355,12 +356,25 @@ def generate(
     is rendered from :func:`orb.grammar.parse_caption` without the planner,
     which never saw bed-less captions and would add a noise bed to them.
     ``out["planned"]`` says which path ran.
+
+    Sounds ORB cannot make (a horse, a dog, a voice, music) are taken out of a
+    free-text prompt before planning, swapped for the closest sound when there
+    is one, and listed in ``out["unknown"]`` with a message to show; the text
+    the planner read is ``out["caption"]``. A prompt made only of those raises
+    :class:`orb.unknowns.UnsupportedPrompt`.
     """
     try:
         direct = parse_caption(caption)
     except ValueError:  # grammar-shaped but not a valid Spec: let the planner read it
         direct = None
     planned = direct is None or direct.texture != NO_BED
+    unknown: list = []
+    if planned and direct is None:
+        # Say what ORB cannot make instead of mapping it onto the nearest role
+        # (a horse came out as an engine). Raises when nothing is left.
+        caption, unknown = find_unknowns(caption)
+        if not caption:
+            raise UnsupportedPrompt(unknown)
     if detail is None and detail_path is not None:
         detail = load_detail(detail_path, device)
     if planned:
@@ -380,6 +394,8 @@ def generate(
         "spec": spec_to_dict(spec),
         "audit": audit,
         "planned": planned,
+        "caption": caption,
+        "unknown": [u.to_dict() for u in unknown],
     }
 
 

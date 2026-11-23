@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from orb.grammar import EVENT_STYLE, NO_BED, parse_caption  # noqa: E402
+from orb.unknowns import find_unknowns  # noqa: E402
 
 CHECKS = ("roles", "extras", "texture", "mood", "intensity", "duration")
 
@@ -86,6 +87,8 @@ def main() -> None:
     ap.add_argument("--route", nargs="+", default=["raw"], choices=["raw", "helper"])
     ap.add_argument("--out", default=None, help="write per-prompt results (jsonl)")
     ap.add_argument("--show-fails", type=int, default=0)
+    ap.add_argument("--no-unknowns", action="store_true",
+                    help="raw route: plan the prompt as typed, without taking out sounds ORB cannot make")
     args = ap.parse_args()
 
     from orb.api import load_planner, plan, spec_to_dict
@@ -95,6 +98,8 @@ def main() -> None:
     results = []
     for route in args.route:
         caps = helper_captions([r["prompt"] for r in rows]) if route == "helper" else [r["prompt"] for r in rows]
+        if route == "raw" and not args.no_unknowns:  # what `orb.generate` does (orb.unknowns)
+            caps = [find_unknowns(c)[0] or None for c in caps]
         for row, cap in zip(rows, caps):
             spec = None
             if cap is not None:
