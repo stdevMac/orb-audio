@@ -313,7 +313,7 @@ def _footsteps_snow(ev, sr, rng, crng, p, seed):
     # the step itself opens with a break on its first sample
     gt = np.concatenate([gt, [s[0] for s in steps]])
     ga = np.concatenate([ga, [0.8 * s[2] for s in steps]])
-    lo, hi = ((700.0, 6500.0), (500.0, 4500.0))[powder]
+    lo, hi = ((450.0, 4000.0), (350.0, 3000.0))[powder]
     crackle = _cloud(rng, n, sr, gt, ga, lo, hi, (0.004, 0.003)[powder], bins=24, t60_slope=0.4)
     edges = _band(_impulses(rng, n, sr, gt, ga), sr, lo, hi + 2000.0)
     if not powder:
@@ -327,7 +327,7 @@ def _footsteps_snow(ev, sr, rng, crng, p, seed):
         squeak = np.zeros(n)
     whump = _band(rng.standard_normal(n) * whump_e, sr, 50.0, (300.0, 220.0)[powder])
     mix = (_norm(crackle) + 0.4 * _norm(edges) + (0.35 * _norm(squeak) if not powder else 0.0)
-           + (0.3, 0.4)[powder] * _norm(whump))
+           + (0.12, 0.2)[powder] * _norm(whump))
     del t
     p["reverb"], p["reverb_decay"] = 0.04, 0.4  # snow absorbs: an outdoor, dead space
     return _space(mix, sr, crng, 0.01, 0.03, 0.04), _space(mix, sr, crng, 0.01, 0.03, 0.04)
@@ -362,8 +362,8 @@ def _footsteps_leaves(ev, sr, rng, crng, p, seed):
     amps = np.minimum(crng.pareto(1.6, len(tt)) + 0.2, 20.0) * np.interp(tt, np.arange(n) / sr, rate / rmax)
     tt = np.concatenate([tt, [s[0] for s in steps]])
     amps = np.concatenate([amps, [1.5 * s[2] for s in steps]])
-    snaps = _cloud(rng, n, sr, tt, amps, 1200.0, 9000.0, 0.0025, bins=24, t60_slope=0.3)
-    edges = _band(_impulses(rng, n, sr, tt, amps), sr, 1000.0, 10000.0)
+    snaps = _cloud(rng, n, sr, tt, amps, 800.0, 6500.0, 0.003, bins=24, t60_slope=0.3)
+    edges = _band(_impulses(rng, n, sr, tt, amps), sr, 800.0, 8000.0)
     rustle = _noise(rng, n, sr, 600.0, 6000.0) * rust * (0.5 + 0.5 * _smooth(crng, n, sr, 25.0))
     thud = _thud(rng, n, sr, steps, 0.03, 220.0, ball=0.4)
     mix = _norm(snaps) + 0.5 * _norm(edges) + 0.45 * _norm(rustle) + 0.35 * _norm(thud)
@@ -770,8 +770,8 @@ def _fire_crackle(ev, sr, rng, crng, p, seed):
     aa[0] = max(aa[1:].max() if len(aa) > 1 else 1.0, 1.0) * crng.uniform(0.4, 0.8)
     ok = tt < dur - 0.02
     tt, aa = tt[ok], aa[ok]
-    pops = _cloud(rng, n, sr, tt, aa, 900.0, 6500.0, 0.004, bins=24, t60_slope=0.5)
-    edges = _band(_impulses(rng, n, sr, tt, aa), sr, 500.0, 10000.0)
+    pops = _cloud(rng, n, sr, tt, aa, 1800.0, 9000.0, 0.003, bins=24, t60_slope=0.5)
+    edges = _band(_impulses(rng, n, sr, tt, aa), sr, 1500.0, 11000.0)
     # big pops: a thock of the log and a short spit of gas
     big = aa > np.quantile(aa, 0.9) if len(aa) > 5 else aa > 0
     thock = _cloud(rng, n, sr, tt[big], aa[big], 250.0, 700.0, 0.02, bins=8)
@@ -781,12 +781,12 @@ def _fire_crackle(ev, sr, rng, crng, p, seed):
     spit = _band(rng.standard_normal(n) * spit_e, sr, 1500.0, 7000.0)
     # the roar: turbulence, flickering
     flick = 0.55 + 0.45 * (0.6 * _smooth(crng, n, sr, 3.0) + 0.4 * _smooth(crng, n, sr, 9.0))
-    roar = _noise(rng, n, sr, 35.0, (260.0, 220.0, 320.0, 160.0)[kind]) * flick
+    roar = _noise(rng, n, sr, 30.0, (110.0, 100.0, 150.0, 90.0)[kind]) * flick
     lap = _noise(rng, n, sr, 250.0, 1200.0) * flick ** 2
-    level = (0.35, 0.22, 0.55, 0.12)[kind]
+    level = (0.08, 0.05, 0.13, 0.03)[kind]
     roar_env = _attack(n, sr, 0.0, 0.0008) * (0.5 + 0.5 * _attack(n, sr, 0.0, 0.25))
-    mix = (_norm(pops) + 0.45 * _norm(edges) + 0.3 * _norm(thock) + 0.12 * _norm(spit)
-           + level * roar * roar_env + 0.25 * level * lap * roar_env)
+    mix = (_norm(pops) + 0.5 * _norm(edges) + 0.15 * _norm(thock) + 0.15 * _norm(spit)
+           + level * roar * roar_env + 0.08 * level * lap * roar_env)
     if kind == 1:
         p["reverb"], p["reverb_decay"] = 0.14, 0.6
         return _space(mix, sr, crng, 0.004, 0.025, 0.15), _space(mix, sr, crng, 0.004, 0.025, 0.15)
