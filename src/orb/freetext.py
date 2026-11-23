@@ -252,6 +252,22 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "traffic_light_beep": ["crossing signal", "pedestrian crossing", "crosswalk beeping", "crossing beeps",
                            "traffic light beeping", "pedestrian signal", "crosswalk signal", "walk signal",
                            "pelican crossing", "crossing button beeping"],
+    # pocket (v0.2)
+    "zipper": ["zipper|zippers", "a zip being done up", "zipping up a jacket", "unzipping a bag", "zipping a bag",
+               "zip fastener", "unzipping", "zipping up", "jacket zipper", "fly zipper"],
+    "velcro_rip": ["velcro|velcro strap", "velcro ripping", "ripping velcro", "velcro tearing", "velcro being opened",
+                   "hook and loop", "velcro shoes", "velcro wallet", "opening a velcro strap"],
+    "keys_jingle": ["keys jingling", "jingling keys", "jangling keys", "keys jangling", "bunch of keys",
+                    "keychain", "key ring", "rattling keys", "shaking keys", "keys in a pocket"],
+    "paper_tear": ["paper tearing", "tearing paper", "ripping paper", "paper ripping", "torn paper",
+                   "tearing a page", "ripping out a page", "tearing cardboard", "paper being torn", "ripping up a letter"],
+    "match_strike": ["match strike", "striking a match", "match being struck", "lighting a match", "matchstick",
+                     "match lighting", "a match flaring", "struck match"],
+    "lighter_flick": ["lighter|lighters", "flicking a lighter", "lighter flick", "cigarette lighter", "zippo",
+                      "lighting a cigarette", "lighter clicking", "lighter flame", "flick of a lighter"],
+    "coins_jingle": ["coins in a pocket", "change in a pocket", "jingling change", "change jingling",
+                     "shaking coins", "coins rattling in a hand", "pocket change", "jingling coins in a pocket",
+                     "coins jingling in a hand"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -265,6 +281,7 @@ COUNTABLE = {
     "branch_snap", "rock_fall",
     "cup_set_down", "cabinet_close",
     "car_door", "bicycle_bell",
+    "match_strike", "lighter_flick", "velcro_rip", "paper_tear", "zipper",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -280,6 +297,7 @@ SPACING = {
     "branch_snap": 0.9, "rock_fall": 2.5,
     "cup_set_down": 0.9, "cabinet_close": 1.2,
     "car_door": 1.5, "bicycle_bell": 1.0,
+    "match_strike": 2.4, "lighter_flick": 2.4, "velcro_rip": 1.4, "paper_tear": 1.7, "zipper": 1.8,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
@@ -289,6 +307,8 @@ HOLD = {
     "branch_snap": 0.5, "rock_fall": 2.0,
     "microwave_beep": 2.0, "bottle_open_fizz": 1.0, "cup_set_down": 0.3, "cabinet_close": 0.5,
     "car_door": 0.6, "car_pass": 2.5, "bicycle_bell": 0.6, "hammer_nail": 2.0, "drill": 2.0,
+    "zipper": 1.0, "velcro_rip": 0.6, "paper_tear": 1.0, "match_strike": 1.2, "lighter_flick": 1.2,
+    "keys_jingle": 1.2, "coins_jingle": 1.2,
 }
 # Long, continuous sources that layer under the rest instead of queueing.
 CONTINUOUS = {
@@ -397,6 +417,8 @@ HOME = {
     "cup_set_down": "room_cold", "cabinet_close": "room_cold", "bottle_open_fizz": "room_cold",
     "car_door": "traffic", "car_pass": "traffic", "bicycle_bell": "city_hum", "drill": "room_cold",
     "hammer_nail": "room_cold", "lawn_mower": "forest", "traffic_light_beep": "traffic",
+    "zipper": "room_cold", "velcro_rip": "room_cold", "keys_jingle": "room_cold", "paper_tear": "room_cold",
+    "match_strike": "room_cold", "lighter_flick": "room_cold", "coins_jingle": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -578,6 +600,14 @@ _VERB_FORMS = {
     "hammer_nail": ["someone hammers a nail", "a carpenter hammers", "he nails a board down"],
     "lawn_mower": ["someone mows the lawn", "a neighbour mows the grass", "a lawn mower starts up"],
     "traffic_light_beep": ["the crossing signal beeps", "the pedestrian light beeps", "the walk signal ticks"],
+    "zipper": ["someone zips up a jacket", "she unzips her bag", "he zips up his coat"],
+    "velcro_rip": ["someone rips open a velcro strap", "he undoes the velcro", "she rips the velcro open"],
+    "keys_jingle": ["someone jingles their keys", "keys jingle in his hand", "she fishes out her keys"],
+    "paper_tear": ["someone tears a sheet of paper", "she rips up the letter", "he tears out a page"],
+    "match_strike": ["someone strikes a match", "a match is struck", "she lights a match"],
+    "lighter_flick": ["someone flicks a lighter", "he lights a cigarette", "she sparks a lighter"],
+    "coins_jingle": ["coins jingle in his pocket", "someone jingles the change in a pocket",
+                     "she shakes coins in her hand"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -754,7 +784,9 @@ _AFFINITY = {
                   "doorbell", "scissors_cut", "tape_pull", "plastic_bag_rustle", "phone_vibrate",
                   "light_switch", "book_close",
                   "frying_sizzle", "cutlery_clink", "chopping",
-                  "microwave_beep", "cup_set_down", "cabinet_close", "bottle_open_fizz"],
+                  "microwave_beep", "cup_set_down", "cabinet_close", "bottle_open_fizz",
+                  "zipper", "velcro_rip", "keys_jingle", "paper_tear", "match_strike", "lighter_flick",
+                  "coins_jingle"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],
     "fire": ["wood_creak", "footsteps", "owl", "crickets", "explosion", "sword_clash"],

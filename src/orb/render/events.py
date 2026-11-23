@@ -44,10 +44,13 @@ from .kit_kitchen import PARAMS as KIT_KITCHEN_PARAMS
 from .kit_kitchen import ROLES as KIT_KITCHEN_ROLES
 from .kit_street import PARAMS as KIT_STREET_PARAMS
 from .kit_street import ROLES as KIT_STREET_ROLES
+from .kit_pocket import PARAMS as KIT_POCKET_PARAMS
+from .kit_pocket import ROLES as KIT_POCKET_ROLES
 
 # Every role with its own stereo physical model (rendered by `render_foley`).
 FOLEY_ROLES = _FOLEY_ROLES + NATURAL_ROLES + KIT_GAME_ROLES + KIT_HOME_ROLES + KIT_WATER_ROLES
 FOLEY_ROLES = FOLEY_ROLES + MACHINE_ROLES + KIT_SURFACES_ROLES + KIT_KITCHEN_ROLES + KIT_STREET_ROLES  # v2 wave kits
+FOLEY_ROLES = FOLEY_ROLES + KIT_POCKET_ROLES
 
 # Upper limit for every noise attack. Raw white-noise bursts sprayed energy
 # to 24 kHz; above ~12 kHz they only add fizz, not snap. Impact and glitch use
@@ -79,6 +82,7 @@ ROLE_PARAMS: dict[str, dict[str, float]] = {
     **KIT_SURFACES_PARAMS,
     **KIT_KITCHEN_PARAMS,
     **KIT_STREET_PARAMS,
+    **KIT_POCKET_PARAMS,
 }
 
 

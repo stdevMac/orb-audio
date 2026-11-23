@@ -66,6 +66,8 @@ TONAL_ROLES = frozenset(
         "hammer_nail",
         "lawn_mower",
         "traffic_light_beep",
+        "keys_jingle",
+        "coins_jingle",
     }
 )
 
@@ -187,6 +189,13 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "hammer_nail": (2.5, None, ["Hammer", "Tools"], "hammering a nail into wood"),
     "lawn_mower": (4.0, "engine", ["Lawn mower", "Engine"], "a lawn mower running"),
     "traffic_light_beep": (3.0, None, ["Beep, bleep"], "a pedestrian crossing signal beeping"),
+    "zipper": (1.5, None, ["Zipper (clothing)"], "a zipper being zipped up"),
+    "velcro_rip": (1.2, None, ["Tearing", "Zipper (clothing)"], "velcro being ripped open"),
+    "keys_jingle": (2.0, None, ["Keys jangling", "Chink, clink", "Jingle, tinkle"], "a bunch of keys jingling"),
+    "paper_tear": (1.5, None, ["Tearing"], "a sheet of paper being torn"),
+    "match_strike": (2.0, None, ["Fire", "Crackle", "Tearing"], "a match being struck and lit"),
+    "lighter_flick": (2.0, None, ["Lighter", "Fire", "Hiss"], "a cigarette lighter being flicked and lit"),
+    "coins_jingle": (2.0, None, ["Coin (dropping)", "Chink, clink", "Jingle, tinkle"], "coins jingling in a hand"),
 }
 
 
