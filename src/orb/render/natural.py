@@ -61,7 +61,7 @@ VARIANTS = {
     "wave_crash": "seed % 3 = 0 small wave on sand, 1 breaking wave, 2 big wave on rocks",
     "wind_gust": "seed % 3 = 0 low buffeting gust, 1 howling gust, 2 gust through leaves",
     "splash": "seed % 3 = 0 small stone, 1 something heavier, 2 a big jump into water",
-    "frog": "seed % 3 = 0 two-part ribbit, 1 deep bullfrog, 2 small tree frog peeps",
+    "frog": "seed % 3 = 0 one frog, two-part ribbit, 1 a chorus of ribbits, 2 a trilling frog",
     "owl": "seed % 2 = 0 hoo hoo-hoo (tawny/great horned), 1 a single soft hoot",
     "glass_break": "seed % 3 = 0 a glass dropped on a hard floor, 1 a window pane, 2 a bottle smashed",
     "clock_tick": "seed % 3 = 0 wall clock (1 tick/s, tick-tock), 1 pocket watch (fast, small), 2 grandfather clock (slow, deep case)",
@@ -82,7 +82,7 @@ VARIANTS = {
     "punch": "seed % 3 = 0 body punch, 1 face punch, 2 heavy movie punch",
     "sword_clash": "seed % 3 = 0 blade clash, 1 sword drawn from its sheath, 2 two quick clashes",
     "gunshot": "seed % 3 = 0 pistol, 1 rifle, 2 distant shot",
-    "car_horn": "seed % 3 = 0 one honk, 1 two short honks, 2 long honk",
+    "car_horn": "seed % 3 = 0 one honk, 1 two short honks, 2 two taps and a long blast",
     "siren": "seed % 3 = 0 wail, 1 yelp, 2 two-tone hi-lo",
     "engine": "seed % 3 = 0 car idling, 1 car revving, 2 car passing by",
     "church_bell": "seed % 2 = 0 one strike, 1 tolling (a strike every 2.5 s)",
@@ -372,19 +372,21 @@ def _bird_song(n: int, sr: int, kind: int, crng: np.random.Generator, start: flo
 
 
 def _bird_chirp(ev, sr, rng, crng, p, seed):
-    """Birdsong outdoors: the singer close, plus one or two other birds
+    """Birdsong outdoors: the singer close, plus six to nine other birds
     farther off (quieter, darker from air absorption, their own timing), as
-    in any real recording of birds."""
+    in any real recording of birds: outdoors a bird is almost never alone,
+    and judged against real recordings a busier background reads as birds
+    more than a single singer does."""
     n = _n(ev, sr)
     kind = seed % 4
     near = _bird_song(n, sr, kind, crng, 0.0, crng.uniform(0.88, 1.12))
     far_l = np.zeros(n)
     far_r = np.zeros(n)
-    for _ in range(int(crng.integers(1, 3))):
+    for _ in range(int(crng.integers(6, 10))):
         other = int(crng.choice((0, 1, 2)))
         far = _bird_song(n, sr, other, crng, crng.uniform(0.1, 1.2), crng.uniform(0.8, 1.15), pause=1.6)
         pos = crng.uniform(0.1, 0.9)
-        g = crng.uniform(0.12, 0.28)
+        g = crng.uniform(0.2, 0.5)
         far_l += g * (1.0 - pos) * 2 * far
         far_r += g * pos * 2 * far
     cut = crng.uniform(4500, 6500)  # air absorption takes the highs off the far birds
@@ -428,8 +430,11 @@ def _cricket_voice(n: int, sr: int, crng: np.random.Generator, fc: float, trill:
 
 def _crickets(ev, sr, rng, crng, p, seed):
     """Crickets at night: 0 one field cricket close, 1 two answering each
-    other, 2 a field chorus; always with fainter distant singers behind, as a
-    real field is never just one insect."""
+    other, 2 a field chorus; always with a field of fainter singers behind,
+    as a real field is never just one insect. All are chirping field
+    crickets with a near-pure carrier of 4.6-5.6 kHz (the harp is a clean
+    resonator: hardly any harmonics); judged against real night recordings,
+    slower, lower trillers read as birds, not crickets, so they are left out."""
     n = _n(ev, sr)
     dur = n / sr
     kind = seed % 3
@@ -439,16 +444,14 @@ def _crickets(ev, sr, rng, crng, p, seed):
         near = [(1.0, 0.3), (crng.uniform(0.5, 0.8), 0.72)]
     else:
         near = [(crng.uniform(0.45, 1.0), crng.uniform(0.15, 0.85)) for _ in range(3)]
-    far_count, far_level = ((3, 0.07), (4, 0.1), (10, 0.22))[kind]
-    voices = [(g, pos, crng.uniform(4300, 4900), False, 0.18) for g, pos in near]
+    far_count, far_level = ((6, 0.15), (8, 0.18), (14, 0.3))[kind]
+    voices = [(g, pos, crng.uniform(4800, 5400), 0.03) for g, pos in near]
     for _ in range(far_count):
-        trill = bool(crng.random() < 0.45)
-        fc = crng.uniform(2800, 3800) if trill else crng.uniform(4100, 5000)
-        voices.append((far_level * crng.uniform(0.4, 1.0), crng.uniform(0.05, 0.95), fc, trill, 0.06))
+        voices.append((far_level * crng.uniform(0.4, 1.0), crng.uniform(0.05, 0.95), crng.uniform(4600, 5600), 0.0))
     left = np.zeros(n)
     right = np.zeros(n)
-    for g, pos, fc, trill, h2 in voices:
-        y = g * _cricket_voice(n, sr, crng, fc, trill, h2)
+    for g, pos, fc, h2 in voices:
+        y = g * _cricket_voice(n, sr, crng, fc, False, h2)
         left += y * (1.0 - pos) * 2
         right += y * pos * 2
     p["reverb"], p["reverb_decay"] = (0.1, 0.15, 0.25)[kind], 0.9
@@ -844,50 +847,18 @@ def _splash(ev, sr, rng, crng, p, seed):
     return mono, _decorrelate(mono, sr, crng)
 
 
-def _frog_glottis(n: int, sr: int, crng: np.random.Generator, notes, jitter: float = 0.02,
-                  shimmer: float = 0.15) -> np.ndarray:
-    """A frog's larynx: air pushed from the lungs makes glottal pulses at the
-    vocal-fold rate f0, and a note may gate them into pulse groups (the
-    rattle of a "rib", the growl of a bullfrog). Returns the impulse train;
-    `_frog_sac` rings the throat and vocal sac with it.
-
-    `notes`: (t0 s, length s, f0 start, f0 end, pulse rate Hz (0 = none),
-    pulse depth 0-1, rise fraction, amplitude)."""
-    exc = np.zeros(n)
-    for t0, L, fa, fb, pr, depth, rise, amp in notes:
-        at, k = int(t0 * sr), int(L * sr)
-        if at >= n or k < 32:
-            continue
-        k = min(k, n - at)
-        u = np.arange(k) / k
-        f0 = (fa + (fb - fa) * u) * (1.0 + jitter * (2.0 * _smooth(crng, k, sr, 80.0) - 1.0))
-        idx = np.nonzero(np.diff(np.floor(np.cumsum(f0) / sr)) > 0)[0] + 1
-        env = _anim_env(k, rise, 0.7)
-        if pr > 0:
-            env = env * (1.0 - depth + depth * np.sin(np.pi * pr * u * L) ** 4)
-        exc[at + idx] += amp * env[idx] * crng.uniform(1.0 - shimmer, 1.0, len(idx))
-    return exc
-
-
-def _frog_sac(exc: np.ndarray, sr: int, formants, width: float) -> np.ndarray:
-    """Each glottal pulse is a smooth puff `width` s long (wider = darker),
-    which rings the throat and inflated vocal sac: a bank of resonances
-    (Hz, t60 s, gain)."""
-    fr, t60, g = zip(*formants)
-    ir = _modes_ir(fr, t60, g, sr, len(exc))
-    k = max(2, int(width * sr))
-    ir = np.convolve(ir, np.sin(np.pi * (np.arange(k) + 0.5) / k))
-    return _fftconv(exc, ir, len(exc))
-
-
-def _frog_pulse(sr: int, fd: float, length: float, crng: np.random.Generator, low: float = 0.35) -> np.ndarray:
-    """One call pulse of a tree / chorus frog: a short burst of the dominant
-    carrier (the larynx's vibration, tuned by the vocal sac), a weaker band
-    an octave down and a faint 2nd harmonic, rising fast and dying away."""
+def _frog_pulse(sr: int, fd: float, length: float, crng: np.random.Generator, low: float = 0.35,
+                rough: float = 0.6) -> np.ndarray:
+    """One call pulse: a short burst of the dominant carrier (the larynx's
+    vibration, tuned by the vocal sac), a weaker band an octave down and a
+    faint 2nd harmonic, rising fast and dying away. The vocal folds do not
+    vibrate cleanly: a fast flutter (150-300 Hz) amplitude-modulates the
+    carrier, which is the burr that makes a croak a croak and not a beep."""
     k = max(16, int(length * sr))
     t = np.arange(k) / sr
     ph = TAU * np.cumsum(fd * (1.0 + 0.04 * t / length)) / sr + crng.uniform(0, TAU)
     y = np.sin(ph) + 0.15 * np.sin(2 * ph + 0.5) + low * np.sin(0.5 * ph + 0.9)
+    y = y * (1.0 + rough * np.sin(TAU * crng.uniform(150, 300) * t))
     env = _fast_attack((1.0 - np.exp(-t / 0.0012)) * np.exp(-t / (0.4 * length)), sr)
     return y * env * _fade_out(k, sr, 0.25 * length)
 
@@ -914,73 +885,48 @@ def _frog_ribbit(n: int, sr: int, crng: np.random.Generator, out: np.ndarray, st
         t = max(t + 0.15, cs + period * crng.uniform(0.85, 1.2))
 
 
-def _frog_peeps(n: int, sr: int, crng: np.random.Generator, out: np.ndarray, start: float, gain: float) -> None:
-    """A spring peeper: a short, pure, upslurred "peep" near 3 kHz about
-    once a second (a tiny frog, a single high whistle of a call)."""
+def _frog_trill(n: int, sr: int, crng: np.random.Generator, out: np.ndarray, start: float, gain: float) -> None:
+    """A trilling frog: one long run of 12-22 pulses at 60-80 per second
+    ("krrrrrr"), swelling, then a pause of about a second."""
     dur = n / sr
-    f0 = crng.uniform(2650, 3100)
-    period = crng.uniform(0.7, 1.3)
+    fd = crng.uniform(1900, 2500)
+    rate = crng.uniform(60, 80)
+    period = crng.uniform(0.9, 1.5)
     t = start
-    while t < dur - 0.15 or (t == start and t < dur - 0.05):
-        L = crng.uniform(0.08, 0.13)
-        k = int(L * sr)
-        u = np.arange(k) / k
-        ph = TAU * np.cumsum(f0 * (0.86 + 0.14 * u**0.7)) / sr
-        y = (np.sin(ph) + 0.08 * np.sin(2 * ph)) * _fast_attack(_anim_env(k, 0.5, 0.8), sr)
-        _anim_add(out, int(t * sr), gain * crng.uniform(0.85, 1.0) * y)
-        t += period * crng.uniform(0.85, 1.15)
+    while t < dur - 0.25 or (t == start and t < dur - 0.05):
+        cs = t
+        count = int(crng.integers(12, 22))
+        for j in range(count):
+            a = gain * (0.45 + 0.55 * (j + 1) / count) * crng.uniform(0.85, 1.0)
+            _anim_add(out, int(t * sr), a * _frog_pulse(sr, fd * crng.uniform(0.98, 1.02), 0.7 / rate, crng))
+            t += crng.uniform(0.95, 1.05) / rate
+        t = max(t + 0.15, cs + period * crng.uniform(0.85, 1.2))
 
 
 def _frog(ev, sr, rng, crng, p, seed):
-    """Frogs at a pond: 0 a chorus frog's two-part "rib-bit" (two pulse
-    trains), 1 a bullfrog's deep "rumm" (a low glottal rate, a growl, a low
-    sac resonance plus a ~1.3 kHz one), 2 spring peepers' short rising
-    "peep"s. Frogs call in choruses: the near caller is joined by neighbours
-    of its kind farther off (quieter, duller), each on its own clock."""
+    """Frogs at a pond, all calling the way real frogs do, in runs of short
+    pulses of a ~2 kHz carrier: 0 one frog close by, "rib-bit" (two pulse
+    trains), 1 a chorus of them (the near caller and five to eight
+    neighbours, each on its own clock), 2 a trilling frog, one long pulse
+    run, with four to six more of its kind. Neighbours are farther off: quieter,
+    duller (air absorption), placed across the stereo field. (A synthetic
+    bullfrog and spring peepers were tried and dropped: judged against real
+    recordings they read as knocks and as birds.)"""
     n = _n(ev, sr)
-    dur = n / sr
     kind = seed % 3
-    others = (int(crng.integers(2, 4)), 1, int(crng.integers(5, 9)))[kind]
+    call = _frog_trill if kind == 2 else _frog_ribbit
+    others = (0, int(crng.integers(5, 9)), int(crng.integers(4, 7)))[kind]
     near = np.zeros(n)
     far_l, far_r = np.zeros(n), np.zeros(n)
-    if kind == 1:
-        s_near, s_far = crng.uniform(0.92, 1.08), crng.uniform(0.9, 1.1)
-        for c in range(1 + others):
-            f0 = crng.uniform(95, 125)
-            t = 0.0 if c == 0 else crng.uniform(0.9, 1.6)
-            notes = []
-            for _ in range(int(crng.integers(2, 4)) if c == 0 else 2):
-                if t + 0.1 > dur:
-                    break
-                L = crng.uniform(0.5, 0.75)
-                notes.append((t, min(L, dur - t - 0.02), f0 * 1.03, f0 * 0.95, crng.uniform(18, 28), 0.6, 0.12, 1.0))
-                t += L + crng.uniform(0.3, 0.55)
-            exc = _frog_glottis(n, sr, crng, notes, jitter=0.05, shimmer=0.4)
-            if c == 0:
-                near = exc
-            else:
-                g, pos = crng.uniform(0.25, 0.4), crng.uniform(0.05, 0.95)
-                far_l += g * (1.0 - pos) * 2 * exc
-                far_r += g * pos * 2 * exc
-
-        def sac(s):
-            return ((210 * s, 0.035, 1.0), (430 * s, 0.025, 0.45), (1300 * s, 0.012, 0.7), (2300 * s, 0.008, 0.18))
-
-        near = _frog_sac(near, sr, sac(s_near), 0.0016)
-        far_l = _frog_sac(far_l, sr, sac(s_far), 0.0016)
-        far_r = _frog_sac(far_r, sr, sac(s_far), 0.0016)
-    else:
-        call = _frog_ribbit if kind == 0 else _frog_peeps
-        call(n, sr, crng, near, 0.0, 1.0)
-        for _ in range(others):
-            y = np.zeros(n)
-            call(n, sr, crng, y, crng.uniform(0.0, 0.9), crng.uniform(0.2, 0.45) if kind == 0 else crng.uniform(0.2, 0.9))
-            pos = crng.uniform(0.05, 0.95)
-            far_l += (1.0 - pos) * 2 * y
-            far_r += pos * 2 * y
+    call(n, sr, crng, near, 0.0, 1.0)
+    for _ in range(others):
+        y = np.zeros(n)
+        call(n, sr, crng, y, crng.uniform(0.0, 0.9), crng.uniform(0.3, 0.6))
+        pos = crng.uniform(0.05, 0.95)
+        far_l += (1.0 - pos) * 2 * y
+        far_r += pos * 2 * y
     scale = 1.0 / max(float(np.max(np.abs(near))), 1e-9)
     near *= scale
-    # The neighbours are farther off: duller (air absorption).
     left = near + _anim_lowpass(far_l * scale, sr, 5000.0)
     right = _decorrelate(near, sr, crng) + _anim_lowpass(far_r * scale, sr, 5000.0)
     p["reverb"], p["reverb_decay"] = 0.18, 0.9
@@ -2418,13 +2364,17 @@ def _gunshot(ev, sr, rng, crng, p, seed):
 
 def _car_horn(ev, sr, rng, crng, p, seed):
     """Two diaphragm horns a third apart (around 400 and 500 Hz): a buzzy,
-    harmonic-rich tone through the horn's flare."""
+    harmonic-rich tone through the horn's flare, driven hard (a horn is a
+    clipped, square-ish wave). The horn is on a car, so its engine idles
+    underneath, as in any real street recording of a horn (judged against
+    them, a horn alone in silence reads as an alarm or a siren)."""
     n = _n(ev, sr)
     dur = n / sr
     kind = seed % 3
     f1 = crng.uniform(390, 430)
     f2 = f1 * crng.uniform(1.2, 1.26)
-    honks = {0: [(0.0, min(0.45, dur - 0.05))], 1: [(0.0, 0.16), (0.27, 0.22)], 2: [(0.0, dur - 0.08)]}[kind]
+    honks = {0: [(0.0, min(0.45, dur - 0.05))], 1: [(0.0, 0.16), (0.27, 0.22)],
+             2: [(0.0, 0.2), (0.32, 0.2), (0.64, dur - 0.72)]}[kind]
     mono = np.zeros(n)
     amps = [1.0 / k ** 0.9 for k in range(1, 18)]
     for st, L in honks:
@@ -2441,8 +2391,11 @@ def _car_horn(ev, sr, rng, crng, p, seed):
         mono[at : at + k] += y * env
     # the flare: a broad resonance around 2-3 kHz, little below 300 Hz
     mono = bandlimit(mono, sr, 300.0, 4500.0, order=2) + 0.6 * bandlimit(mono, sr, 1800.0, 3200.0, order=2)
-    mono = saturate(_norm(mono) * 1.2, 1.3)
-    p["reverb"], p["reverb_decay"] = 0.18, 0.9
+    mono = saturate(_norm(mono) * 3.0, 3.0)
+    car = np.random.default_rng(int(crng.integers(1 << 31)))
+    idle, _ = _engine(ev, sr, car, car, {}, 0)
+    mono = mono + 0.2 * _norm(idle)
+    p["reverb"], p["reverb_decay"] = 0.25, 1.1
     return mono, _decorrelate(mono, sr, crng, span=0.03)
 
 
@@ -2514,12 +2467,14 @@ def _engine(ev, sr, rng, crng, p, seed):
     interval, plus a burst of combustion noise that is a little different for
     each cylinder (so the sound has the firing rate rpm*4/120 Hz, a full
     harmonic series, and the half orders of a real, slightly unbalanced
-    engine). The pulses ring the exhaust pipe (an open pipe, ~65-95 Hz and its
-    harmonics) and leave through a muffler that opens up with the throttle;
+    engine). The pulses ring the exhaust pipe (a short open pipe, ~110-150 Hz
+    and its harmonics) and leave through a muffler that opens up with the throttle;
     the intake roars under load, the block and valve train add a steady
-    mechanical noise, a little louder on each firing. Idle
+    mechanical noise, a little louder on each firing, and the valve train
+    taps once per firing (the clatter real engine recordings are full of). Idle
     wobbles around 800 rpm; revving sweeps up hard on the throttle and falls
-    back off it; passing by puts the car on a road (tyre noise) and moves it
+    back off it; passing by is a car crawling past at 20-30 km/h a few metres
+    off (the engine, not the road, is what you hear), moving it
     past the listener: travel delay (Doppler), 1/r, air absorption, pan."""
     n = _n(ev, sr)
     dur = n / sr
@@ -2529,7 +2484,7 @@ def _engine(ev, sr, rng, crng, p, seed):
     idle = crng.uniform(720, 880)
     if kind == 0:
         rpm = idle * (1 + 0.03 * (_smooth(crng, n, sr, 1.2) - 0.5) + 0.012 * (_smooth(crng, n, sr, 7.0) - 0.5))
-        thr = np.full(n, 0.12)
+        thr = np.full(n, 0.3)  # an idling engine still breathes: the muffler is never fully shut
     elif kind == 1:
         rpm = np.full(n, idle)
         thr = np.full(n, 0.1)
@@ -2546,7 +2501,7 @@ def _engine(ev, sr, rng, crng, p, seed):
         k = int(0.04 * sr)
         thr = np.convolve(np.pad(thr, (k, k), mode="edge"), np.ones(k) / k, mode="same")[k:-k]
     else:
-        rpm = crng.uniform(1900, 2700) * (1 + 0.02 * (_smooth(crng, n, sr, 1.0) - 0.5))
+        rpm = crng.uniform(1300, 1700) * (1 + 0.02 * (_smooth(crng, n, sr, 1.0) - 0.5))
         thr = np.full(n, 0.45)
     fire = rpm * cyl / 120.0
     ph = np.cumsum(fire) / sr
@@ -2564,12 +2519,12 @@ def _engine(ev, sr, rng, crng, p, seed):
     bark = np.where(i < lb, bark_bank[k % cyl, np.minimum(i, lb - 1)], 0.0)
     exc = a * (pulse + 0.2 * bark / max(np.abs(bark_bank).max(), 1e-12))
     exc = exc - np.mean(exc)
-    fp = crng.uniform(65.0, 95.0)
+    fp = crng.uniform(110.0, 150.0)
     harm = np.array((1, 2, 3, 4, 5, 6, 7, 9, 11), dtype=float)
     pipe = _fftconv(exc, _modes_ir(fp * harm, 0.16 / harm**0.5, 1.0 / harm**0.7, sr, n), n)
-    ex = _norm(exc) + 0.5 * _norm(pipe)
+    ex = _norm(exc) + 0.25 * _norm(pipe)
     lo, mid, top = _air_band(ex, sr, (25.0, 350.0, 2, 1.0), (350.0, 1500.0, 2, 1.0), (1500.0, 5000.0, 2, 1.0), split=True)
-    exhaust = lo + (0.6 + 0.6 * thr) * mid + (0.2 + 0.4 * thr) * top
+    exhaust = lo + (0.6 + 0.6 * thr) * mid + (0.4 + 0.8 * thr) * top
     lt = int(0.002 * sr)
     tick_bank = _air_band(crng.standard_normal(cyl * lt), sr, (2000.0, 6000.0, 2, 1.0)).reshape(cyl, lt) * np.exp(-np.arange(lt) / sr / 0.0006)
     j = (((frac + 0.5) % 1.0) / fire * sr).astype(int)
@@ -2577,14 +2532,17 @@ def _engine(ev, sr, rng, crng, p, seed):
     intake, mech = (_norm(b) for b in _air_band(rng.standard_normal(n), sr, (200.0, 1500.0, 2, 1.0), (400.0, 3000.0, 2, 1.0), split=True))
     intake = intake * (0.5 + 0.5 * np.exp(-frac / 0.3)) * thr**2
     mech = mech * (0.7 + 0.3 * np.exp(-frac / 0.2)) * (0.6 + 0.4 * thr)  # block, valvetrain, combustion roar
-    mono = _norm(exhaust) + 0.02 * _norm(tick) + 0.25 * intake + 0.06 * mech
+    mono = _norm(exhaust) + 0.15 * _norm(tick) + 0.25 * intake + 0.06 * mech
     mono = mono * (0.55 + 0.45 * thr) * (rpm / rpm.max()) ** 0.3
+    # nothing above 6 kHz: the clatter is locked to the firing, and up there it
+    # would be a buzz (the firing period, 18-23 ms, is in the buzz-check window)
+    mono = _anim_lowpass(mono, sr, 6000.0, order=12)
     if kind == 2:
-        v = crng.uniform(12.0, 20.0)
-        d0 = crng.uniform(4.0, 8.0)
+        v = crng.uniform(5.0, 8.0)
+        d0 = crng.uniform(8.0, 12.0)
         x = v * (t - crng.uniform(0.4, 0.6) * dur)
         dist = np.sqrt(x**2 + d0**2)
-        tyres = _norm(_air_band(rng.standard_normal(n), sr, (300.0, 2500.0, 2, 0.3), (30.0, 200.0, 2, 0.25))) * 0.4
+        tyres = _norm(_air_band(rng.standard_normal(n), sr, (300.0, 2500.0, 2, 0.3), (30.0, 200.0, 2, 0.25))) * 0.05
         mono = _norm(mono) + tyres
         mono = _air_doppler(_air_absorb(mono, sr, d0 / dist) * (d0 / dist), sr, dist)
         side = x / dist
