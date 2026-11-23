@@ -315,8 +315,15 @@ def _train(ev, sr, rng, crng, p, seed):
     clack_g = 2.0 if kind == 2 else 1.6
     src = 0.6 * _norm(roll) + 0.8 * _norm(rumble) + clack_g * _norm(clack)
     # flange squeal: one wheel low and steady-ish, another higher, coming and going
-    sq = _air_narrow(rng, n, sr, crng.uniform(1800.0, 3400.0) * (1 + 0.01 * (_smooth(crng, n, sr, 1.0) - 0.5)), 15.0)
-    src = src + (0.4 if kind == 3 else 0.3) * _norm(sq) * _smooth(crng, n, sr, 0.8) ** 2
+    # stick-slip is a rough sawtooth, not a sine: overtones, and a fast
+    # irregular amplitude flutter
+    fsq = crng.uniform(1800.0, 3400.0) * (1 + 0.01 * (_smooth(crng, n, sr, 1.0) - 0.5))
+    sq = _air_narrow(rng, n, sr, fsq, 15.0)
+    for h in (2, 3, 4):
+        if fsq.max() * h < 0.45 * sr:
+            sq = sq + 0.5 / h * _air_narrow(rng, n, sr, fsq * h, 15.0 * h)
+    sq = sq * (1 + 0.6 * _jitter(rng, n, sr, 40.0)).clip(0, None)
+    src = src + (0.7 if kind == 3 else 0.6) * _norm(sq) * _smooth(crng, n, sr, 0.8) ** 2
     sq2 = _air_narrow(rng, n, sr, crng.uniform(3500.0, 6000.0) * (1 + 0.01 * (_smooth(crng, n, sr, 1.0) - 0.5)), 25.0)
     src = src + 0.2 * _norm(sq2) * _smooth(crng, n, sr, 1.5) ** 3
     src = _match(src, sr, "train", crng, amount=0.9)
