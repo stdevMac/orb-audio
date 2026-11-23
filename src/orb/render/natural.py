@@ -1212,9 +1212,7 @@ def _clock_tick(ev, sr, rng, crng, p, seed):
     drop), broadband and dead within ~10 ms. The brass plates of the
     movement ring on briefly with a few high, sparse partials, and the case
     the movement is screwed into radiates most of it, so the tick sits in
-    the 0.5-2 kHz range (as in real recordings) rather than up at 8 kHz,
-    with the steel-on-steel click itself reaching up to 9-14 kHz (closer
-    to recorded ticks, measured against ESC-50). Tick and tock come from the two pallets, so each has
+    the 0.5-2 kHz range (as in real recordings) rather than up at 8 kHz. Tick and tock come from the two pallets, so each has
     its own fixed character, and a clock is rarely in perfect beat. A pocket
     watch beats 5 times a second with almost no case; a grandfather clock
     beats once a second into a tall wooden case."""
@@ -1222,12 +1220,12 @@ def _clock_tick(ev, sr, rng, crng, p, seed):
     dur = n / sr
     kind = seed % 3
     period = (1.0, 0.2, 1.0)[kind]
-    band = ((1000.0, 12000.0), (2000.0, 14000.0), (800.0, 9000.0))[kind]
+    band = ((1000.0, 6500.0), (2000.0, 8000.0), (800.0, 5500.0))[kind]
     t60 = (0.012, 0.006, 0.015)[kind]
     # case: (lo, hi, t60, modes, level against the escapement)
     case = ((400.0, 2200.0, 0.02, 10, 0.8), (1200.0, 4000.0, 0.006, 6, 0.2), (150.0, 1500.0, 0.05, 12, 1.0))[kind]
     # the movement's plates: (lo, hi, t60, partials, level)
-    plate = ((2500.0, 11000.0, 0.05, 7, 0.3), (3500.0, 12000.0, 0.03, 5, 0.3), (1800.0, 8000.0, 0.05, 8, 0.2))[kind]
+    plate = ((2500.0, 8000.0, 0.05, 7, 0.3), (3500.0, 8500.0, 0.03, 5, 0.3), (1800.0, 6500.0, 0.05, 8, 0.2))[kind]
     gap = ((0.002, 0.01), (0.0006, 0.0016), (0.003, 0.012))[kind]
     movement = int(crng.integers(1 << 31))
     beat = crng.uniform(0.0, 0.04) if kind != 1 else 0.0  # out of beat
@@ -1945,6 +1943,10 @@ def _wood_creak(ev, sr, rng, crng, p, seed):
     # and the upper modes follow it (it also keeps their slow slip train
     # from reading as a regular buzz above 6 kHz)
     hslips = slips * crng.uniform(0.0, 1.0, n) ** 2 if kind == 2 else slips
+    # a slip is not an ideal impulse: ~0.15 ms of contact keeps the
+    # upper modes' attack from being a sample-step click
+    k = np.hanning(max(3, int(0.00015 * sr)) + 2)[1:-1]
+    hslips = np.convolve(hslips, k / k.sum())[:n]
     hbody = _fftconv(hslips, _modes_ir(hf, crng.uniform(0.006, 0.02, 16), crng.uniform(0.3, 1.0, 16), sr, n), n)
     mono = _norm(body) + 2.4 * _norm(hbody) + 0.6 * _norm(grit)
     return mono, _decorrelate(mono, sr, crng)
