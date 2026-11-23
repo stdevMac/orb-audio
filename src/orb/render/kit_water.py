@@ -485,8 +485,9 @@ def _boiling_water(ev, sr, rng, crng, p, seed):
             + 0.3 * _norm(pops + 1e-12) + (0.25, 0.5, 0.5, 0.4)[kind] * churn)
     if kind == 2:
         # the lid: lifted by the steam and dropped back, a light clatter
-        fr = np.sort(np.exp(crng.uniform(np.log(900.0), np.log(6000.0), 8)))
-        lid = _modes_kernel(sr, crng, fr, crng.uniform(0.04, 0.2, 8), crng.uniform(0.3, 1.0, 8), 0.3,
+        # (rings kept below 4 kHz: a long high mode reads as a whistle)
+        fr = np.sort(np.exp(crng.uniform(np.log(700.0), np.log(3800.0), 8)))
+        lid = _modes_kernel(sr, crng, fr, crng.uniform(0.04, 0.15, 8), crng.uniform(0.3, 1.0, 8), 0.3,
                             tick=0.5, tick_tau=0.0002)
         tl = 0.0
         while tl < dur - 0.2:
