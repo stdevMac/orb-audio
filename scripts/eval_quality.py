@@ -134,6 +134,17 @@ def render_all(roles: list[str], seeds: list[int], jobs: int) -> dict[tuple[str,
 # {(role, seed): float} (the esc judge also returns per-role ceilings). They
 # are only called when the judge is requested, so a numpy-only box never
 # touches torch. The CLAP model is loaded once and shared by clap and esc.
+# Models run on the GPU when there is one (same numbers, minutes instead of hours).
+
+
+def _device():
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def _to(batch, dev):
+    return {k: (v.to(dev) if hasattr(v, "to") else v) for k, v in batch.items()}
 
 
 def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> dict[tuple[str, int], float]:
@@ -142,7 +153,8 @@ def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table
     from transformers import ASTForAudioClassification, AutoFeatureExtractor
 
     am = "MIT/ast-finetuned-audioset-10-10-0.4593"
-    model = ASTForAudioClassification.from_pretrained(am).eval()
+    dev = _device()
+    model = ASTForAudioClassification.from_pretrained(am).eval().to(dev)
     fe = AutoFeatureExtractor.from_pretrained(am)
     lab = {v: k for k, v in model.config.id2label.items()}
 
@@ -152,8 +164,8 @@ def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table
     with torch.no_grad():
         for i in range(0, len(xs), 16):
             batch = xs[i : i + 16]
-            logits = model(**fe(batch, sampling_rate=16000, return_tensors="pt")).logits
-            probs.append(torch.sigmoid(logits))
+            logits = model(**_to(fe(batch, sampling_rate=16000, return_tensors="pt"), dev)).logits
+            probs.append(torch.sigmoid(logits).cpu())
     P = torch.cat(probs).numpy()
 
     out: dict[tuple[str, int], float] = {}
@@ -171,7 +183,7 @@ def _load_clap():
     import torch
     from transformers import ClapModel, ClapProcessor
 
-    cm = ClapModel.from_pretrained("laion/clap-htsat-unfused").eval()
+    cm = ClapModel.from_pretrained("laion/clap-htsat-unfused").eval().to(_device())
     cp = ClapProcessor.from_pretrained("laion/clap-htsat-unfused")
     return cm, cp
 
@@ -187,7 +199,8 @@ def _clap_embed(cm, cp, xs: list[np.ndarray]):
     out = []
     with torch.no_grad():
         for i in range(0, len(xs), 16):
-            out.append(nrm(cm.get_audio_features(**cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"))))
+            batch = _to(cp(audio=xs[i : i + 16], sampling_rate=SR, return_tensors="pt"), cm.device)
+            out.append(nrm(cm.get_audio_features(**batch)).cpu())
     return torch.cat(out)
 
 
@@ -205,7 +218,7 @@ def _clap_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], tabl
 
     texts = ["the sound of " + table[r][3] for r in roles]
     with torch.no_grad():
-        T = nrm(cm.get_text_features(**cp(text=texts, return_tensors="pt", padding=True)))
+        T = nrm(cm.get_text_features(**_to(cp(text=texts, return_tensors="pt", padding=True), cm.device))).cpu()
 
     sims = (E @ T.T).numpy()
     out: dict[tuple[str, int], float] = {}
