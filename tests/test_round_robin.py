@@ -15,6 +15,7 @@ HUMAN = ["knock", "footsteps", "punch", "door_slam", "keyboard_typing", "mouse_c
          "cork_pop", "sword_clash", "metal_clang", "wood_creak", "water_drop", "splash", "gunshot", "camera_shutter"]
 HUMAN += ["dripping_tap", "tap_running", "boiling_water", "rain_on_window", "rain_on_umbrella", "bath_filling",
           "shower"]
+HUMAN += ["helicopter", "airplane", "train", "chainsaw", "hand_saw", "insects_buzz"]
 
 
 def _ev(role, t=0.5):
