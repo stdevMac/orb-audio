@@ -26,6 +26,7 @@ from .dsp import (
     sweep_sine,
 )
 from .foley import FOLEY_PARAMS, render_foley
+from .modal import declank
 from .foley import ROLES as _FOLEY_ROLES
 from .natural import PARAMS as NATURAL_PARAMS
 from .natural import ROLES as NATURAL_ROLES
@@ -79,16 +80,16 @@ def _whoosh(ev: Event, sr: int, rng: np.random.Generator, p: dict) -> np.ndarray
 def _impact(ev: Event, sr: int, rng: np.random.Generator, p: dict) -> np.ndarray:
     n = max(1, int(ev.dur * sr))
     t60 = float(p["t60"])
-    body = modal(
-        p["f0"],
-        ev.dur,
-        sr,
-        ratios=(1.0, 2.32, 3.71, 5.13),
-        t60=(t60, t60 * 0.6, t60 * 0.35, t60 * 0.2),
-        gains=(1.0, 0.7, 0.4, 0.25),
-    )
+    # A heavy body, not a gong: `declank` (roadmap 1.4) caps every mode's
+    # T60 at 0.25 s and keeps any one mode from standing alone far above the
+    # rest, so the hit thumps and dies instead of leaving a lone 70 Hz tone.
+    r = np.array((1.0, 2.32, 3.71, 5.13))
+    fr, tr, gr = declank(p["f0"] * r, t60 * np.array((1.0, 0.6, 0.35, 0.2)), (1.0, 0.7, 0.4, 0.25))
+    body = modal(p["f0"], ev.dur, sr, ratios=tuple(fr / p["f0"]), t60=tuple(tr), gains=tuple(gr))
     click = shaped_burst(rng, n, int(0.005 * sr), 10.0, sr, lo=1000.0, hi=9000.0)
-    sub = sweep_sine(p["f0"] * 0.7, p["f0"] * 0.35, ev.dur, sr) * np.exp(-5.0 * np.arange(n) / n)
+    # the sub drop falls with the body (T60 ~0.6 s), not over the whole event:
+    # stretched over a long event it was a lone sub tone ringing on its own
+    sub = sweep_sine(p["f0"] * 0.7, p["f0"] * 0.35, ev.dur, sr) * np.exp(-np.arange(n) / (0.09 * sr))
     # tanh regenerates harmonics of the snap, so band-limit after it as well.
     return bandlimit(saturate(body + 0.6 * click + 0.7 * sub, 1.8), sr, None, ATTACK_HI, order=8)
 

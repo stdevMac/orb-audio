@@ -34,6 +34,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..score import EVENT_ROLES, Event
+from . import modal
 from .dsp import LN1000, TAU, bandlimit, db_to_gain, pan, reverb, saturate
 
 ROLES = ("thunder", "door_slam", "knock", "footsteps", "water_drop", "explosion")
@@ -454,9 +455,15 @@ def _knock(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Generat
     raps = 2 + seed % 2
     size = (1.0, 0.85, 1.2)[(seed // 2) % 3]
     f0 = float(p["f0"]) / size * crng.uniform(0.95, 1.05)
-    ratios = np.array((1.0, 1.59, 2.14, 2.65, 3.61, 4.43)) * crng.uniform(0.97, 1.03, 6)
-    t60 = (0.10, 0.08, 0.06, 0.045, 0.035, 0.025)
-    gains = (1.0, 0.85, 0.7, 0.5, 0.35, 0.25)
+    # The panel's modes come from fits of real door knocks (modal.FITS
+    # "wood"): the median ratio pattern (a quarter of the measured spread
+    # around it), a T60 that falls with frequency as wood's does (T60 ~
+    # f ** -0.5), the measured gain tilt. The fitted T60s are of recordings
+    # made in rooms, so they carry some of the room's tail; the dry panel
+    # gets half of them (damping 2, the best of a sweep against ESC-50/AST)
+    # and the room comes from the reverb. A door is not a bell: `declank`
+    # keeps any one mode from ringing alone.
+    freqs, t60, gains = modal.declank(*modal.modes("wood", f0, crng, count=8, damping=2.0, spread=0.25), cap=0.25)
 
     # Spacing: a natural knock is 0.12-0.22 s apart; fit them in `dur`.
     gap = float(np.clip((dur - 0.15) / max(1, raps - 1), 0.07, crng.uniform(0.15, 0.21)))
@@ -472,7 +479,7 @@ def _knock(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Generat
         force += a * _pulse(n, at, width)
         click += a * _burst(rng, n, at, int(0.003 * sr), 0.0007, sr)
         tm += gap * crng.uniform(0.92, 1.05)
-    panel = _ring(force, f0 * ratios, t60, gains, sr)
+    panel = _ring(force, freqs, t60, gains, sr)
     # the whole door moves a little: one low mode under the panel
     door = _ring(force, (crng.uniform(55, 75) / size,), (0.12,), (1.0,), sr)
     click = bandlimit(click, sr, 1200.0, 6000.0, order=4)
