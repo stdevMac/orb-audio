@@ -86,6 +86,14 @@ EVENT_ROLES = (
     "phone_vibrate",
     "light_switch",
     "book_close",
+    # water (v0.2): kit_water
+    "dripping_tap",
+    "tap_running",
+    "boiling_water",
+    "rain_on_window",
+    "rain_on_umbrella",
+    "bath_filling",
+    "shower",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

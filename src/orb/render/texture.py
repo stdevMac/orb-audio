@@ -204,3 +204,30 @@ def _edge_fades(x: np.ndarray, sr: int) -> np.ndarray:
     if b > 1:
         x[n - b :] *= (0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, b)))[:, None]
     return x
+
+
+# The "water" kit: rain is no longer a filtered-noise preset but drops (near
+# ticks and puddle bubbles, a mid and a far field of impacts, the low drumming
+# of heavy drops), from `kit_water.rain_bed`. Same level, DC, width and edge
+# handling as the scene beds.
+_render_texture_preset = render_texture
+
+
+def render_texture(tx: Texture, sr: int, seed: int = 0) -> np.ndarray:  # noqa: F811
+    """Render one texture to stereo, shape (n, 2)."""
+    if tx.character != "rain":
+        return _render_texture_preset(tx, sr, seed)
+    from .foley import _smooth_lowpass
+    from .kit_water import rain_bed
+
+    n = max(1, int(tx.dur * sr))
+    raw = rain_bed(n, sr, seed)
+    raw = np.stack([_smooth_lowpass(raw[:, 0], sr), _smooth_lowpass(raw[:, 1], sr)], axis=1)
+    mid = 0.5 * (raw[:, 0] + raw[:, 1])
+    side = 0.5 * (raw[:, 0] - raw[:, 1]) * min(1.0, tx.width / 0.7)
+    out = np.stack([mid + side, mid - side], axis=1)
+    out -= out.mean(axis=0, keepdims=True)
+    r = float(np.sqrt(np.mean(out**2) + 1e-12))
+    out *= 0.08 / max(r, 1e-9)
+    out = _edge_fades(out, sr)
+    return out * db_to_gain(tx.gain_db)

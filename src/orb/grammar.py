@@ -128,6 +128,13 @@ EVENT_STYLE = {
     "phone_vibrate": ("buzzing, rattling", 0.00, -14.0, 3.00),
     "light_switch": ("clicking, sharp", 0.00, -14.0, 0.40),
     "book_close": ("thudding, papery", 0.15, -12.0, 0.60),
+    "dripping_tap": ("plinking, steady", 0.00, -14.0, 4.00),
+    "tap_running": ("splashing, steady", 0.00, -14.0, 4.00),
+    "boiling_water": ("bubbling, rolling", 0.00, -14.0, 5.00),
+    "rain_on_window": ("pattering, glassy", 0.00, -14.0, 5.00),
+    "rain_on_umbrella": ("pattering, close", 0.00, -14.0, 5.00),
+    "bath_filling": ("roaring, bubbly", 0.00, -14.0, 5.00),
+    "shower": ("hissing spray, tiled", 0.00, -14.0, 5.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
