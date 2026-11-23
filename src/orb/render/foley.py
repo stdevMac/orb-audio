@@ -907,10 +907,11 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     # not on where the event sits in the cue.
     crng = np.random.default_rng((seed * 2_654_435_761 + idx * 40_503 + 0x0F01E) & 0xFFFFFFFF)
     fn = _FNS.get(ev.role)
-    if fn is None:  # the everyday / nature / action library (v0.3)
+    if fn is None:  # the everyday / nature / action library (v0.3), the game kit (v2)
+        from .kit_game import FNS as _KIT
         from .natural import FNS as _NAT
 
-        fn = _NAT[ev.role]
+        fn = _NAT.get(ev.role) or _KIT[ev.role]
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     cap = _stop(ev.role)

@@ -53,6 +53,8 @@ TONAL_ROLES = frozenset(
         "frog",
         "vacuum_cleaner",
         "washing_machine",
+        "shell_drop",
+        "sword_draw",
     }
 )
 
@@ -118,13 +120,24 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "vacuum_cleaner": (4.0, "vacuum_cleaner", ["Vacuum cleaner", "Mechanical fan"], "a vacuum cleaner running"),
     "washing_machine": (4.0, "washing_machine", ["Mechanisms", "Hum"], "a washing machine running"),
     "brushing_teeth": (4.0, "brushing_teeth", ["Toothbrush", "Electric toothbrush"], "someone brushing their teeth"),
+    # the game kit (v2): ESC-50 only where a class is close
+    "hooves": (3.0, None, ["Clip-clop", "Horse"], "horse galloping"),
+    "bow_shot": (1.0, None, ["Arrow", "Whip"], "a bow shooting an arrow"),
+    "arrow_hit": (0.8, None, ["Arrow", "Thunk", "Wood"], "an arrow hitting a wooden target"),
+    "gun_reload": (1.6, None, ["Mechanisms", "Clicking", "Ratchet, pawl"], "a firearm being reloaded, metal clicks and clacks"),
+    "shell_drop": (1.5, None, ["Chink, clink", "Jingle, tinkle", "Clatter"], "brass bullet casings dropping on the floor"),
+    "sword_draw": (1.5, None, ["Scrape", "Clang"], "a sword being drawn from its sheath"),
+    "chest_open": (2.0, "door_wood_creaks", ["Creak", "Cupboard open or close"], "a wooden treasure chest creaking open"),
+    "lever_pull": (2.0, None, ["Mechanisms", "Ratchet, pawl", "Clang"], "a heavy metal lever being pulled"),
+    "body_fall": (1.2, None, ["Thump, thud"], "a body falling to the ground"),
+    "landing": (0.8, "footsteps", ["Thump, thud", "Walk, footsteps"], "a jump landing thud"),
 }
 
 
 def role_table() -> dict[str, tuple[float, str | None, list[str], str]]:
     """The role -> (event dur, ESC-50 class, AudioSet labels, CLAP text) table.
 
-    Covers every role in :data:`orb.score.EVENT_ROLES` (47). The ESC-50 class
+    Covers every role in :data:`orb.score.EVENT_ROLES` (57). The ESC-50 class
     is ``None`` where no ESC-50 category matches (all ten designed roles, and
     a few foley roles with no close category).
     """

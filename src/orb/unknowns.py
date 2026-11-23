@@ -4,9 +4,9 @@ The planner maps every prompt onto the roles it knows, so "a horse running on
 grass" came out as an engine in traffic. Before planning, this module finds
 the things ORB has no sound for (animals with voices, people, music, a few
 machines), takes them out of the prompt, and puts the closest sound ORB does
-have in their place when there is one ("a horse running" -> "running
-footsteps"). Each one comes back as a note the caller can show:
-"ORB has no horse yet; closest: running footsteps".
+have in their place when there is one ("a horse running" -> "galloping
+hooves"). Each one comes back as a note the caller can show:
+"ORB has no horse sound yet; closest: galloping hooves".
 
 Pure text rules, no model. The patterns are whole words only, so "howling
 wind", "car horn" or "applause from a crowd" are untouched.
@@ -25,7 +25,9 @@ _WHO = r"(?:(?:someone|somebody|people|crowd|kids?|children|child|man|men|woman|
 # words listed in its own group ("piano music").
 _UNKNOWN: list[tuple[str, str, str]] = [
     # animals: ORB has birds, frogs, owls and crickets, nothing with fur or a voice
-    ("horse", r"horses?|hooves|hoofbeats|(?:a\s+)?gallop(?:ing)?\s+horses?|stallions?|ponies|pony", "running footsteps"),
+    # a horse's voice is not ORB's; its hooves are (the game kit, v2)
+    ("horse voice", r"(?:horses?\s+|stallions?\s+|ponies\s+|pony\s+)?(?:neigh(?:s|ing)?|whinn(?:y|ies|ying)|nicker(?:s|ing)?)", ""),
+    ("horse", r"horses?|(?:a\s+)?gallop(?:ing)?\s+horses?|stallions?|ponies|pony", "galloping hooves"),
     ("dog", r"dogs?|pupp(?:y|ies)|doggos?|hounds?|barking|bark(?:s)?", ""),
     ("cat", r"cats?|kittens?|kitty|meow(?:s|ing)?|purr(?:s|ing)?", ""),
     ("cow", r"cows?|cattle|moo(?:s|ing)?", ""),
@@ -124,7 +126,7 @@ def find_unknowns(text: str) -> tuple[str, list[Unknown]]:
                 notes.append(Unknown(label, m.group(0).strip(), closest))
             return f" {closest} " if closest else " "
         new = rx.sub(swap, out)
-        # a closest phrase only once per prompt ("two horses, a horse" -> one "running footsteps")
+        # a closest phrase only once per prompt ("two horses, a horse" -> one "galloping hooves")
         if closest and new.count(closest) > 1:
             first = new.find(closest) + len(closest)
             new = new[:first] + new[first:].replace(closest, " ")

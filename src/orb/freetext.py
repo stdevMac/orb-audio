@@ -137,6 +137,27 @@ ROLE_PHRASES: dict[str, list[str]] = {
                         "spin cycle", "washing machine running", "front loader", "laundry tumbling"],
     "brushing_teeth": ["brushing teeth", "toothbrush|toothbrushes", "teeth brushing", "brushing my teeth",
                        "electric toothbrush", "someone brushing their teeth", "scrubbing teeth"],
+    # the game kit (v2)
+    "hooves": ["hooves", "horse galloping", "galloping horse", "hoofbeats", "horse hooves", "horse trotting",
+               "horse cantering", "galloping", "clip clop of hooves", "horse running"],
+    "bow_shot": ["bow shot|bow shots", "arrow shot|arrow shots", "shooting an arrow", "bow firing", "bowstring twang",
+                 "crossbow shot|crossbow shots", "archer firing", "loosing an arrow"],
+    "arrow_hit": ["arrow hit|arrow hits", "arrow impact|arrow impacts", "arrow thunk", "arrow hitting a target",
+                  "arrow into wood", "arrow striking a shield", "arrow lands in a tree"],
+    "gun_reload": ["gun reload|gun reloads", "reloading a gun", "reload", "pistol reload", "rifle reload",
+                   "racking a shotgun", "chambering a round", "gun cocking", "bolt action reload"],
+    "shell_drop": ["shell casings dropping", "bullet casings falling", "brass casings", "shells hitting the floor",
+                   "spent shells", "casings tinkling", "shell drop|shell drops"],
+    "sword_draw": ["sword draw", "drawing a sword", "unsheathing a sword", "sword unsheathed", "blade drawn",
+                   "sword out of its sheath", "pulling a sword"],
+    "chest_open": ["chest opening", "treasure chest opening", "opening a chest", "wooden chest creaking open",
+                   "loot chest", "old trunk opening", "chest lid"],
+    "lever_pull": ["lever pull|lever pulls", "pulling a lever", "heavy lever", "throwing a switch", "lever clunk",
+                   "rusty lever", "ratchet lever"],
+    "body_fall": ["body fall|body falls", "body falling", "someone collapsing", "body hits the floor",
+                  "falling to the ground", "body drop|body drops", "knocked down"],
+    "landing": ["landing|landings", "jump landing", "landing from a jump", "feet landing", "hitting the ground",
+                "landing on the floor", "heavy landing"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -145,6 +166,7 @@ COUNTABLE = {
     "water_drop", "explosion", "splash", "glass_break", "mouse_click", "camera_shutter", "cork_pop", "coin_drop",
     "metal_clang", "punch", "sword_clash", "gunshot", "car_horn", "can_opening", "wave_crash", "wind_gust",
     "church_bell", "frog", "owl", "wood_creak", "noise_sweep", "swell",
+    "bow_shot", "arrow_hit", "gun_reload", "sword_draw", "chest_open", "lever_pull", "body_fall", "landing",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -154,6 +176,8 @@ SPACING = {
     "metal_clang": 1.2, "punch": 0.5, "sword_clash": 0.8, "gunshot": 0.7, "car_horn": 1.3, "can_opening": 1.2,
     "wave_crash": 3.5, "wind_gust": 3.0, "church_bell": 2.5, "frog": 2.0, "owl": 2.6, "wood_creak": 1.8,
     "noise_sweep": 1.6, "swell": 1.6,
+    "bow_shot": 1.2, "arrow_hit": 0.9, "gun_reload": 1.8, "sword_draw": 1.6, "chest_open": 2.2, "lever_pull": 2.2,
+    "body_fall": 1.4, "landing": 0.9,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
@@ -261,6 +285,7 @@ ROLE_MOOD = {
     "frog": "calm", "fireworks": "bright", "applause": "hopeful", "cork_pop": "playful", "ui_pop": "playful",
     "bell": "bright", "swell": "hopeful", "coin_drop": "playful", "sub_drop": "dark", "impact": "intense",
     "church_bell": "calm", "door_slam": "tense", "knock": "tense",
+    "bow_shot": "tense", "gun_reload": "tense", "sword_draw": "intense", "body_fall": "dark", "chest_open": "playful",
 }
 TEXTURE_MOOD = {"rain": "calm", "fire": "warm", "drone": "dark", "forest": "calm", "ocean": "calm", "night": "calm",
                 "stream": "calm", "sci_fi": "tense", "vinyl": "warm"}

@@ -110,6 +110,17 @@ EVENT_STYLE = {
     "vacuum_cleaner": ("whining, roaring", 0.00, -14.0, 4.00),
     "washing_machine": ("tumbling, humming", 0.00, -14.0, 4.00),
     "brushing_teeth": ("scrubbing, foamy", 0.00, -14.0, 3.00),
+    # the game kit (v2, roadmap 2.2)
+    "hooves": ("galloping, thudding", 0.00, -12.0, 3.00),
+    "bow_shot": ("taut, twanging", 0.00, -10.0, 1.00),
+    "arrow_hit": ("sharp, woody", 0.00, -9.0, 0.80),
+    "gun_reload": ("metallic, mechanical", 0.00, -12.0, 1.60),
+    "shell_drop": ("tinkling, brassy", 0.00, -14.0, 1.50),
+    "sword_draw": ("steely, ringing", 0.00, -10.0, 1.50),
+    "chest_open": ("creaking, wooden", 0.00, -12.0, 2.00),
+    "lever_pull": ("heavy, mechanical", 0.00, -10.0, 2.00),
+    "body_fall": ("heavy, thudding", 0.00, -9.0, 1.20),
+    "landing": ("heavy, thudding", 0.00, -10.0, 0.80),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the

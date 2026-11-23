@@ -6,7 +6,8 @@ from orb.unknowns import UnsupportedPrompt, find_unknowns
 
 
 @pytest.mark.parametrize("prompt, rewritten, label, closest", [
-    ("a horse running on grass", "running footsteps on grass", "horse", "running footsteps"),
+    ("a horse running on grass", "galloping hooves on grass", "horse", "galloping hooves"),
+    ("a horse neighing then thunder", "thunder", "horse voice", ""),
     ("hummingbird wings as it flies near your ear", "soft fluttering whooshes as it flies near your ear",
      "hummingbird", "soft fluttering whooshes"),
     ("a dog barking while the mailman knocks", "the mailman knocks", "dog", ""),
@@ -29,6 +30,7 @@ def test_unknown_is_named_and_swapped(prompt, rewritten, label, closest):
     "people clapping", "howling wind and a car horn honking", "orchestral trailer hit", "a bird flies by",
     "heels clicking on a wood floor", "thunder rumbling in the evening", "footsteps then a knock",
     "a knock on the door, a coin drops, glass shatters", "ui click, chime, pop",
+    "hooves on cobblestones", "hoofbeats in the distance",
 ])
 def test_supported_prompts_are_untouched(prompt):
     assert find_unknowns(prompt) == (prompt, [])
@@ -36,7 +38,7 @@ def test_supported_prompts_are_untouched(prompt):
 
 def test_closest_phrase_only_once():
     text, notes = find_unknowns("two horses and a pony galloping")
-    assert text.count("running footsteps") == 1 and len(notes) == 1
+    assert text.count("galloping hooves") == 1 and len(notes) == 1
 
 
 def test_nothing_left_raises_before_planning():
