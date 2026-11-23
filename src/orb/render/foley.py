@@ -841,11 +841,27 @@ def _air(x: np.ndarray, sr: int, db: float, seed: int, tilt: float = 0.0) -> np.
     return x + air * np.sqrt(g2)
 
 
-def _finish(x: np.ndarray, sr: int) -> np.ndarray:
+# Per-role low-pass: a role listed here is cut at its own frequency instead of
+# the global 12 kHz (flat to `stop - 1500` Hz, zero at `stop`). This is not
+# air: no band is added, the cap only stops cutting what the model already
+# radiates. Opening the cap to 16-20 kHz was measured (CLAP to ESC-50, 8
+# seeds) on every bright role and lowered the score for all but footsteps
+# (heel and grit clicks: +0.012); everywhere else the brightness has to come
+# from the generator below 12 kHz.
+HI_CAP: dict[str, float] = {"footsteps": 16000.0}
+
+
+def _stop(role: str) -> tuple[float, float]:
+    """(flat-to, zero-at) of a role's final low-pass."""
+    f = HI_CAP.get(role)
+    return (f - 1500.0, f) if f else (HI_PASS, HI)
+
+
+def _finish(x: np.ndarray, sr: int, stop: tuple[float, float] = (HI_PASS, HI)) -> np.ndarray:
     """High-pass, smooth low-pass (after every envelope and attack), remove
     DC, and fade both ends to exactly zero."""
     x = bandlimit(x, sr, LO, None, order=4)
-    x = _smooth_lowpass(x, sr)
+    x = _smooth_lowpass(x, sr, *stop)
     return _edges(x - x.mean(), sr)
 
 
@@ -897,7 +913,8 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
         fn = _NAT[ev.role]
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
-    left, right = _finish(left, sr), _finish(right, sr)
+    cap = _stop(ev.role)
+    left, right = _finish(left, sr, cap), _finish(right, sr, cap)
     air = AIR_DB.get(ev.role)
     if air is not None:
         tilt = AIR_TILT.get(ev.role, 0.0)
@@ -916,7 +933,7 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     # very end, so nothing added after `_finish` can reach past HI. The onset
     # is already faded by `_finish`; fading it in again would only delay the
     # first sample, so this pass fades the tail only.
-    stop = (AIR_STOP - 1500.0, AIR_STOP) if air is not None else (HI_PASS, HI)
+    stop = (AIR_STOP - 1500.0, AIR_STOP) if air is not None else cap
     left = _edges(_smooth_lowpass(left, sr, *stop), sr, fade_in=0.0)
     right = _edges(_smooth_lowpass(right, sr, *stop), sr, fade_in=0.0)
 

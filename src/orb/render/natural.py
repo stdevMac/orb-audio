@@ -808,11 +808,11 @@ def _splash(ev, sr, rng, crng, p, seed):
     t0 = 0.0
     a0 = int(t0 * sr)
     after = np.maximum(t - t0, 0.0)
-    slap = _water_band(_burst(rng, n, a0, int(0.12 * sr), 0.003 + 0.008 * size, sr, rise=0.0007), sr, 200.0, 9000.0, order=2)
+    slap = _water_band(_burst(rng, n, a0, int(0.12 * sr), 0.003 + 0.008 * size, sr, rise=0.0007), sr, 200.0, 16000.0, order=2)
     thump = _water_band(_burst(rng, n, a0, int(0.35 * sr), 0.015 + 0.05 * size, sr, rise=0.003), sr, 45.0, 400.0, order=2)
     # the crown: a spray hiss
     crown_env = _attack(n, sr, t0, 0.006) * np.exp(-after / (0.03 + 0.1 * size))
-    crown = _water_noise(rng, n, sr, 700.0, 9000.0) * crown_env
+    crown = _water_noise(rng, n, sr, 700.0, 15000.0) * crown_env
     # cavity pinch-off: radius grows with the object
     t_c = t0 + (0.03 + 0.1 * size) * crng.uniform(0.85, 1.15)
     r_c = (5.0, 10.0, 26.0)[kind] * crng.uniform(0.85, 1.15)
@@ -832,7 +832,7 @@ def _splash(ev, sr, rng, crng, p, seed):
         hump = hump + 0.7 * u2 * np.exp(1.0 - u2) * (t > t2)
         slap = slap + 0.35 * _water_band(_burst(rng, n, int(t2 * sr), int(0.1 * sr), 0.012, sr, rise=0.002), sr, 300.0, 8000.0, order=2)
     rate = (250.0 + 500.0 * size) * hump
-    pat = _water_crackle(rng, crng, n, sr, rate + 0.5, 600.0, 9000.0, alpha=1.5)
+    pat = _water_crackle(rng, crng, n, sr, rate + 0.5, 600.0, 15000.0, alpha=1.5)
     dt = _water_times(crng, 0.35 * rate, sr)
     dr = _water_radii(crng, len(dt), 0.5, 2.0, 2.0)
     drops = _water_bubbles(n, sr, dt, 3260.0 / dr, crng.uniform(0.2, 1.0, len(dt)) * np.interp(dt, t, hump), damp=1.0, rise=0.2)
@@ -1184,13 +1184,13 @@ def _glass_break(ev, sr, rng, crng, p, seed):
             gap *= ratio
             a *= crng.uniform(0.35, 0.6)
     # splinters: dozens of tiny bits, very high and very short
-    tiny = [_glass_frag(sr, crng, crng.uniform(6500, 9000), crng.uniform(0.008, 0.025)) for _ in range(6)]
+    tiny = [_glass_frag(sr, crng, crng.uniform(6500, 10500), crng.uniform(0.008, 0.025)) for _ in range(6)]
     span = (0.5, 0.8, 0.6)[kind]
     for _ in range((140, 220, 160)[kind]):
         tm = t0 + ((land if kind == 1 and crng.random() < 0.6 else 0.0) + crng.gamma(1.2, span / 4.0))
         if tm > dur - 0.04:
             continue
-        a = crng.uniform(0.1, 0.35) * np.exp(-(tm - t0) / (1.2 * span))
+        a = crng.uniform(0.3, 0.9) * np.exp(-(tm - t0) / (1.2 * span))
         w = crng.uniform(0.1, 0.9)
         ir = tiny[int(crng.integers(0, 6))]
         _bells_place(left, int(tm * sr), ir, a * (1.0 - w))
@@ -1199,7 +1199,7 @@ def _glass_break(ev, sr, rng, crng, p, seed):
     # the hit itself is a click (a few hundred microseconds of contact)
     ct = np.array([c[0] for c in contacts])
     ca = np.array([c[1] for c in contacts])
-    clicks = _bells_clicks(n, sr, ct, ca, 2500.0, rng)
+    clicks = _bells_clicks(n, sr, ct, ca, 4000.0, rng)
     m = max(np.abs(left).max(), np.abs(right).max(), 1e-12)
     clicks = 0.9 * clicks / max(np.abs(clicks).max(), 1e-12)
     base = 0.9 * _norm(crack) + 0.3 * _norm(body) + (0.45 if kind == 2 else 0.25) * _norm(thud) + clicks
@@ -1212,7 +1212,9 @@ def _clock_tick(ev, sr, rng, crng, p, seed):
     drop), broadband and dead within ~10 ms. The brass plates of the
     movement ring on briefly with a few high, sparse partials, and the case
     the movement is screwed into radiates most of it, so the tick sits in
-    the 0.5-2 kHz range (as in real recordings) rather than up at 8 kHz. Tick and tock come from the two pallets, so each has
+    the 0.5-2 kHz range (as in real recordings) rather than up at 8 kHz,
+    with the steel-on-steel click itself reaching up to 9-14 kHz (closer
+    to recorded ticks, measured against ESC-50). Tick and tock come from the two pallets, so each has
     its own fixed character, and a clock is rarely in perfect beat. A pocket
     watch beats 5 times a second with almost no case; a grandfather clock
     beats once a second into a tall wooden case."""
@@ -1220,12 +1222,12 @@ def _clock_tick(ev, sr, rng, crng, p, seed):
     dur = n / sr
     kind = seed % 3
     period = (1.0, 0.2, 1.0)[kind]
-    band = ((1000.0, 6500.0), (2000.0, 8000.0), (800.0, 5500.0))[kind]
+    band = ((1000.0, 12000.0), (2000.0, 14000.0), (800.0, 9000.0))[kind]
     t60 = (0.012, 0.006, 0.015)[kind]
     # case: (lo, hi, t60, modes, level against the escapement)
     case = ((400.0, 2200.0, 0.02, 10, 0.8), (1200.0, 4000.0, 0.006, 6, 0.2), (150.0, 1500.0, 0.05, 12, 1.0))[kind]
     # the movement's plates: (lo, hi, t60, partials, level)
-    plate = ((2500.0, 8000.0, 0.05, 7, 0.3), (3500.0, 8500.0, 0.03, 5, 0.3), (1800.0, 6500.0, 0.05, 8, 0.2))[kind]
+    plate = ((2500.0, 11000.0, 0.05, 7, 0.3), (3500.0, 12000.0, 0.03, 5, 0.3), (1800.0, 8000.0, 0.05, 8, 0.2))[kind]
     gap = ((0.002, 0.01), (0.0006, 0.0016), (0.003, 0.012))[kind]
     movement = int(crng.integers(1 << 31))
     beat = crng.uniform(0.0, 0.04) if kind != 1 else 0.0  # out of beat
@@ -1466,9 +1468,9 @@ def _keyboard_typing(ev, sr, rng, crng, p, seed):
     deck = int(crng.integers(1 << 31))
     # click band, click t60, click buffer, deck (lo, hi, t60, modes), deck level, release level, median gap
     cl_band, cl_t60, cl_len, deck_b, deck_lvl, rel_lvl, med = (
-        ((1800.0, 8000.0), 0.0025, 0.012, (300.0, 2200.0, 0.012, 10), 0.5, 0.35, 0.13),  # laptop scissor keys
-        ((2000.0, 9000.0), 0.003, 0.015, (180.0, 1500.0, 0.02, 12), 0.85, 0.55, 0.12),  # mechanical
-        ((900.0, 7000.0), 0.006, 0.03, (120.0, 1100.0, 0.05, 14), 1.0, 0.3, 0.2),  # typewriter
+        ((1800.0, 12000.0), 0.0025, 0.012, (450.0, 2800.0, 0.012, 10), 0.35, 0.35, 0.13),  # laptop scissor keys
+        ((2000.0, 12500.0), 0.003, 0.015, (300.0, 2200.0, 0.02, 12), 0.55, 0.55, 0.12),  # mechanical
+        ((900.0, 11000.0), 0.006, 0.03, (120.0, 1100.0, 0.05, 14), 1.0, 0.3, 0.2),  # typewriter
     )[kind]
     line = int(crng.integers(14, 30))
     tm = 0.0
@@ -1504,7 +1506,7 @@ def _keyboard_typing(ev, sr, rng, crng, p, seed):
             _desk_add(stroke, bot, dk, deck_lvl * (1.3 if space else 1.0))
             if space and kind < 2:  # the stabiliser wire rattles a few ms later
                 _desk_add(stroke, bot + int(crng.uniform(0.004, 0.009) * sr),
-                          _desk_hit(sr, rng, 0.01, (2500.0, 8000.0), 0.002, 10, noise=1.0, noise_tau=0.0003), 0.35)
+                          _desk_hit(sr, rng, 0.01, (2500.0, 12000.0), 0.002, 10, noise=1.0, noise_tau=0.0003), 0.35)
             if kind == 2:  # the carriage escapement steps after the slug lands
                 _desk_add(stroke, bot + int(crng.uniform(0.018, 0.03) * sr), esc, 0.4)
             rel = int(crng.uniform(0.06, 0.12) * sr)
@@ -1550,7 +1552,7 @@ def _mouse_click(ev, sr, rng, crng, p, seed):
         hold = crng.uniform(0.06, 0.1) if seed % 2 == 0 else crng.uniform(0.045, 0.07)
         for up, (rel, lvl) in enumerate(((0.0, 1.0), (hold, 0.55))):
             at = int((tm + rel) * sr)
-            snap = _desk_hit(sr, rng, 0.008, (2500.0, 9500.0), 0.0018, 16, contact=0.00005, noise=1.5,
+            snap = _desk_hit(sr, rng, 0.008, (2500.0, 15000.0), 0.0018, 16, contact=0.00005, noise=1.5,
                              noise_tau=0.00025, mseed=sw + up)
             body = _desk_hit(sr, rng, 0.02, (900.0, 3500.0), 0.005, 10, contact=0.0003, noise=0.4,
                              noise_tau=0.0008, mseed=shell + up)
@@ -1933,8 +1935,18 @@ def _wood_creak(ev, sr, rng, crng, p, seed):
     f = crng.uniform(380, 520) * (0.7 if kind == 2 else 1.0)
     freqs = f * np.array((1.0, 1.9, 2.7, 3.8, 5.2))
     body = _fftconv(slips, _modes_ir(freqs, (0.04, 0.03, 0.025, 0.018, 0.012), (1, 0.7, 0.5, 0.35, 0.2), sr, n), n)
-    grit = bandlimit(slips * rng.standard_normal(n), sr, 1500.0, 6000.0, order=2)
-    mono = _norm(body) + 0.15 * _norm(grit)
+    grit = bandlimit(slips * rng.standard_normal(n), sr, 1500.0, 10000.0, order=2)
+    # a door or a floorboard is not five modes: each slip also rings the
+    # panel's dense, quickly damped upper modes (1-7 kHz), which is where a
+    # recorded creak has most of its energy (ESC-50 door_wood_creaks peaks
+    # at 1-2 kHz with a 95% rolloff near 4.7 kHz)
+    hf = np.exp(crng.uniform(np.log(1000.0), np.log(7000.0), 16))
+    # a slow, heavy creak releases a very uneven amount of energy per slip,
+    # and the upper modes follow it (it also keeps their slow slip train
+    # from reading as a regular buzz above 6 kHz)
+    hslips = slips * crng.uniform(0.0, 1.0, n) ** 2 if kind == 2 else slips
+    hbody = _fftconv(hslips, _modes_ir(hf, crng.uniform(0.006, 0.02, 16), crng.uniform(0.3, 1.0, 16), sr, n), n)
+    mono = _norm(body) + 2.4 * _norm(hbody) + 0.6 * _norm(grit)
     return mono, _decorrelate(mono, sr, crng)
 
 
@@ -2007,12 +2019,12 @@ def _applause(ev, sr, rng, crng, p, seed):
     bank = np.zeros((n_cfg, L))
     r = max(2, int(0.0003 * sr))
     for c in range(n_cfg):
-        fr = np.exp(crng.uniform(np.log(700.0), np.log(2800.0)))
+        fr = np.exp(crng.uniform(np.log(800.0), np.log(3600.0)))
         exc = crng.standard_normal(L) * np.exp(-tt / crng.uniform(0.0007, 0.0016))
         exc[:r] *= np.linspace(0.0, 1.0, r)
         res = np.exp(-tt / crng.uniform(0.00025, 0.0007)) * np.sin(TAU * fr * tt)  # a heavily damped cavity (Q ~ 1-6)
         ring = np.convolve(exc, res)[:L]
-        clap = 0.75 * _norm(ring) + 0.35 * _norm(_air_band(exc, sr, (250.0, None, 2, 1.0)))
+        clap = 0.7 * _norm(ring) + 0.6 * _norm(_air_band(exc, sr, (250.0, None, 2, 1.0)))
         clap *= np.minimum(1.0, (L - np.arange(L)) / (0.3 * L))  # end on zero
         bank[c] = clap / max(np.sqrt(np.mean(clap**2)), 1e-12)
     cfg = np.arange(people) % n_cfg  # each person's usual hand shape
@@ -2060,7 +2072,7 @@ def _pouring_water(ev, sr, rng, crng, p, seed):
     glass = seed % 2 == 0
     t_on = 0.0
     t_off = max(0.4, dur - crng.uniform(0.25, 0.45))
-    flow = _attack(n, sr, t_on, 0.005) * (1.0 - _attack(n, sr, t_off, 0.18))
+    flow = _attack(n, sr, t_on, 0.003) * (1.0 - _attack(n, sr, t_off, 0.18))
     wob = 0.8 + 0.2 * _smooth(crng, n, sr, 4.0)
     if not glass:
         # glugging: air bubbles back into the jug through the spout choke the
@@ -2075,12 +2087,15 @@ def _pouring_water(ev, sr, rng, crng, p, seed):
     wet = _attack(n, sr, t_on, 0.35) if glass else _attack(n, sr, t_on, 0.1)
     rate_b = (1100.0 if glass else 900.0) * flow * wet
     tt = _water_times(crng, rate_b, sr)
-    r = _water_radii(crng, len(tt), *((0.6, 3.5) if glass else (1.0, 7.0)), 2.2)
+    # a plunging jet entrains sub-millimetre bubbles too (Minnaert ~5-9 kHz)
+    # and its droplet crackle is a broadband click train: together they are
+    # what makes a recorded pour bright (ESC-50 rolloff ~8 kHz)
+    r = _water_radii(crng, len(tt), *((0.35, 3.5) if glass else (0.6, 7.0)), 2.2)
     a = r**0.6 * np.interp(tt, t, flow) * crng.uniform(0.2, 1.0, len(tt))
     bub = _water_bubbles(n, sr, tt, 3260.0 / r, a, damp=1.3, rise=0.15, dec=2)
-    crack = _water_crackle(rng, crng, n, sr, 3500.0 * flow + 1.0, 400.0 if glass else 250.0, 10000.0, alpha=1.7)
-    turb = _water_noise(rng, n, sr, 200.0 if glass else 120.0, 9000.0 if glass else 6000.0) * flow
-    mono = _norm(bub) + 0.9 * _norm(crack) + 0.35 * turb
+    crack = _water_crackle(rng, crng, n, sr, 3500.0 * flow + 1.0, 400.0 if glass else 250.0, 16000.0, alpha=1.7, order=1)
+    turb = _water_noise(rng, n, sr, 200.0 if glass else 120.0, 14000.0 if glass else 10000.0) * flow
+    mono = _norm(bub) + 2.4 * _norm(crack) + 0.35 * turb
     # the last drops after the stream stops
     k = int(crng.integers(2, 5))
     dt = t_off + 0.12 + np.cumsum(crng.uniform(0.05, 0.12, k))
@@ -2117,21 +2132,21 @@ def _can_opening(ev, sr, rng, crng, p, seed):
     ac = int(t_c * sr)
     lid = np.array((2600.0, 4100.0, 5600.0, 7300.0)) * crng.uniform(0.92, 1.08)
     crack = _strike(n, sr, ac, lid, (0.025, 0.018, 0.012, 0.008), (1, 0.8, 0.6, 0.4), rng, 0.00015, noise=1.5)
-    snap = _water_band(_burst(rng, n, ac, int(0.006 * sr), 0.0012, sr, rise=0.0003), sr, 800.0, 10000.0, order=2)
+    snap = _water_band(_burst(rng, n, ac, int(0.006 * sr), 0.0012, sr, rise=0.0003), sr, 800.0, 18000.0, order=2)
     # the jet: brightest at the burst, darkening and dying as pressure falls
     tau = 0.13 if beer else 0.08
     aft = np.maximum(t - t_c, 0.0)
     env = _attack(n, sr, t_c, 0.0015) * (np.exp(-((aft / (2.2 * tau)) ** 2)) * (0.6 + 0.4 * np.exp(-aft / tau)) + 0.03 * np.exp(-aft / (4.0 * tau)))
     flick = 0.75 + 0.25 * _smooth(crng, n, sr, 60.0)
-    hiss = _water_band(rng.standard_normal(n), sr, 700.0, 10000.0, order=1) * env * flick
-    spit = _water_crackle(rng, crng, n, sr, 2500.0 * env + 1.0, 1500.0, 9000.0, alpha=1.6)
+    hiss = _water_band(rng.standard_normal(n), sr, 700.0, 16000.0, order=1) * env * flick
+    spit = _water_crackle(rng, crng, n, sr, 2500.0 * env + 1.0, 1500.0, 16000.0, alpha=1.6)
     t_f = t_c + crng.uniform(0.08, 0.16)
     fold = _strike(n, sr, int(t_f * sr), (1350.0, 2400.0, 3800.0), (0.02, 0.015, 0.01), (1, 0.6, 0.4), rng, 0.0004, noise=0.6)
     t_back = t_f + crng.uniform(0.25, 0.45)
     back = _strike(n, sr, int(t_back * sr), (2900.0, 4400.0), (0.008, 0.005), (1, 0.6), rng, 0.0002, noise=0.5)
     # effervescence: bursts at the surface, thinning out
     fz = _attack(n, sr, t_c + 0.03, 0.08) * np.exp(-np.maximum(t - t_c, 0.0) / (0.9 if beer else 0.6))
-    fizz = _water_crackle(rng, crng, n, sr, 400.0 * fz + 1.0, 2500.0, 9500.0, alpha=1.5)
+    fizz = _water_crackle(rng, crng, n, sr, 400.0 * fz + 1.0, 2500.0, 16000.0, alpha=1.5)
     ft = _water_times(crng, 350.0 * fz, sr)
     fb = _water_bubbles(n, sr, ft, crng.uniform(2500.0, 6000.0, len(ft)), crng.uniform(0.2, 1.0, len(ft)) * np.interp(ft, t, fz), damp=1.2, rise=0.1)
     mono = (0.25 * _norm(lift) + 0.4 * _norm(crack) + 0.35 * _norm(snap) + _norm(hiss)
