@@ -36,7 +36,7 @@ def _spec(role, pan=0.0, seed=3, gain=-8.0, t=0.5, texture="none"):
 
 def test_roles_and_textures_are_appended():
     n0 = 10 + len(foley.ROLES)
-    assert EVENT_ROLES[n0:] == ROLES
+    assert EVENT_ROLES[n0 : n0 + len(ROLES)] == ROLES  # the game kit (v2) follows
     assert TEXTURES[:8] == ("room_cold", "wind", "city_hum", "vinyl", "drone", "rain", "fire", "sci_fi")
     assert TEXTURES[8:] == AMBIENCE_TEXTURES
     assert set(VARIANTS) == set(ROLES) and set(TONAL) <= set(ROLES)

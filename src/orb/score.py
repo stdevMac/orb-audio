@@ -62,6 +62,17 @@ EVENT_ROLES = (
     "engine",
     "church_bell",
     "fireworks",
+    # the game kit (v2, roadmap 2.2)
+    "hooves",
+    "bow_shot",
+    "arrow_hit",
+    "gun_reload",
+    "shell_drop",
+    "sword_draw",
+    "chest_open",
+    "lever_pull",
+    "body_fall",
+    "landing",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
