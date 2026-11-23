@@ -245,12 +245,15 @@ def _bow_shot(ev, sr, rng, crng, p, seed):
     out = np.zeros(n)
     t0 = 0.0
     if kind == 3:  # the trigger lets the string go
-        _add(out, sr, 0.0, _metal(sr, rng, 0.04, (1800.0, 7000.0), 0.02, mb + 3,
-                                  body=(300.0, 2000.0, 0.03, 8, 0.4)), 0.35)
+        trig = _metal(sr, rng, 0.04, (1800.0, 4000.0), 0.02, mb + 3, body=(300.0, 2000.0, 0.03, 8, 0.4))
+        trig = trig + 0.5 * _metal(sr, rng, 0.04, (4000.0, 7000.0), 0.005, mb + 8, count=24)
+        _add(out, sr, 0.0, trig, 0.35)
         t0 = crng.uniform(0.004, 0.007)
     if kind == 2:  # the cams turn over
         for j, dt in enumerate((0.0, crng.uniform(0.003, 0.006))):
-            _add(out, sr, dt, _metal(sr, rng, 0.03, (2000.0, 7500.0), 0.015, mb + 4 + j), 0.3)
+            cam = _metal(sr, rng, 0.03, (2000.0, 4000.0), 0.015, mb + 4 + j)
+            cam = cam + 0.5 * _metal(sr, rng, 0.03, (4000.0, 7500.0), 0.005, mb + 10 + j, count=24)
+            _add(out, sr, dt, cam, 0.3)
         t0 = 0.002
     band = ((350.0, 4500.0), (250.0, 3200.0), (500.0, 6000.0), (300.0, 5000.0))[kind]
     thw = _desk_hit(sr, rng, 0.06, band, 0.02, count=14, contact=0.00015, noise=1.5, noise_tau=0.0008, mseed=mb)
@@ -280,12 +283,18 @@ def _bow_shot(ev, sr, rng, crng, p, seed):
     t = np.arange(n) / sr - t0 - 0.003
     tp = np.maximum(t, 0.0)
     r = 1.0 + v * tp  # metres from the archer's ear
-    env = np.where(t > 0, (1.0 - np.exp(-tp / 0.006)) / r, 0.0)
+    # The tearing builds over ~20 ms as the fletching clears the string and
+    # the riser. (A faster rise makes a 10 ms puff of hiss whose shape the
+    # high-band buzz check reads as a period.)
+    env = np.where(t > 0, (1.0 - np.exp(-tp / 0.02)) / r, 0.0)
     spin = crng.uniform(35.0, 60.0)
-    env *= 1.0 + 0.35 * np.sin(TAU * spin * tp)
+    flutter = 1.0 + 0.35 * np.sin(TAU * spin * tp)
     noise = rng.standard_normal(n)
-    bright = bandlimit(noise * env * np.exp(-tp / 0.05), sr, 2000.0, 6000.0, order=2)
-    dark = bandlimit(noise * env, sr, 600.0, 2500.0, order=2)
+    # The flutter (17-29 ms a turn) stays in the dark band: on the bright
+    # band it would leak above 6 kHz as a periodic buzz. The bright band is
+    # the tearing near the bow, broadband up to 8 kHz, gone in ~0.1 s.
+    bright = bandlimit(noise * env * np.exp(-tp / 0.08), sr, 2000.0, 8000.0, order=2)
+    dark = bandlimit(noise * env * flutter, sr, 600.0, 2500.0, order=2)
     fly = _norm(dark + 0.7 * bright / (np.abs(dark).max() + 1e-12) * np.abs(dark).max())
     out += (0.45, 0.4, 0.5, 0.45)[kind] * fly
     p["reverb"], p["reverb_decay"] = (0.12, 0.7) if kind != 3 else (0.16, 0.8)
@@ -350,8 +359,8 @@ def _gun_reload(ev, sr, rng, crng, p, seed):
     magazine out, new magazine slapped in, slide pulled and let go. A rifle:
     the same with a charging handle and a heavier bolt slam. A pump shotgun:
     two shells thumbed into the tube, then the pump racked back and forth,
-    chk-chk. A bolt action: lift, pull (the spent case flicks out and rings
-    on the floor), push, turn down."""
+    chk-chk. A bolt action: lift, pull (the spent case flicks out; its ring
+    on the floor is shell_drop's), push, turn down."""
     n = _n(ev, sr)
     kind = seed % 4
     mb = int(crng.integers(1 << 30))
@@ -362,12 +371,16 @@ def _gun_reload(ev, sr, rng, crng, p, seed):
              (150.0, 1200.0, 0.07, 14, 0.8), (150.0, 1400.0, 0.08, 14, 0.7))[kind]
 
     def click(at, a, part, lo=1800.0):
-        g = _metal(sr, rng, 0.06, (lo, 8500.0), 0.02, mb + part, body=frame[:4] + (0.35,))
+        g = _metal(sr, rng, 0.06, (lo, 4000.0), 0.02, mb + part, body=frame[:4] + (0.35,))
+        # steel is lossy up high: above 4 kHz the part only cracks, it does not ring
+        g = g + 0.5 * _metal(sr, rng, 0.06, (4000.0, 8500.0), 0.005, mb + 70 + part, count=24)
         _add(out, sr, at * sp, g, a * rng.uniform(0.85, 1.0))
 
     def clack(at, a, part):
-        g = _desk_hit(sr, rng, 0.14, (600.0, 7000.0), 0.045, count=16, contact=0.0001, noise=1.2,
+        g = _desk_hit(sr, rng, 0.14, (600.0, 3500.0), 0.045, count=16, contact=0.0001, noise=1.2,
                       noise_tau=0.0005, mseed=mb + part, body=frame)
+        g = g + 0.35 * _desk_hit(sr, rng, 0.14, (3500.0, 8500.0), 0.006, count=30, contact=0.0001, noise=1.2,
+                                 noise_tau=0.0003, mseed=mb + 50 + part)
         _add(out, sr, at * sp, g, a * rng.uniform(0.85, 1.0))
 
     def slide(at, length, a, metal=True):
@@ -415,9 +428,6 @@ def _gun_reload(ev, sr, rng, crng, p, seed):
         slide(0.42, 0.1, 0.45)
         clack(0.53, 0.9, 3)
         click(0.62, 0.8, 4)
-        if n > int(0.6 * sr):  # the spent case rings on the floor
-            case = _casing(sr, rng, crng, min(0.6, n / sr - 0.45 * sp), crng.uniform(3000, 3600), 0.35, 0.55, 0.09)
-            _add(out, sr, 0.45 * sp, case, 0.25)
     metal = _noise(rng, fr_metal, sr, 1500.0, 7000.0)
     poly = _noise(rng, fr_poly, sr, 400.0, 3000.0)
     mono = _norm(out) + 0.18 * _norm(metal) + 0.15 * _norm(poly)
@@ -727,7 +737,7 @@ def _lever_pull(ev, sr, rng, crng, p, seed):
         disp = disp / max(disp[-1], 1e-12) * teeth
         idx = np.nonzero(np.diff(np.floor(disp)) > 0)[0]
         for j in idx:
-            g = _metal(sr, rng, 0.08, (1500.0, 5000.0), 0.03, mb + 1, body=housing[:4] + (0.6,))
+            g = _metal(sr, rng, 0.08, (1500.0, 4000.0), 0.03, mb + 1, body=housing[:4] + (0.6,))
             _add(out, sr, j / sr, g, rng.uniform(0.5, 0.8))
     g_amt = (0.15, 0.7, 0.15, 0.1)[kind]
     L = T
@@ -755,7 +765,9 @@ def _lever_pull(ev, sr, rng, crng, p, seed):
         _put(e, sr, t_end, 0.002, 0.05, 0.3, 1.0)
         out += 0.6 * _norm(_noise(rng, e, sr, 35.0, 250.0))
         for j in range(int(crng.integers(2, 4))):
-            g = _metal(sr, rng, 0.05, (1500.0, 6000.0), 0.03, mb + 20 + j)
+            g = _metal(sr, rng, 0.05, (1500.0, 4000.0), 0.03, mb + 20 + j)
+            # above 4 kHz the loose parts only tick; a ringing high mode reads as a whistle
+            g = g + 0.5 * _metal(sr, rng, 0.05, (4000.0, 7000.0), 0.006, mb + 40 + j, count=24)
             _add(out, sr, t_end + crng.uniform(0.02, 0.14), g, rng.uniform(0.1, 0.25))
     if kind == 2 and t_end + 0.1 < dur - 0.2:  # the chain runs and gears turn
         c0 = t_end + 0.08
