@@ -140,6 +140,13 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "phone_vibrate": (3.0, None, ["Vibration", "Buzz"], "a phone vibrating on a table"),
     "light_switch": (0.4, None, ["Clicking"], "a light switch flicked"),
     "book_close": (0.6, None, ["Thump, thud"], "a book being closed"),
+    "dripping_tap": (4.0, "water_drops", ["Drip"], "a dripping tap"),
+    "tap_running": (4.0, None, ["Water tap, faucet", "Sink (filling or washing)"], "a tap running into a sink"),
+    "boiling_water": (5.0, None, ["Boiling"], "water boiling in a pot"),
+    "rain_on_window": (5.0, "rain", ["Rain", "Raindrop", "Rain on surface"], "rain on a window"),
+    "rain_on_umbrella": (5.0, "rain", ["Rain", "Raindrop", "Rain on surface"], "rain on an umbrella"),
+    "bath_filling": (5.0, None, ["Bathtub (filling or washing)", "Water tap, faucet"], "a bath filling with water"),
+    "shower": (5.0, None, ["Water tap, faucet", "Bathtub (filling or washing)", "Spray"], "a shower running"),
 }
 
 

@@ -173,6 +173,23 @@ ROLE_PHRASES: dict[str, list[str]] = {
                      "flipping a light switch", "wall switch", "lamp switch", "turning on the lights"],
     "book_close": ["book closing", "closing a book", "book slammed shut", "book shut", "shutting a book",
                    "hardback book closing", "book being closed"],
+    "dripping_tap": ["dripping tap", "a leaky tap", "leaking faucet", "tap dripping into the sink",
+                     "slow drip from a tap", "a faucet that won't stop dripping", "drips from a tap into a basin",
+                     "drip drip of a leaky faucet"],
+    "tap_running": ["running tap", "tap running", "faucet running", "water running from the tap",
+                    "kitchen sink running", "turning on the tap", "running water in a sink", "the faucet on"],
+    "boiling_water": ["boiling water", "a pot boiling", "water boiling in a pan", "simmering pot", "a rolling boil",
+                      "bubbling pot on the stove", "pasta water boiling", "a saucepan bubbling"],
+    "rain_on_window": ["rain on the window", "rain against the glass", "raindrops on a window pane",
+                       "rain tapping the window", "rain on a skylight", "rain lashing the window",
+                       "drops hitting the window", "rain on the windowpane"],
+    "rain_on_umbrella": ["rain on an umbrella", "under an umbrella in the rain", "raindrops on an umbrella",
+                         "rain pattering on an umbrella", "umbrella in a downpour", "rain drumming on an umbrella",
+                         "standing under an umbrella", "drops on an umbrella"],
+    "bath_filling": ["bath filling", "running a bath", "filling the bathtub", "bathtub filling up", "bath tap running",
+                     "water filling a tub", "drawing a bath", "the tub filling"],
+    "shower": ["shower running", "a running shower", "someone in the shower", "the shower turned on",
+               "water from the shower head", "taking a shower", "shower spray", "a hot shower"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -208,6 +225,7 @@ CONTINUOUS = {
     "pouring_water", "paper_rustle", "engine", "siren", "clock_alarm", "fireworks",
     "vacuum_cleaner", "washing_machine", "brushing_teeth",
     "plastic_bag_rustle", "phone_vibrate",
+    "dripping_tap", "tap_running", "boiling_water", "rain_on_window", "rain_on_umbrella", "bath_filling", "shower",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -296,6 +314,8 @@ HOME = {
     "doorbell": "room_cold", "scissors_cut": "room_cold", "tape_pull": "room_cold",
     "plastic_bag_rustle": "room_cold", "phone_vibrate": "room_cold", "light_switch": "room_cold",
     "book_close": "room_cold",
+    "dripping_tap": "room_cold", "tap_running": "room_cold", "boiling_water": "room_cold", "rain_on_window": "rain",
+    "rain_on_umbrella": "rain", "bath_filling": "room_cold", "shower": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -621,6 +641,11 @@ _AFFINITY = {
     NO_BED: ["whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
              "camera_shutter", "mouse_click", "coin_drop", "cork_pop", "punch", "gunshot", "glass_break"],
 }
+# The water kit: taps, baths, a pot on the boil, rain on things.
+for _tex, _rs in {"room_cold": ["dripping_tap", "tap_running", "boiling_water", "bath_filling", "shower"],
+                  "rain": ["rain_on_window", "rain_on_umbrella"],
+                  "drone": ["dripping_tap"], "city_hum": ["rain_on_umbrella"]}.items():
+    _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
 TEXTURES_ALL = list(TEXTURE_PLACES)
 
 

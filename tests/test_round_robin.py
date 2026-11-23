@@ -13,6 +13,8 @@ from orb.score import Event, Score
 SR = 48000
 HUMAN = ["knock", "footsteps", "punch", "door_slam", "keyboard_typing", "mouse_click", "coin_drop", "glass_break",
          "cork_pop", "sword_clash", "metal_clang", "wood_creak", "water_drop", "splash", "gunshot", "camera_shutter"]
+HUMAN += ["dripping_tap", "tap_running", "boiling_water", "rain_on_window", "rain_on_umbrella", "bath_filling",
+          "shower"]
 
 
 def _ev(role, t=0.5):
