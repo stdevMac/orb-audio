@@ -191,22 +191,22 @@ def _zipper(ev, sr, rng, crng, p, seed):
     t = np.arange(n) / sr
     kind = seed % 4
     if kind == 0:  # jacket: one long pull up, ends on the stop
-        segs = [(0.0, crng.uniform(0.55, 0.9), crng.uniform(280.0, 400.0))]
+        segs = [(0.0, crng.uniform(0.55, 0.9), crng.uniform(210.0, 300.0))]
         size, stop = crng.uniform(0.9, 1.1), True
     elif kind == 1:  # bag: a tug to free it, then the long pull round, chunky teeth
         a = crng.uniform(0.18, 0.3)
-        segs = [(0.0, a, crng.uniform(150.0, 210.0)),
-                (a + crng.uniform(0.15, 0.3), crng.uniform(0.6, 0.9), crng.uniform(190.0, 260.0))]
+        segs = [(0.0, a, crng.uniform(130.0, 180.0)),
+                (a + crng.uniform(0.15, 0.3), crng.uniform(0.6, 0.9), crng.uniform(160.0, 220.0))]
         size, stop = crng.uniform(0.62, 0.75), True
     elif kind == 2:  # pouch: quick strokes back and forth, fine teeth
         segs, tm = [], 0.0
         for _ in range(int(crng.integers(3, 5))):
             ln = crng.uniform(0.1, 0.2)
-            segs.append((tm, ln, crng.uniform(340.0, 460.0)))
+            segs.append((tm, ln, crng.uniform(280.0, 380.0)))
             tm += ln + crng.uniform(0.08, 0.2)
         size, stop = crng.uniform(1.2, 1.4), False
     else:  # trouser fly: one short quick pull
-        segs = [(0.0, crng.uniform(0.16, 0.26), crng.uniform(380.0, 480.0))]
+        segs = [(0.0, crng.uniform(0.16, 0.26), crng.uniform(320.0, 440.0))]
         size, stop = crng.uniform(1.0, 1.15), True
     segs = _fit(segs, dur, 0.15)
     times, amps = [], []
@@ -224,7 +224,7 @@ def _zipper(ev, sr, rng, crng, p, seed):
             v *= 0.85
         tt = _rate_times(r * v, sr, i0, crng, 0.22)
         vv = np.interp(tt, t[i0:i1], v)
-        aa = vv**0.8 * crng.uniform(0.45, 1.0, len(tt))
+        aa = vv**0.8 * np.minimum(0.35 + 0.4 * crng.pareto(3.0, len(tt)), 1.6)
         aa[0] = max(aa[0], 0.8)
         times.append(tt)
         amps.append(aa)
@@ -236,16 +236,16 @@ def _zipper(ev, sr, rng, crng, p, seed):
     exc = _force(sp, sr, crng.uniform(0.00022, 0.0003) / size)
     # tape and garment: soft, broad, heavily damped resonances
     fr = np.array((300.0, 560.0, 900.0, 1400.0, 2100.0, 3100.0, 4500.0)) * size * crng.uniform(0.92, 1.08, 7)
-    t60 = np.array((0.03, 0.026, 0.022, 0.018, 0.014, 0.01, 0.007))
-    g = np.array((0.7, 1.0, 1.0, 0.8, 0.55, 0.35, 0.18))
+    t60 = np.array((0.018, 0.016, 0.014, 0.012, 0.01, 0.008, 0.006))
+    g = np.array((0.6, 0.9, 1.0, 0.9, 0.75, 0.6, 0.45))
     teeth = _ring(exc, sr, fr, t60, g)
-    snap = _water_band(exc, sr, 900.0, 5000.0, order=2)  # the click itself
+    snap = _water_band(exc, sr, 1200.0, 9000.0, order=2)  # the click itself
     # slider on teeth: friction noise that rides the clicks
     busy = _activity(sp, sr, 0.0015)
-    fric = _water_noise(rng, n, sr, 500.0, 5000.0) * busy / max(busy.max(), 1e-12)
+    fric = _water_noise(rng, n, sr, 800.0, 8000.0) * busy / max(busy.max(), 1e-12)
     # the garment moving under the hand
     cloth = _water_noise(rng, n, sr, 120.0, 1500.0) * np.convolve(rub, np.ones(int(0.03 * sr)) / int(0.03 * sr), "same")
-    mono = _norm(teeth) + 0.35 * _norm(snap) + 0.22 * fric + 0.03 * cloth
+    mono = _norm(teeth) + 0.55 * _norm(snap) + 0.25 * fric + 0.03 * cloth
     for st in stops:  # the slider meets the stop, the pull-tab rattles
         tk = np.array((st, st + crng.uniform(0.03, 0.06), st + crng.uniform(0.08, 0.13)))
         ta = np.array((1.0, 0.35, 0.15)) * crng.uniform(0.8, 1.0, 3)
@@ -290,7 +290,7 @@ def _velcro_rip(ev, sr, rng, crng, p, seed):
     level = np.zeros(n)
     crack_t, crack_a = [], []
     for s, ln, a, speed in segs:
-        env = _bursts(t, crng, s, ln, 14.0 + 10.0 * speed, 0.014, 0.35)
+        env = _bursts(t, crng, s, ln, 18.0 + 14.0 * speed, 0.009, 0.15)
         ramp = 0.75 + 0.35 * np.clip((t - s) / ln, 0.0, 1.0)  # it speeds up as it goes
         rate += (2500.0 + 7000.0 * speed) * env * ramp
         level += a * env * ramp
@@ -298,8 +298,10 @@ def _velcro_rip(ev, sr, rng, crng, p, seed):
         crack_a += list(a * crng.uniform(2.0, 4.0, 3))
     hooks = _water_crackle(rng, crng, n, sr, rate, 2500.0, 11500.0, alpha=2.0, order=2)
     strap = _water_crackle(rng, crng, n, sr, 0.25 * rate, 700.0, 4500.0, alpha=1.6, order=2)
+    # the strap and the fabric it is sewn to shudder: a low rasp under the hooks
+    body = _water_crackle(rng, crng, n, sr, 0.08 * rate, 70.0, 1200.0, alpha=1.6, order=1)
     lv = np.sqrt(level / max(level.max(), 1e-12))
-    mono = _norm(hooks) * lv + 0.3 * _norm(strap) * lv
+    mono = _norm(hooks) * lv + 0.3 * _norm(strap) * lv + 0.22 * _norm(body) * lv
     cr = _water_band(_force(_spikes(n, sr, crack_t, crack_a), sr, 0.00008), sr, 1500.0, 11000.0, order=2)
     mono += 0.5 * cr / max(np.abs(cr).max(), 1e-12) * np.abs(mono).max()
     mono += 0.4 * np.abs(mono).max() * _lead(n, sr, 2500.0, 11000.0)
@@ -355,18 +357,18 @@ def _paper_tear(ev, sr, rng, crng, p, seed):
     level = np.zeros(n)
     tail = np.zeros(n)
     for s, ln, a in segs:
-        env = _bursts(t, crng, s, ln, crng.uniform(10.0, 16.0), crng.uniform(0.02, 0.04), 0.3)
+        env = _bursts(t, crng, s, ln, crng.uniform(16.0, 26.0), crng.uniform(0.018, 0.03), 0.12)
         ramp = 0.6 + 0.6 * np.clip((t - s) / ln, 0.0, 1.0) if kind == 0 else 1.0
         rate += 3800.0 * dens * env * ramp
         level += a * env * ramp
-        tail += a * _bump(t, s + ln, 0.002, 0.05)  # the torn piece comes free and flaps
+        tail += a * _bump(t, s + ln, 0.002, 0.035)  # the torn piece comes free and flaps
     fib = _water_crackle(rng, crng, n, sr, rate, lo + 800.0, 11500.0, alpha=alpha, order=2)
     lv = np.sqrt(level / max(level.max(), 1e-12))
     mid = _water_crackle(rng, crng, n, sr, 0.35 * rate, lo, 5000.0, alpha=alpha - 0.2, order=2)
     flex = np.convolve(level, np.ones(int(0.03 * sr)) / int(0.03 * sr), "same") + 0.6 * tail
-    rustle = _water_noise(rng, n, sr, 250.0 / sheet, 4000.0 / sheet) * flex / max(flex.max(), 1e-12)
+    rustle = _water_noise(rng, n, sr, 90.0 / sheet, 3000.0 / sheet, order=1) * flex / max(flex.max(), 1e-12)
     mono = _norm(fib) * lv + 0.45 * _norm(mid) * lv
-    mono = mono + 0.12 * sheet * rustle * np.abs(mono).max()
+    mono = mono + 0.2 * sheet * rustle * np.abs(mono).max()
     mono += 0.4 * np.abs(mono).max() * _lead(n, sr, lo + 800.0, 11000.0)
     mono *= _fade_out(n, sr, min(0.1, 0.1 * dur))
     return _stereo(mono, sr, crng)
@@ -383,26 +385,28 @@ def _key_modes(crng, k):
     (lower, ~2-5 kHz)."""
     bodies = []
     for _ in range(k):
-        f1 = crng.uniform(2900.0, 4300.0)
-        fr = f1 * np.array((1.0, 1.52, 2.15, 2.7)) * crng.uniform(0.97, 1.03, 4)
-        bodies.append((fr, np.array((0.14, 0.1, 0.075, 0.055)) * crng.uniform(0.5, 1.1), np.array((0.6, 1.0, 0.8, 0.5))))
+        # a key is an irregular plate (blade, bow, cuts): a dense, uneven set
+        # of modes, so no two keys share a line and nothing beats steadily
+        f1 = crng.uniform(3800.0, 5600.0)
+        fr = f1 * np.cumprod(np.r_[1.0, crng.uniform(1.18, 1.5, 6)])
+        t60 = np.array((0.09, 0.075, 0.06, 0.05, 0.04, 0.032, 0.026)) * crng.uniform(0.5, 1.0)
+        bodies.append((fr, t60, crng.uniform(0.4, 1.0, 7)))
     f1 = crng.uniform(1700.0, 2400.0)
-    bodies.append((f1 * np.array((1.0, 2.6, 4.9)), np.array((0.1, 0.07, 0.05)), np.array((0.5, 1.0, 0.6))))
+    bodies.append((f1 * np.array((1.0, 2.6, 4.9)), np.array((0.06, 0.045, 0.035)), np.array((0.5, 1.0, 0.6))))
     return bodies
 
 
 def _coin_modes(crng, k):
     """`k` coins: thin free discs, modes (2,0), (0,1), (3,0) at 1 : 1.73 :
-    2.33, each a doublet (the stamped relief splits it). In a hand they
+    2.33, 2.96 (the stamped relief detunes them a little). In a hand they
     ring only briefly; that, and coin on coin rather than on a table, is
     what tells a jingle of change from `coin_drop`."""
     bodies = []
     for _ in range(k):
-        f1 = crng.uniform(3600.0, 5600.0)
-        fr = f1 * np.array((1.0, 1.73, 2.33))
-        fr = np.r_[fr, fr * 1.004] * crng.uniform(0.995, 1.005, 6)
-        tt = np.array((0.09, 0.065, 0.05, 0.09, 0.065, 0.05)) * crng.uniform(0.5, 1.0)
-        bodies.append((fr, tt, np.array((1.0, 0.6, 0.45, 0.7, 0.4, 0.3))))
+        f1 = crng.uniform(4200.0, 6000.0)
+        fr = f1 * np.array((1.0, 1.73, 2.33, 2.96)) * crng.uniform(0.99, 1.01, 4)
+        tt = np.array((0.16, 0.12, 0.09, 0.07)) * crng.uniform(0.6, 1.0)
+        bodies.append((fr, tt, np.array((0.7, 1.0, 0.8, 0.5))))
     return bodies
 
 
@@ -457,7 +461,7 @@ def _keys_jingle(ev, sr, rng, crng, p, seed):
         per = 1.0 / crng.uniform(4.5, 6.5)
         st = np.arange(0.0, end, per) + crng.uniform(-0.015, 0.015, len(np.arange(0.0, end, per)))
         st[0] = 0.0
-        times, amps = _clusters(crng, st, (4, 10), 0.06, crng.uniform(0.6, 1.0, len(st)))
+        times, amps = _clusters(crng, st, (5, 12), 0.09, crng.uniform(0.6, 1.0, len(st)))
         damp = 1.0
     elif kind == 1:  # out of a pocket: muffled rattle, then a clear jingle or two
         out_at = min(end, crng.uniform(0.45, 0.7))
@@ -489,7 +493,7 @@ def _keys_jingle(ev, sr, rng, crng, p, seed):
                       (0.6, 1.0, 0.7, 0.4))
         extra += 0.35 * _norm(table)
         damp = 1.2
-    keys = _knock(n, sr, rng, crng, times, amps, bodies, 0.00007, damp, tick=0.45)
+    keys = _knock(n, sr, rng, crng, times, amps, bodies, 0.00006, damp, tick=0.6)
     mono = keys + extra
     mono *= _fade_out(n, sr, min(0.15, 0.1 * dur))
     return _stereo(mono, sr, crng, taps=4)
@@ -516,7 +520,8 @@ def _coins_jingle(ev, sr, rng, crng, p, seed):
     if kind == 0:  # shaken in a cupped hand
         per = 1.0 / crng.uniform(4.0, 6.0)
         st = np.arange(0.0, end, per)
-        times, amps = _clusters(crng, st, (6, 13), 0.05, crng.uniform(0.6, 1.0, len(st)))
+        st = st + np.r_[0.0, crng.uniform(-0.3, 0.3, len(st) - 1) * per]
+        times, amps = _clusters(crng, st, (6, 13), 0.07, crng.uniform(0.6, 1.0, len(st)))
         damp = 0.8
     elif kind == 1:  # in a pocket at a walk
         per = 1.0 / crng.uniform(1.7, 2.1)
@@ -537,12 +542,13 @@ def _coins_jingle(ev, sr, rng, crng, p, seed):
     else:  # a fistful jingled: fast and tight
         per = 1.0 / crng.uniform(7.0, 9.0)
         st = np.arange(0.0, end, per)
+        st = st + np.r_[0.0, crng.uniform(-0.3, 0.3, len(st) - 1) * per]
         times, amps = _clusters(crng, st, (4, 8), 0.035, crng.uniform(0.5, 0.9, len(st)))
         damp = 0.6
     coins = _knock(n, sr, rng, crng, times, amps, bodies, 0.00009, damp, tick)
     # coins slide over each other between the knocks: a faint grit
     busy = _activity(_spikes(n, sr, times, amps), sr, 0.02)
-    slide = _water_crackle(rng, crng, n, sr, 600.0 * busy / max(busy.max(), 1e-12), 3000.0, 11000.0, alpha=1.8)
+    slide = _water_crackle(rng, crng, n, sr, 900.0 * busy / max(busy.max(), 1e-12), 4000.0, 11000.0, alpha=1.8)
     mono = coins + 0.12 * _norm(slide) + extra
     mono *= _fade_out(n, sr, min(0.12, 0.1 * dur))
     return _stereo(mono, sr, crng, taps=4)
@@ -562,12 +568,12 @@ def _scrape(n, sr, rng, crng, t, s, ln, a, lo=900.0):
     return a * (_norm(grit) * env + 0.2 * rough + 0.4 * np.roll(_lead(n, sr, lo, 11000.0), int(s * sr)))
 
 
-def _flame(n, sr, rng, crng, t, s, ln, a):
+def _flame(n, sr, rng, crng, t, s, ln, a, lo=70.0, hi=700.0, pops=10.0):
     """A small flame: soft low turbulence, flickering, with now and then a
     tiny crackle; it fades out over its last ~0.15 s."""
     env = _gate(t, s, ln, 0.05, min(0.15, 0.4 * ln)) * (0.6 + 0.4 * _smooth(crng, n, sr, 7.0))
-    roar = _water_noise(rng, n, sr, 70.0, 700.0) * env
-    cr = _water_crackle(rng, crng, n, sr, 10.0 * env, 1500.0, 9000.0, alpha=1.4, order=2) * env
+    roar = _water_noise(rng, n, sr, lo, hi) * env
+    cr = _water_crackle(rng, crng, n, sr, pops * env, 1500.0, 9000.0, alpha=1.4, order=2) * env
     return a * (roar + 0.4 * _norm(cr))
 
 
@@ -599,10 +605,12 @@ def _match_strike(ev, sr, rng, crng, p, seed):
     f0 = s + ln * crng.uniform(0.6, 0.9)
     tau = crng.uniform(0.09, 0.14) * (1.6 if big else 1.0)
     fl = _bump(t, f0, 0.004, tau)
-    flare = _water_noise(rng, n, sr, 500.0, 10000.0) * fl
+    flare = _water_noise(rng, n, sr, 900.0, 10000.0) * fl
     fizz = _water_crackle(rng, crng, n, sr, 2500.0 * fl, 1800.0, 11000.0, alpha=1.5, order=2) * np.sqrt(fl)
-    whump = _water_noise(rng, n, sr, 80.0, 700.0) * _bump(t, f0, 0.006, 0.05)
-    mono += 0.5 * flare + 0.55 * _norm(fizz) + 0.25 * whump
+    # the head spits as it burns off: sparse, sharp pops
+    pops = _water_crackle(rng, crng, n, sr, 60.0 * np.sqrt(fl), 1200.0, 11000.0, alpha=1.2, order=2)
+    whump = _water_noise(rng, n, sr, 120.0, 900.0) * _bump(t, f0, 0.006, 0.04)
+    mono += 0.4 * flare + 0.5 * _norm(fizz) + 0.45 * _norm(pops) + 0.12 * whump
     burn_end = dur - 0.05
     if kind == 2:  # held, then shaken out: two swishes and it is gone
         sw = min(f0 + crng.uniform(0.5, 0.8), dur - 0.45)
@@ -611,7 +619,8 @@ def _match_strike(ev, sr, rng, crng, p, seed):
             a = sw + k * crng.uniform(0.14, 0.2)
             e = np.sin(np.pi * np.clip((t - a) / 0.12, 0.0, 1.0)) ** 2
             mono += 0.12 * _water_noise(rng, n, sr, 200.0, 2500.0) * e
-    mono += _flame(n, sr, rng, crng, t, f0 + 0.05, max(0.1, burn_end - f0 - 0.05), 0.12 if big else 0.07)
+    mono += _flame(n, sr, rng, crng, t, f0 + 0.05, max(0.1, burn_end - f0 - 0.05), 0.08 if big else 0.05,
+                   lo=150.0, hi=1500.0, pops=18.0)
     mono *= _fade_out(n, sr, min(0.15, 0.1 * dur))
     return _stereo(mono, sr, crng)
 
@@ -634,8 +643,8 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
     mono = np.zeros(n)
 
     def wheel(s, ln, a, heavy=1.0):
-        rr = np.full(max(8, int(ln * sr)), crng.uniform(450.0, 800.0) / heavy)
-        tt = _rate_times(rr * (0.6 + 0.8 * np.linspace(1, 0, len(rr))), sr, int(s * sr), crng, 0.35)
+        rr = np.full(max(8, int(ln * sr)), crng.uniform(1100.0, 1600.0) / heavy)
+        tt = _rate_times(rr * (0.7 + 0.6 * np.linspace(1, 0, len(rr))), sr, int(s * sr), crng, 0.45)
         aa = crng.uniform(0.4, 1.0, len(tt))
         aa[0] = 1.0
         e = _force(_spikes(n, sr, tt, aa * crng.choice((-1.0, 1.0), len(tt))), sr, 0.00012 * heavy)
@@ -643,7 +652,8 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
                     (0.008, 0.006, 0.005), (0.5, 1.0, 0.7))
         g = _gate(t, s, ln + 0.03, 0.001, 0.02)
         sparks = _water_crackle(rng, crng, n, sr, 3000.0 * g, 3500.0, 11500.0, alpha=1.4, order=2) * g
-        return a * (_norm(rat) + 0.5 * _norm(sparks) + 0.25 * _norm(_water_band(e, sr, 1500.0, 9000.0)))
+        thumb = _water_noise(rng, n, sr, 35.0, 220.0, order=1) * _bump(t, s, 0.003, 0.03)  # the thumb on the wheel
+        return a * (_norm(rat) + 0.5 * _norm(sparks) + 0.25 * _norm(_water_band(e, sr, 1500.0, 9000.0)) + 0.5 * thumb)
 
     def click(s, a, fr, t60=0.012, contact=0.00018):
         e = _force(_spikes(n, sr, (s,), (1.0,)), sr, contact)
@@ -655,9 +665,9 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
         return a * _water_noise(rng, n, sr, lo, hi) * e
 
     def puff(s, a, tau=0.03):
-        return a * _water_noise(rng, n, sr, 60.0, 1200.0) * _bump(t, s, 0.004, tau)
+        return a * _water_noise(rng, n, sr, 40.0, 500.0) * _bump(t, s, 0.004, tau)
 
-    hold = crng.uniform(0.6, 1.1)
+    hold = crng.uniform(0.35, 0.75)
     if kind == 0 or kind == 2:  # disposable
         s = 0.0
         if kind == 2:  # two sparks that do not catch
@@ -670,23 +680,23 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
         hold = min(hold, dur - g0 - 0.2)
         mono += click(g0, 0.35, (1900.0, 3200.0, 4700.0)) + gas(g0, hold, 0.13)
         mono += puff(g0 + 0.015, 0.5)
-        mono += _flame(n, sr, rng, crng, t, g0 + 0.02, hold, 0.2)
+        mono += _flame(n, sr, rng, crng, t, g0 + 0.02, hold, 0.14, lo=40.0, hi=300.0, pops=4.0)
         mono += click(g0 + hold, 0.3, (1700.0, 2900.0, 4300.0))
     elif kind == 1:  # Zippo
         lid = (2600.0, 4300.0, 6800.0)
-        mono += click(0.0, 0.8, lid, t60=0.09, contact=0.0001) + 0.4 * click(0.0, 1.0, (700.0, 1500.0), 0.02)
+        mono += click(0.0, 0.8, lid, t60=0.03, contact=0.0001) + 0.4 * click(0.0, 1.0, (700.0, 1500.0), 0.02)
         s = crng.uniform(0.25, 0.4)
         mono += wheel(s, crng.uniform(0.05, 0.08), 1.0, heavy=1.35)
         mono += puff(s + 0.04, 0.6, 0.05)
         close = min(s + 0.06 + hold, dur - 0.25)
-        mono += _flame(n, sr, rng, crng, t, s + 0.05, max(0.1, close - s - 0.1), 0.25)
+        mono += _flame(n, sr, rng, crng, t, s + 0.05, max(0.1, close - s - 0.1), 0.18, lo=40.0, hi=400.0, pops=8.0)
         mono += click(close, 0.9, (1100.0, 2400.0, 3900.0), t60=0.03, contact=0.00025)
-        mono += 0.4 * click(close + 0.004, 1.0, lid, t60=0.05, contact=0.0001)
+        mono += 0.4 * click(close + 0.004, 1.0, lid, t60=0.025, contact=0.0001)
     else:  # piezo jet lighter: snap, roar of a narrow jet
         mono += click(0.0, 1.0, (2800.0, 4500.0, 7200.0), t60=0.006, contact=0.00006)
         hold = min(hold, dur - 0.25)
         mono += gas(0.002, hold, 0.3, 1500.0, 11000.0) + puff(0.01, 0.4, 0.02)
-        mono += _flame(n, sr, rng, crng, t, 0.01, hold, 0.3)
+        mono += _flame(n, sr, rng, crng, t, 0.01, hold, 0.15, lo=40.0, hi=400.0, pops=2.0)
         mono += click(hold, 0.5, (1500.0, 2700.0, 4100.0))
     mono *= _fade_out(n, sr, min(0.1, 0.1 * dur))
     return _stereo(mono, sr, crng)

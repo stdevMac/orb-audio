@@ -194,7 +194,7 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "keys_jingle": (2.0, None, ["Keys jangling", "Chink, clink", "Jingle, tinkle"], "a bunch of keys jingling"),
     "paper_tear": (1.5, None, ["Tearing"], "a sheet of paper being torn"),
     "match_strike": (2.0, None, ["Fire", "Crackle", "Tearing"], "a match being struck and lit"),
-    "lighter_flick": (2.0, None, ["Lighter", "Fire", "Hiss"], "a cigarette lighter being flicked and lit"),
+    "lighter_flick": (2.0, None, ["Clicking", "Fire", "Hiss"], "a cigarette lighter being flicked and lit"),
     "coins_jingle": (2.0, None, ["Coin (dropping)", "Chink, clink", "Jingle, tinkle"], "coins jingling in a hand"),
 }
 
