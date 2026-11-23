@@ -245,14 +245,14 @@ def _bow_shot(ev, sr, rng, crng, p, seed):
     out = np.zeros(n)
     t0 = 0.0
     if kind == 3:  # the trigger lets the string go
-        trig = _metal(sr, rng, 0.04, (1800.0, 4000.0), 0.02, mb + 3, body=(300.0, 2000.0, 0.03, 8, 0.4))
-        trig = trig + 0.5 * _metal(sr, rng, 0.04, (4000.0, 7000.0), 0.005, mb + 8, count=24)
+        trig = _metal(sr, rng, 0.04, (1800.0, 3500.0), 0.02, mb + 3, body=(300.0, 2000.0, 0.03, 8, 0.4))
+        trig = trig + 0.5 * _metal(sr, rng, 0.04, (3500.0, 7000.0), 0.005, mb + 8, count=24)
         _add(out, sr, 0.0, trig, 0.35)
         t0 = crng.uniform(0.004, 0.007)
     if kind == 2:  # the cams turn over
         for j, dt in enumerate((0.0, crng.uniform(0.003, 0.006))):
-            cam = _metal(sr, rng, 0.03, (2000.0, 4000.0), 0.015, mb + 4 + j)
-            cam = cam + 0.5 * _metal(sr, rng, 0.03, (4000.0, 7500.0), 0.005, mb + 10 + j, count=24)
+            cam = _metal(sr, rng, 0.03, (2000.0, 3500.0), 0.015, mb + 4 + j)
+            cam = cam + 0.5 * _metal(sr, rng, 0.03, (3500.0, 7500.0), 0.005, mb + 10 + j, count=24)
             _add(out, sr, dt, cam, 0.3)
         t0 = 0.002
     band = ((350.0, 4500.0), (250.0, 3200.0), (500.0, 6000.0), (300.0, 5000.0))[kind]
@@ -371,9 +371,9 @@ def _gun_reload(ev, sr, rng, crng, p, seed):
              (150.0, 1200.0, 0.07, 14, 0.8), (150.0, 1400.0, 0.08, 14, 0.7))[kind]
 
     def click(at, a, part, lo=1800.0):
-        g = _metal(sr, rng, 0.06, (lo, 4000.0), 0.02, mb + part, body=frame[:4] + (0.35,))
-        # steel is lossy up high: above 4 kHz the part only cracks, it does not ring
-        g = g + 0.5 * _metal(sr, rng, 0.06, (4000.0, 8500.0), 0.005, mb + 70 + part, count=24)
+        g = _metal(sr, rng, 0.06, (lo, 3500.0), 0.02, mb + part, body=frame[:4] + (0.35,))
+        # steel is lossy up high: above 3.5 kHz the part only cracks, it does not ring
+        g = g + 0.5 * _metal(sr, rng, 0.06, (3500.0, 8500.0), 0.005, mb + 70 + part, count=24)
         _add(out, sr, at * sp, g, a * rng.uniform(0.85, 1.0))
 
     def clack(at, a, part):
@@ -478,6 +478,8 @@ def _casing(sr, rng, crng, length, f1, t60, rest, first_gap, hull=False):
         freqs = f1 * np.array((1.0, 1.43, 2.09, 2.67)) * (1.0 + crng.uniform(-0.01, 0.01, 4))
         freqs = freqs[freqs < 9500.0]
         t60s = t60 * np.array((1.0, 0.8, 0.6, 0.5))[: len(freqs)]
+        # thin brass: the partials above ~6 kHz die within a few tens of ms
+        t60s = np.where(freqs > 5800.0, np.minimum(t60s, 0.05), t60s)
         ir_a = _modes_ir(freqs, t60s, np.array((1.0, 0.5, 0.6, 0.3))[: len(freqs)], sr, k)
         ir_b = _modes_ir(freqs, t60s, np.array((0.6, 1.0, 0.4, 0.5))[: len(freqs)], sr, k)
     ring = _fftconv(ex_a + ex_r, ir_a, k) + _fftconv(ex_b, ir_b, k)
@@ -559,9 +561,11 @@ def _sword_draw(ev, sr, rng, crng, p, seed):
         f = f1 * r * crng.uniform(0.985, 1.015)
         if f > 9500.0:
             break
-        for split in (1.0, 1.0 + crng.uniform(0.003, 0.009)):
+        # the pair beats at most 3-12 times a second: a faster beat on the high modes is a buzz
+        for split in (1.0, 1.0 + min(crng.uniform(0.003, 0.009), crng.uniform(3.0, 12.0) / f)):
             freqs.append(f * split)
-            t60s.append(2.2 / r ** 0.35)
+            # steel damps its highest modes fastest: a long clean line above 6 kHz is a whistle
+            t60s.append(min(2.2 / r ** 0.35, 0.4) if f > 6000.0 else 2.2 / r ** 0.35)
             gains.append((0.25, 0.5, 0.9, 1.0, 0.9, 0.7, 0.5, 0.35)[j] * crng.uniform(0.7, 1.0))
     ir = _modes_ir(freqs, t60s, gains, sr, n)
 
@@ -637,7 +641,9 @@ def _chest_open(ev, sr, rng, crng, p, seed):
 
     def latch(at, a, part=0):
         if at < dur - 0.02:
-            _add(out, sr, at, _metal(sr, rng, 0.09, (1100.0, 3600.0), 0.035, mb + part, body=box), a)
+            # an iron latch on wood: a blunt contact, no hard tick above 6 kHz
+            g = _metal(sr, rng, 0.09, (1100.0, 3600.0), 0.035, mb + part, contact=0.00015, body=box)
+            _add(out, sr, at, g, a)
 
     def thump(at, a, t60=0.12):
         if at >= dur - 0.05:
@@ -737,7 +743,7 @@ def _lever_pull(ev, sr, rng, crng, p, seed):
         disp = disp / max(disp[-1], 1e-12) * teeth
         idx = np.nonzero(np.diff(np.floor(disp)) > 0)[0]
         for j in idx:
-            g = _metal(sr, rng, 0.08, (1500.0, 4000.0), 0.03, mb + 1, body=housing[:4] + (0.6,))
+            g = _metal(sr, rng, 0.08, (1500.0, 3500.0), 0.03, mb + 1, body=housing[:4] + (0.6,))
             _add(out, sr, j / sr, g, rng.uniform(0.5, 0.8))
     g_amt = (0.15, 0.7, 0.15, 0.1)[kind]
     L = T
@@ -765,9 +771,9 @@ def _lever_pull(ev, sr, rng, crng, p, seed):
         _put(e, sr, t_end, 0.002, 0.05, 0.3, 1.0)
         out += 0.6 * _norm(_noise(rng, e, sr, 35.0, 250.0))
         for j in range(int(crng.integers(2, 4))):
-            g = _metal(sr, rng, 0.05, (1500.0, 4000.0), 0.03, mb + 20 + j)
-            # above 4 kHz the loose parts only tick; a ringing high mode reads as a whistle
-            g = g + 0.5 * _metal(sr, rng, 0.05, (4000.0, 7000.0), 0.006, mb + 40 + j, count=24)
+            g = _metal(sr, rng, 0.05, (1500.0, 3500.0), 0.03, mb + 20 + j, contact=0.00015)
+            # above 3.5 kHz the loose parts only tick; a ringing high mode reads as a whistle
+            g = g + 0.5 * _metal(sr, rng, 0.05, (3500.0, 7000.0), 0.006, mb + 40 + j, count=24, contact=0.00015)
             _add(out, sr, t_end + crng.uniform(0.02, 0.14), g, rng.uniform(0.1, 0.25))
     if kind == 2 and t_end + 0.1 < dur - 0.2:  # the chain runs and gears turn
         c0 = t_end + 0.08
@@ -835,7 +841,7 @@ def _body_fall(ev, sr, rng, crng, p, seed):
                           noise_tau=0.0006, mseed=mb + 9)
             _add(out, sr, at, g, a)
             if kind == 3:
-                _add(plates, sr, at, _desk_hit(sr, rng, 0.3, (700.0, 4500.0), 0.2, count=12, contact=0.0001,
+                _add(plates, sr, at, _desk_hit(sr, rng, 0.3, (700.0, 3800.0), 0.2, count=12, contact=0.0001,
                                                noise=0.5, noise_tau=0.0004, mseed=mb + 8), a)
             continue
         if part == "arm":
@@ -852,15 +858,18 @@ def _body_fall(ev, sr, rng, crng, p, seed):
                           mseed=mb)
             _add(floor, sr, at, g, a)
         if kind == 3:
-            g = _desk_hit(sr, rng, 0.4, (500.0, 4500.0), 0.18, count=14, contact=0.0002, noise=0.8,
+            g = _desk_hit(sr, rng, 0.4, (500.0, 3800.0), 0.18, count=14, contact=0.0002, noise=0.8,
                           noise_tau=0.0005, mseed=mb + 1 + len(part))
+            g = g + 0.3 * _desk_hit(sr, rng, 0.4, (3800.0, 8000.0), 0.01, count=24, contact=0.0001, noise=0.8,
+                                    noise_tau=0.0003, mseed=mb + 20 + len(part))
             _add(plates, sr, at + rng.uniform(0.0, 0.008), g, a * rng.uniform(0.6, 1.0))
     # clothes keep moving as the body settles
     _put(e_cloth, sr, 0.0, 0.02, 0.25, 0.8, 0.5)
 
     lo_hi = ((35.0, 230.0), (40.0, 250.0), (30.0, 180.0), (40.0, 250.0))[kind]
     thud = _noise(rng, e_thud, sr, *lo_hi)
-    slap = _noise(rng, e_slap, sr, 250.0, (2500.0, 3000.0, 1500.0, 2500.0)[kind])
+    # flesh and cloth have nothing above ~4 kHz; a gentler filter lets a 10 ms puff of hiss through
+    slap = _noise(rng, e_slap, sr, 250.0, (2500.0, 3000.0, 1500.0, 2500.0)[kind], order=4)
     cloth = _noise(rng, e_cloth, sr, 400.0, 3500.0)
     mix = 2.0 * _norm(thud) + 0.6 * _norm(slap) + 0.18 * _norm(cloth) + 0.25 * _norm(out)
     if kind == 0:
@@ -917,10 +926,10 @@ def _landing(ev, sr, rng, crng, p, seed):
                                          noise_tau=0.002, mseed=mb), 0.2)
 
     thud = _noise(rng, e_thud, sr, 35.0, (220.0, 200.0, 200.0, 160.0)[kind])
-    slap = _noise(rng, e_slap, sr, (150.0, 150.0, 150.0, 120.0)[kind], (2200.0, 2000.0, 1400.0, 1200.0)[kind])
-    click = _noise(rng, e_click, sr, 1500.0, 5000.0)
-    scuff = _noise(rng, e_scuff, sr, 400.0, 3500.0)
-    cloth = _noise(rng, e_cloth, sr, 400.0, 3000.0)
+    slap = _noise(rng, e_slap, sr, (150.0, 150.0, 150.0, 120.0)[kind], (2200.0, 2000.0, 1400.0, 1200.0)[kind], order=4)
+    click = _noise(rng, e_click, sr, 1500.0, 5000.0, order=4)
+    scuff = _noise(rng, e_scuff, sr, 400.0, 3500.0, order=4)
+    cloth = _noise(rng, e_cloth, sr, 400.0, 3000.0, order=4)
     mix = 2.0 * _norm(thud) + 0.12 * _norm(cloth)
     if kind == 0:
         mix += 0.9 * _norm(slap) + 0.25 * _norm(click) + 0.3 * _norm(scuff)
