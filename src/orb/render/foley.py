@@ -917,9 +917,10 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     if fn is None:  # the everyday / nature / action library (v0.3), the game kit (v2)
         from .kit_game import FNS as _KIT
         from .kit_home import FNS as _HOME
+        from .kit_surfaces import FNS as _SURF
         from .natural import FNS as _NAT
 
-        fn = _NAT.get(ev.role) or _KIT.get(ev.role) or _HOME[ev.role]
+        fn = _NAT.get(ev.role) or _KIT.get(ev.role) or _HOME.get(ev.role) or _SURF[ev.role]
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     cap = _stop(ev.role)
