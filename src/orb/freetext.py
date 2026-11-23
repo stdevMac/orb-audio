@@ -137,8 +137,6 @@ ROLE_PHRASES: dict[str, list[str]] = {
                         "spin cycle", "washing machine running", "front loader", "laundry tumbling"],
     "brushing_teeth": ["brushing teeth", "toothbrush|toothbrushes", "teeth brushing", "brushing my teeth",
                        "electric toothbrush", "someone brushing their teeth", "scrubbing teeth"],
-    "drinking_sip": ["sip|sips", "sipping", "drinking", "gulp|gulps", "slurp|slurps", "sipping coffee",
-                     "drinking from a cup", "drinking through a straw", "gulping water", "swallowing a drink"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -252,7 +250,7 @@ HOME = {
     "keyboard_typing": "room_cold", "phone_ring": "room_cold", "water_drop": "drone", "explosion": "drone",
     "sword_clash": "wind", "gunshot": "drone",
     "toilet_flush": "room_cold", "vacuum_cleaner": "room_cold", "washing_machine": "room_cold",
-    "brushing_teeth": "room_cold", "drinking_sip": "room_cold",
+    "brushing_teeth": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -412,7 +410,6 @@ _VERB_FORMS = {
     "vacuum_cleaner": ["someone vacuums the carpet", "the vacuum cleaner starts", "someone hoovers the floor"],
     "washing_machine": ["the washing machine spins", "the laundry tumbles", "the washer runs"],
     "brushing_teeth": ["someone brushes their teeth", "he brushes his teeth", "she brushes her teeth"],
-    "drinking_sip": ["someone sips coffee", "someone takes a sip", "someone gulps down water", "she sips her tea"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -558,7 +555,7 @@ _AFFINITY = {
     "room_cold": ["door_slam", "knock", "footsteps", "glass_break", "phone_ring", "keyboard_typing", "mouse_click",
                   "clock_tick", "paper_rustle", "pouring_water", "can_opening", "cork_pop", "metal_clang",
                   "clock_alarm", "heartbeat", "applause", "coin_drop", "camera_shutter", "punch",
-                  "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth", "drinking_sip"],
+                  "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],
     "fire": ["wood_creak", "footsteps", "owl", "crickets", "explosion", "sword_clash"],

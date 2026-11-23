@@ -67,7 +67,6 @@ EVENT_ROLES = (
     "vacuum_cleaner",
     "washing_machine",
     "brushing_teeth",
-    "drinking_sip",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

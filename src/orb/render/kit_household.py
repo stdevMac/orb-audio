@@ -1,5 +1,5 @@
 """Household sounds: a toilet flushing, a vacuum cleaner, a washing machine,
-someone brushing their teeth, someone sipping a drink.
+and someone brushing their teeth.
 
 Built like the v0.3 library in `natural.py` (rendered through the same
 `foley.render_foley` path: high-pass, smooth low-pass, peak normalisation, a
@@ -8,8 +8,7 @@ physical description of the source, with its levels, bands, line frequencies
 and timing measured on the matching ESC-50 class (40 real 5 s clips each):
 the octave-band balance of the active frames, the persistent spectral lines
 (motor and fan harmonics), the envelope over time and its modulation
-spectrum. No samples, no voices: the drinking role is the liquid, the cup
-and the swallow, never a voice.
+spectrum. No samples, no voices.
 
 The seed picks a documented variant (`VARIANTS`) and seeds the noise. Every
 model is deterministic.
@@ -39,7 +38,6 @@ ROLES = (
     "vacuum_cleaner",
     "washing_machine",
     "brushing_teeth",
-    "drinking_sip",
 )
 
 VARIANTS = {
@@ -47,12 +45,10 @@ VARIANTS = {
                     "2 old high-level cistern (long rush, loud refill), 3 small eco flush",
     "vacuum_cleaner": "seed % 4 = 0 upright, pushed back and forth, 1 switched on (spins up), "
                       "2 canister switched off (spins down), 3 small handheld",
-    "washing_machine": "seed % 4 = 0 wash cycle (drum tumbling the wet laundry), 1 spin cycle at speed, "
-                       "2 spin speeding up, 3 draining (pump hum and gurgle)",
+    "washing_machine": "seed % 4 = 0 spin cycle at speed, 1 spin with a heavy load out of balance, "
+                       "2 spin speeding up, 3 wash cycle (drum turning the wet laundry); some seeds whine",
     "brushing_teeth": "seed % 4 = 0 manual brush, steady, 1 manual brush, vigorous, 2 manual brush, slow and wet, "
-                      "3 electric toothbrush",
-    "drinking_sip": "seed % 4 = 0 sips from a cup, then the cup set down, 1 gulps from a bottle, "
-                    "2 drinking through a straw to the bottom, 3 slurping a hot drink",
+                      "3 small circles along the gums",
 }
 
 PARAMS: dict[str, dict[str, float]] = {
@@ -60,7 +56,6 @@ PARAMS: dict[str, dict[str, float]] = {
     "vacuum_cleaner": dict(width=0.3, reverb=0.1, reverb_decay=0.5),
     "washing_machine": dict(width=0.3, reverb=0.1, reverb_decay=0.5),
     "brushing_teeth": dict(width=0.15, reverb=0.12, reverb_decay=0.45),
-    "drinking_sip": dict(width=0.15, reverb=0.06, reverb_decay=0.35),
 }
 
 # Motors and fans are lines by nature (a vacuum's impeller whine, a washing
@@ -127,6 +122,42 @@ def _bump(sr, length, rise=0.3, power=1.0, k=None):
     return e**power
 
 
+# Median octave-band balance (dB of the total, octaves from 50 Hz to 12.8 kHz)
+# of the active frames of each ESC-50 class, 40 clips each.
+_BANDS = (50.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0, 6400.0, 12800.0)
+_ESC_DB = {
+    "toilet_flush": (-24.1, -16.2, -4.9, -9.2, -8.8, -8.2, -10.7, -13.9),
+    "vacuum_cleaner": (-25.9, -16.5, -9.9, -7.4, -8.2, -8.5, -9.8, -13.4),
+    "washing_machine": (-9.4, -5.3, -7.9, -9.9, -13.2, -16.0, -18.4, -20.3),
+    "brushing_teeth": (-20.5, -21.5, -19.2, -16.0, -7.2, -7.9, -6.8, -9.8),
+}
+
+
+def _match_bands(x, sr, role, strength=0.8, limit=15.0, pad=4096):
+    """Tilt `x` toward its class's measured octave balance: a smooth
+    zero-phase EQ through the octave centres that moves each band
+    `strength` of the way (at most `limit` dB). The physics sets the sound;
+    this corrects what the models leave off (room, microphone, the parts of
+    the source not modelled)."""
+    x = np.asarray(x, dtype=np.float64)
+    n = len(x)
+    m = _water_fast(n + 2 * pad)
+    xp = np.zeros(m)
+    xp[pad : pad + n] = x
+    X = np.fft.rfft(xp)
+    f = np.fft.rfftfreq(m, 1.0 / sr)
+    P = np.abs(X) ** 2
+    be = np.array([P[(f >= a) & (f < b)].sum() for a, b in zip(_BANDS[:-1], _BANDS[1:])]) + 1e-20
+    cur = 10.0 * np.log10(be / be.sum())
+    want = np.array(_ESC_DB[role])
+    want = want - 10.0 * np.log10(np.sum(10.0 ** (want / 10.0)))
+    g = np.clip(strength * (want - cur), -limit, limit)
+    cen = np.sqrt(np.array(_BANDS[:-1]) * np.array(_BANDS[1:]))
+    gdb = np.interp(np.log2(np.maximum(f, 1.0)), np.log2(cen), g)
+    y = np.fft.irfft(X * 10.0 ** (gdb / 20.0), m)[pad : pad + n]
+    return y
+
+
 def _lines(phase, amps, offs=None):
     """Sum of harmonics k * phase (phase in cycles) with amplitudes `amps`."""
     out = np.zeros(len(phase))
@@ -134,6 +165,10 @@ def _lines(phase, amps, offs=None):
         if a:
             out += a * np.sin(TAU * k * phase + (0.0 if offs is None else offs[k - 1]))
     return out
+
+
+# Tuning knobs (empty in use; the sweep scripts set them to compare settings).
+_K: dict[str, float] = {}
 
 
 # =============================================================================
@@ -155,12 +190,13 @@ def _toilet_flush(ev, sr, rng, crng, p, seed):
     t = np.arange(n) / sr
     kind = seed % 4
     rush_len = crng.uniform(*((1.1, 1.6), (0.8, 1.1), (1.6, 2.2), (0.7, 1.0))[kind])
-    rush_len = min(rush_len, 0.45 * dur)
+    K = _K.get
+    rush_len = min(rush_len * K("tf_len", 2.0), 0.6 * dur)
     t_r = crng.uniform(0.05, 0.12)  # lever to water hitting the bowl
     t_g = t_r + rush_len
     g_len = min(crng.uniform(*((0.6, 1.0), (0.4, 0.7), (0.8, 1.2), (0.4, 0.7))[kind]), 0.3 * dur)
     t_f = t_g + g_len
-    refill = crng.uniform(*((0.3, 0.45), (0.15, 0.25), (0.4, 0.55), (0.25, 0.35))[kind])
+    refill = crng.uniform(*((0.3, 0.45), (0.15, 0.25), (0.4, 0.55), (0.25, 0.35))[kind]) * K("tf_refill", 2.0)
 
     # flow of the rush: up over ~0.25 s, a slow sag, down through the gurgle
     rush = _attack(n, sr, t_r, crng.uniform(0.18, 0.3)) * (1.0 - 0.3 * np.clip((t - t_r) / rush_len, 0.0, 1.0))
@@ -174,12 +210,13 @@ def _toilet_flush(ev, sr, rng, crng, p, seed):
     turb = _oct_noise(rng, n, sr, [(63, -22), (125, -15), (250, -4), (500, -8), (1000, -8),
                                    (2000, -8), (4000, -10), (8000, -15), (11000, -24)])
     # the bubble cloud and the droplets
-    tt = _water_times(crng, 900.0 * rush + 1e-3, sr)
+    tt = _water_times(crng, K("tf_bubn", 300.0) * rush + 1e-3, sr)
     r = _water_radii(crng, len(tt), 1.0, 8.0, 2.4)
     a = r**0.7 * np.interp(tt, t, rush) * crng.uniform(0.2, 1.0, len(tt))
     bub = _water_bubbles(n, sr, tt, 3260.0 / r, a, damp=1.2, rise=0.12)
     crack = _water_crackle(rng, crng, n, sr, 2500.0 * rush + 1.0, 300.0, 9000.0, alpha=1.8)
-    body = turb * rush / _rms(turb * rush + 1e-9) + 0.6 * bub / _rms(bub + 1e-9) + 0.25 * crack / _rms(crack + 1e-9)
+    body = (K("tf_turb", 2.0) * turb * rush / _rms(turb * rush + 1e-9) + K("tf_bub", 0.6) * bub / _rms(bub + 1e-9)
+            + K("tf_crack", 0.25) * crack / _rms(crack + 1e-9))
     body = body * np.max(rush) / max(_rms(body), 1e-9) * 0.35
 
     # siphon: the trap gulps air in bursts, then a last long slurp
@@ -196,7 +233,7 @@ def _toilet_flush(ev, sr, rng, crng, p, seed):
     sl = crng.uniform(0.3, 0.5)
     slurp = _air_band(rng.standard_normal(int(sl * sr)), sr, (200.0, 2500.0, 2, 1.0)) * _bump(sr, sl, 0.6, 1.5)
     _place(gur, int(t_f * sr), slurp, 0.5)
-    gur = gur / max(np.abs(gur).max(), 1e-9) * 0.7
+    gur = gur / max(np.abs(gur).max(), 1e-9) * K("tf_gur", 0.7)
 
     # refill: the valve hiss (a jet through a small orifice, 1.5-4 kHz) and the bowl trickle
     fc = crng.uniform(1500.0, 3500.0)
@@ -209,7 +246,7 @@ def _toilet_flush(ev, sr, rng, crng, p, seed):
     mono = body + gur + ref
     # the bowl and trap: a quarter-wave resonance at 220-330 Hz (the line in the class)
     f1 = crng.uniform(220.0, 330.0) * (1.0 + 0.03 * (_smooth(crng, n, sr, 1.0) - 0.5))
-    mono = _water_resonate(mono, sr, f1, peaks=2, q=6.0, gain=2.5)
+    mono = _water_resonate(mono, sr, f1, peaks=2, q=6.0, gain=K("tf_res", 5.0))
 
     # the lever: a plastic click and the flapper lifting off its seat
     lever = _hit(sr, crng.uniform(1600, 2200) * np.array([1.0, 1.7, 2.6, 3.9]), (0.03, 0.02, 0.015, 0.01),
@@ -219,7 +256,7 @@ def _toilet_flush(ev, sr, rng, crng, p, seed):
     head = np.zeros(n)
     _place(head, 0, lever, 0.5 / max(np.abs(lever).max(), 1e-9))
     _place(head, int(crng.uniform(0.02, 0.05) * sr), clunk, 0.6 / max(np.abs(clunk).max(), 1e-9))
-    mono = mono / max(np.abs(mono).max(), 1e-9) + 0.35 * head
+    mono = _match_bands(mono, sr, "toilet_flush") / max(np.abs(mono).max(), 1e-9) + K("tf_head", 0.15) * head
     mono = mono * _fade_out(n, sr, min(0.4, 0.1 * dur))
     return mono, _decorrelate(mono, sr, crng, span=0.02)
 
@@ -258,7 +295,7 @@ def _vacuum_cleaner(ev, sr, rng, crng, p, seed):
     # nozzle strokes: load changes the speed a few percent and the flow more
     f_st = crng.uniform(0.6, 1.1)
     stroke = np.sin(TAU * f_st * t + crng.uniform(0, TAU)) * (0.7 + 0.3 * _smooth(crng, n, sr, 1.0))
-    push = 0.0 if kind == 1 else (1.0 if kind in (0, 3) else 0.5)
+    push = (0.0 if kind == 1 else (1.0 if kind in (0, 3) else 0.5)) * _K.get("vc_push", 1.0)
     rpm = f_run * s * (1.0 + push * 0.025 * stroke + 0.004 * (_smooth(crng, n, sr, 6.0) - 0.5))
     ph = np.cumsum(rpm) / sr
     harm = crng.uniform(0.3, 1.0, 8) / np.arange(1, 9) ** 1.1
@@ -271,14 +308,16 @@ def _vacuum_cleaner(ev, sr, rng, crng, p, seed):
                                   (2000, -8.5), (4000, -10), (8000, -14), (11000, -24)])
     air = air * flow
     rumble = _oct_noise(rng, n, sr, [(40, -6), (80, 0), (160, -3), (320, -20)]) * s * (1.0 + 0.3 * push * stroke)
-    mono = air + 0.25 * rumble + crng.uniform(0.08, 0.14) * motor / _rms(motor) * s**2 \
-        + crng.uniform(0.07, 0.14) * whine * s**2
+    K = _K.get
+    mono = air + K("vc_rumble", 0.0) * rumble + K("vc_motor", 4.0) * crng.uniform(0.08, 0.14) * motor / _rms(motor) * s**2 \
+        + K("vc_whine", 4.0) * crng.uniform(0.07, 0.14) * whine * s**2
     if kind in (1, 2):
         # the rocker switch
         sw = _hit(sr, crng.uniform(1200, 1800) * np.array([1.0, 1.9, 3.1]), (0.025, 0.015, 0.01), (1.0, 0.5, 0.3),
                   crng, contact=0.0005)
         sw = sw / max(np.abs(sw).max(), 1e-9) * 1.5 * _rms(air)
         _place(mono, 0 if kind == 1 else int(t_off * sr), sw)
+    mono = _match_bands(mono, sr, "vacuum_cleaner", strength=_K.get("vc_match", 0.8))
     mono = mono * _attack(n, sr, 0.0, 0.001) * _fade_out(n, sr, min(0.3, 0.08 * dur))
     return mono, _decorrelate(mono, sr, crng, span=0.02)
 
@@ -289,81 +328,77 @@ def _vacuum_cleaner(ev, sr, rng, crng, p, seed):
 
 
 def _washing_machine(ev, sr, rng, crng, p, seed):
-    """A front-loading washing machine. The class is dark (most energy under
-    200 Hz, a roll-off near 500 Hz) with lines at 100-200 Hz from the motor
-    and the cabinet. Washing, the drum turns at about 50 rpm and the wet
-    laundry is lifted by the paddles and drops back with a soft thud and a
-    splash, once or twice a turn, over the slosh of the water; spinning, the
-    drum turns at 600-1200 rpm (10-20 Hz), the load's imbalance shakes the
-    cabinet (a rumble beating at the drum rate), the motor whines through its
-    belt and the drum's air roars; draining, the pump hums at twice the mains
-    frequency and the water gurgles away."""
+    """A front-loading washing machine, as the ESC-50 class hears it: a
+    steady machine (the level holds within 1-3 dB over the clip) with most of
+    its energy under 200 Hz and persistent lines at 86-193 Hz, and a long
+    flat tail up to 6 kHz. Spinning, the drum turns at 600-1200 rpm
+    (10-20 Hz) and the load's imbalance shakes the cabinet once a turn: a
+    rumble beating at the drum rate (the class has a fifth of its envelope
+    modulation at 15-40 Hz), and a loose panel or the door buzzing against
+    the frame on each shake. The motor drives the drum through a belt at
+    10-15 times its speed; its electrical and rotor lines are the hum, and
+    some machines add an inverter or bearing whine at 3-7 kHz. Washing, the
+    drum turns slowly and the laundry splashes over the paddles."""
     n = _n(ev, sr)
     dur = n / sr
     t = np.arange(n) / sr
     kind = seed % 4
-    cab = _oct_noise(rng, n, sr, [(40, -4), (63, 0), (125, -2), (250, -10), (500, -20), (1000, -30), (3000, -40)])
-    if kind == 0:
-        f_d = crng.uniform(0.75, 0.95)
-        ph = np.cumsum(np.full(n, f_d)) / sr + crng.uniform(0, 1)
-        lift = np.sin(np.pi * (ph % 1.0)) ** 2
-        slosh = _oct_noise(rng, n, sr, [(80, -10), (160, -4), (320, -4), (640, -8), (1280, -14),
-                                        (2560, -20), (5000, -28)])
-        slosh = slosh * (0.5 + 0.5 * lift) * (0.8 + 0.2 * _smooth(crng, n, sr, 3.0))
-        thuds = np.zeros(n)
-        # drops: once or twice a turn, near the top of the drum
-        tk = []
-        k0 = int(np.floor(ph[0]))
-        for k in range(k0, int(ph[-1]) + 2):
-            for _ in range(int(crng.integers(1, 3))):
-                tk.append((k + crng.uniform(0.35, 0.75) - ph[0]) / f_d)
-        for td in tk:
-            if not 0.0 <= td < dur:
-                continue
-            at = int(td * sr)
-            th = _hit(sr, crng.uniform(55, 90) * np.array([1.0, 1.6, 2.5, 3.6]), (0.18, 0.12, 0.08, 0.05),
-                      (1.0, 0.6, 0.4, 0.2), crng, contact=crng.uniform(0.008, 0.015), noise=0.05)
-            _place(thuds, at, th, crng.uniform(0.5, 1.0) / max(np.abs(th).max(), 1e-9))
-            kb = int(crng.integers(15, 40))
-            bt = td + np.abs(crng.normal(0.0, 0.08, kb))
-            rb = _water_radii(crng, kb, 1.5, 9.0, 2.3)
-            sp = _water_bubbles(n, sr, bt, 3260.0 / rb, crng.uniform(0.2, 1.0, kb) * np.exp(-(bt - td) / 0.1),
-                                damp=1.1, rise=0.12)
-            thuds += 0.25 * crng.uniform(0.5, 1.0) * sp / max(np.abs(sp).max(), 1e-9)
-        f_m = crng.uniform(95.0, 135.0)
-        motor = _lines(np.cumsum(np.full(n, f_m) * (1 + 0.003 * _smooth(crng, n, sr, 2.0))) / sr, (1.0, 0.4, 0.25, 0.1))
-        mono = 0.6 * slosh + 1.4 * thuds / max(_rms(thuds), 1e-9) * 0.25 + 0.5 * cab + 0.08 * motor
+    K = _K.get
+    # drum speed (Hz): 0 spin, 1 spin with a heavy imbalance, 2 speeding up, 3 washing
+    if kind == 2:
+        top = crng.uniform(12.0, 17.0)
+        lo = crng.uniform(4.0, 7.0)
+        f_d = lo + (top - lo) * np.clip(t / dur, 0.0, 1.0) ** 0.8
+    elif kind == 3:
+        f_d = np.full(n, crng.uniform(0.8, 1.0))
     else:
-        if kind == 1:
-            f_d = np.full(n, crng.uniform(12.0, 19.0))
-        elif kind == 2:
-            top = crng.uniform(12.0, 17.0)
-            f_d = 1.0 + (top - 1.0) * np.clip(t / (0.9 * dur), 0.0, 1.0) ** 1.4
-        else:
-            f_d = np.full(n, crng.uniform(0.8, 0.95))
-        ph = np.cumsum(f_d) / sr
-        if kind in (1, 2):
-            sp = f_d / f_d.max()
-            imb = 0.6 + 0.4 * np.sin(TAU * ph) ** 2
-            mrpm = f_d * crng.uniform(11.0, 15.0)  # belt ratio
-            mph = np.cumsum(mrpm) / sr
-            motor = _lines(mph, (1.0, 0.5, 0.35, 0.2, 0.12, 0.08))
-            wf = crng.uniform(8.0, 14.0)
-            whine = np.sin(TAU * wf * mph) * (wf * mrpm < 4000.0)
-            roar = _oct_noise(rng, n, sr, [(100, -10), (200, -4), (400, -3), (800, -6), (1600, -10),
-                                           (3200, -16), (6400, -24)])
-            rumble = cab * imb
-            mono = (rumble * (0.4 + 0.6 * sp) + 0.45 * roar * sp**1.5 + 0.12 * motor * sp
-                    + 0.04 * whine * sp**2)
-        else:
-            # draining: the pump (mains-synchronous, 100 Hz and up) and the gurgle in the hose
-            f_p = crng.choice((100.0, 120.0)) * (1 + 0.002 * _smooth(crng, n, sr, 1.0))
-            pump = _lines(np.cumsum(f_p) / sr, (1.0, 0.5, 0.3, 0.2, 0.12, 0.08, 0.05))
-            tt = _water_times(crng, np.full(n, 60.0) * (0.6 + 0.4 * _smooth(crng, n, sr, 2.0)), sr)
-            rr = _water_radii(crng, len(tt), 3.0, 14.0, 2.0)
-            gurgle = _water_bubbles(n, sr, tt, 3260.0 / rr, crng.uniform(0.2, 1.0, len(tt)), damp=0.9, rise=0.2)
-            water = _oct_noise(rng, n, sr, [(100, -8), (250, -3), (500, -5), (1000, -10), (2000, -16), (5000, -28)])
-            mono = 0.35 * pump / _rms(pump) + 0.6 * gurgle / max(_rms(gurgle), 1e-9) * 0.5 + 0.4 * water + 0.5 * cab
+        f_d = np.full(n, crng.uniform(11.0, 18.0)) * (1.0 + 0.01 * (_smooth(crng, n, sr, 0.5) - 0.5))
+    ph = np.cumsum(f_d) / sr + crng.uniform(0.0, 1.0)
+    sp = np.clip(f_d / 16.0, 0.0, 1.0)
+    # the motor: lines from its rotor and its supply, steady and strong
+    f_m = crng.choice((86.0, 107.0, 129.0, 193.0)) * crng.uniform(0.98, 1.02)
+    mph = np.cumsum(f_m * (1.0 + 0.002 * (_smooth(crng, n, sr, 1.0) - 0.5)) * (0.85 + 0.15 * sp)) / sr
+    amps = crng.uniform(0.3, 1.0, 6) / np.arange(1, 7) ** 0.8
+    motor = _lines(mph, amps, crng.uniform(0, TAU, 6))
+    # the cabinet rumble, shaken once a turn by the imbalance
+    depth = (0.8 if kind == 1 else 0.5) * K("wm_depth", 0.3)
+    imb = (1.0 - depth) + depth * (0.5 + 0.5 * np.sin(TAU * ph)) ** 2
+    rumble = _oct_noise(rng, n, sr, [(40, -3), (63, 0), (125, -1), (250, -8), (500, -18), (1000, -28)])
+    rumble = rumble * imb
+    # air and water in the drum: a broad flat roar
+    roar = _oct_noise(rng, n, sr, [(100, -12), (200, -8), (400, -8), (800, -10), (1600, -12),
+                                   (3200, -14), (6400, -17), (11000, -26)])
+    roar = roar * (0.7 + 0.3 * imb) * (0.3 + 0.7 * sp)
+    # a loose panel buzzing on each shake: short rattles, once a turn
+    rat = np.zeros(n)
+    if kind != 3:
+        turns = np.nonzero(np.diff(np.floor(ph)) > 0)[0]
+        pan_f = crng.uniform(400, 900) * np.array([1.0, 1.8, 2.9, 4.3, 6.1])
+        for at in turns:
+            if crng.uniform() < 0.8:
+                h = _hit(sr, pan_f * crng.uniform(0.97, 1.03), (0.03, 0.025, 0.02, 0.015, 0.01),
+                         (1.0, 0.7, 0.5, 0.35, 0.25), crng, contact=0.0008, noise=0.4)
+                _place(rat, int(at + crng.uniform(-0.004, 0.004) * sr), h, crng.uniform(0.4, 1.0) / max(np.abs(h).max(), 1e-9))
+        rat = rat / max(_rms(rat), 1e-9)
+    mono = (K("wm_rumble", 0.3) * rumble + K("wm_roar", 1.5) * roar
+            + K("wm_motor", 1.2) * motor / _rms(motor)
+            + K("wm_rattle", 0.6) * (1.6 if kind == 1 else 1.0) * rat * sp)
+    if kind == 3:
+        # washing: the laundry lifted by the paddles splashes back once or twice a turn
+        lift = np.sin(np.pi * (ph % 1.0)) ** 2
+        slosh = _oct_noise(rng, n, sr, [(80, -10), (160, -4), (320, -4), (640, -8), (1280, -12),
+                                        (2560, -16), (5000, -22)])
+        tt = _water_times(crng, 250.0 * lift, sr)
+        rr = _water_radii(crng, len(tt), 1.0, 8.0, 2.3)
+        sb = _water_bubbles(n, sr, tt, 3260.0 / rr, crng.uniform(0.2, 1.0, len(tt)), damp=1.1, rise=0.12)
+        mono = mono + K("wm_slosh", 0.3) * (slosh * (0.3 + 0.7 * lift) + 0.5 * sb / max(_rms(sb), 1e-9) * lift)
+    if seed % 8 in (1, 4, 6) or K("wm_whine_all", 0):
+        # an inverter or bearing whine
+        wf = crng.uniform(3000.0, 7000.0)
+        wph = np.cumsum(np.full(n, wf) * (1.0 + 0.002 * (_smooth(crng, n, sr, 2.0) - 0.5)) * (0.9 + 0.1 * sp)) / sr
+        mono = mono + K("wm_whine", 0.08) * (np.sin(TAU * wph) + 0.4 * np.sin(2 * TAU * wph)) * (wf * 2 < 0.4 * sr)
+    if K("wm_match", 1.0):
+        mono = _match_bands(mono, sr, "washing_machine", strength=K("wm_match", 1.0) * 0.8)
     mono = mono * _attack(n, sr, 0.0, 0.001) * _fade_out(n, sr, min(0.3, 0.08 * dur))
     return mono, _decorrelate(mono, sr, crng, span=0.02)
 
@@ -380,175 +415,54 @@ def _brushing_teeth(ev, sr, rng, crng, p, seed):
     resonances move as the brush goes from the front teeth to the molars),
     with the foam's tiny bubbles. The class's envelope is dominated by
     6-15 Hz modulation: back-and-forth strokes at 3-6 Hz, a burst for each
-    direction, with a pause now and then to move to other teeth. An electric
-    brush instead holds a steady 250-260 Hz drive under the scrub."""
+    direction, with a pause now and then to move to other teeth. Small
+    circles on the gum line instead make quick 7-10 Hz jiggles in slower
+    sweeps."""
     n = _n(ev, sr)
     dur = n / sr
     t = np.arange(n) / sr
     kind = seed % 4
-    f_s = (crng.uniform(3.2, 4.2), crng.uniform(4.5, 5.8), crng.uniform(2.4, 3.2), 0.0)[kind]
+    f_s = (crng.uniform(3.2, 4.2), crng.uniform(4.5, 5.8), crng.uniform(2.4, 3.2), crng.uniform(3.5, 5.0))[kind]
     # stroke envelope: a burst per half stroke, irregular, pauses to move on
     env = np.zeros(n)
-    if kind == 3:
-        env = 0.75 + 0.25 * _smooth(crng, n, sr, 2.0)
-        tp = crng.uniform(1.2, 2.2)
-        while tp < dur - 0.3:
-            pl = crng.uniform(0.12, 0.3)
-            env *= 1.0 - 0.6 * _attack(n, sr, tp, 0.05) * (1.0 - _attack(n, sr, tp + pl, 0.05))
-            tp += crng.uniform(1.3, 2.4)
-    else:
+    if True:
         tc = 0.0
         nextp = crng.uniform(1.0, 2.2)
         while tc < dur:
             half = 0.5 / f_s * crng.uniform(0.85, 1.15)
             g = crng.uniform(0.6, 1.0)
-            e = _bump(sr, half * crng.uniform(0.85, 1.0), crng.uniform(0.15, 0.35), 1.0)
+            # the first stroke starts with the bristles already on the teeth
+            e = _bump(sr, half * crng.uniform(0.85, 1.0), crng.uniform(0.15, 0.35) if tc > 0 else 0.01, 1.0)
             _place(env, int(tc * sr), e, g)
             tc += half
             if tc > nextp:
                 tc += crng.uniform(0.15, 0.4)
                 nextp = tc + crng.uniform(1.0, 2.2)
-        env = np.maximum(env, 0.03)
+        if kind == 3:
+            # small circles: the half strokes become quick jiggles under a slow sweep
+            env = env * (0.55 + 0.45 * _smooth(crng, n, sr, 1.5))
+            env = env * (0.45 + 0.55 * np.abs(np.sin(np.pi * crng.uniform(7.0, 10.0) * t + crng.uniform(0, 3))))
+        env = np.maximum(env, _K.get("br_floor", 0.03))
     # the scrub: crackle (stick-slip) plus shaped noise
-    rate = 6000.0 * env
+    rate = _K.get("br_rate", 2000.0) * env
     scr = _water_crackle(rng, crng, n, sr, rate + 1.0, 700.0, 9000.0, alpha=2.2)
     hiss = _oct_noise(rng, n, sr, [(100, -24), (400, -16), (800, -7), (1600, -7), (3200, -6),
                                    (6400, -9), (11000, -20)])
-    scrub = (0.5 * scr / _rms(scr) + hiss) * env
+    scrub = (_K.get("br_crack", 0.5) * scr / _rms(scr) + _K.get("br_hiss", 0.3) * hiss) * env
     # the mouth: two resonances that move as the brush goes round
     f1 = 900.0 + 900.0 * _smooth(crng, n, sr, 0.6)
-    scrub = _water_resonate(scrub, sr, f1, peaks=2, q=3.0, gain=1.5)
+    scrub = _water_resonate(scrub, sr, f1, peaks=2, q=3.0, gain=_K.get("br_res", 1.5))
     # foam: tiny bubbles popping
     tt = _water_times(crng, 300.0 * env, sr)
     rr = _water_radii(crng, len(tt), 0.4, 1.5, 2.5)
     foam = _water_bubbles(n, sr, tt, 3260.0 / rr, crng.uniform(0.2, 1.0, len(tt)), damp=1.6, rise=0.1)
-    mono = scrub + 0.3 * foam / max(_rms(foam), 1e-9) * np.sqrt(np.mean(env**2))
-    if kind == 3:
-        f_e = crng.uniform(245.0, 265.0)
-        drive = _lines(np.cumsum(np.full(n, f_e)) / sr, (1.0, 0.6, 0.4, 0.25, 0.15, 0.1))
-        drive = _air_band(drive, sr, (None, 3000.0, 2, 1.0))
-        mono = mono + 0.35 * drive / _rms(drive) * env * _rms(mono)
+    mono = scrub + _K.get("br_foam", 1.0) * foam / max(_rms(foam), 1e-9) * np.sqrt(np.mean(env**2))
     # handling: the hand and the brush in the mouth, low and soft
     hand = _oct_noise(rng, n, sr, [(50, -6), (100, 0), (200, -6), (400, -20)]) * env
     mono = mono + 0.15 * hand * _rms(mono)
+    mono = _match_bands(mono, sr, "brushing_teeth", strength=_K.get("br_match", 1.0))
     mono = mono * _attack(n, sr, 0.0, 0.0004) * _fade_out(n, sr, min(0.2, 0.06 * dur))
     return mono, _decorrelate(mono, sr, crng, span=0.01)
-
-
-# =============================================================================
-# Drinking
-# =============================================================================
-
-
-def _swallow(sr, crng, rng):
-    """A swallow: the tongue and the throat move the liquid down with a low,
-    damped 'glk' (resonances at 200-400 Hz and ~800 Hz, a quick fall in
-    pitch) behind a soft click. No voice: the vocal folds are closed."""
-    L = int(0.22 * sr)
-    tt = np.arange(L) / sr
-    f0 = crng.uniform(200.0, 380.0)
-    f = f0 * (1.0 - 0.25 * (1.0 - np.exp(-tt / 0.03)))
-    ph = TAU * np.cumsum(f) / sr
-    env = (1.0 - np.exp(-tt / 0.003)) * np.exp(-tt / crng.uniform(0.025, 0.045))
-    y = env * (np.sin(ph) + 0.4 * np.sin(2.3 * ph) + 0.2 * np.sin(3.9 * ph))
-    click = np.zeros(L)
-    k = int(0.004 * sr)
-    click[:k] = _air_band(rng.standard_normal(k), sr, (600.0, 4000.0, 2, 1.0)) * np.exp(-np.arange(k) / (0.0008 * sr))
-    y = y + 0.4 * click / max(np.abs(click).max(), 1e-9)
-    return y / max(np.abs(y).max(), 1e-9)
-
-
-def _sip(sr, crng, rng, length, bright=1.0, slurp=0.0):
-    """A sip: the lips draw liquid in with a little air, a short turbulent
-    burst (300 Hz-3 kHz) speckled with droplets and small bubbles."""
-    L = int(length * sr)
-    e = _bump(sr, length, crng.uniform(0.2, 0.5), 1.3)
-    nz = _air_band(rng.standard_normal(L), sr, (250.0, 2000.0 * bright, 2, 1.0))
-    tt = _water_times(crng, 500.0 * e, sr)
-    rr = _water_radii(crng, len(tt), 0.8, 4.0, 2.3)
-    bub = _water_bubbles(L, sr, tt, 3260.0 / rr, crng.uniform(0.2, 1.0, len(tt)), damp=1.2, rise=0.2)
-    y = (0.6 + slurp) * nz / _rms(nz) * e + bub / max(_rms(bub), 1e-9) * e
-    return y / max(np.abs(y).max(), 1e-9)
-
-
-def _drinking_sip(ev, sr, rng, crng, p, seed):
-    """Someone drinking, without their voice: in the ESC-50 class the sound
-    is mostly silence (a third of the frames are active) broken by sips and
-    gulps once a second or so, dark (85 % of the energy under ~750 Hz) and
-    peaky (crest 25 dB). A sip draws the liquid in with a little air; each
-    swallow is a low damped knock; a bottle glugs as air bubbles back in
-    through the neck; a straw roars and rattles when it reaches the bottom;
-    a cup clinks when it is set down."""
-    n = _n(ev, sr)
-    dur = n / sr
-    kind = seed % 4
-    out = np.zeros(n)
-    tc = 0.0
-    if kind == 0 or kind == 3:
-        # the rim meets the lips: a faint ceramic tick, the first thing heard
-        rim = _hit(sr, crng.uniform(2000, 3000) * np.array([1.0, 2.2, 3.7]), (0.04, 0.025, 0.015), (1.0, 0.4, 0.2),
-                   crng, contact=0.0005, noise=0.0)
-        _place(out, 0, rim, 0.08 / max(np.abs(rim).max(), 1e-9))
-        while tc < dur - 0.9:
-            ls = crng.uniform(0.15, 0.35) if kind == 0 else crng.uniform(0.3, 0.6)
-            s = _sip(sr, crng, rng, ls, bright=1.0 if kind == 0 else 1.6, slurp=0.0 if kind == 0 else 0.8)
-            _place(out, int(tc * sr), s, crng.uniform(0.3, 0.55) if kind == 0 else crng.uniform(0.4, 0.7))
-            tg = tc + ls + crng.uniform(0.15, 0.4)
-            for _ in range(int(crng.integers(1, 3))):
-                _place(out, int(tg * sr), _swallow(sr, crng, rng), crng.uniform(0.7, 1.0))
-                tg += crng.uniform(0.35, 0.6)
-            tc = tg + crng.uniform(0.3, 0.8)
-        if kind == 0 and tc < dur - 0.25:
-            # the cup set down on a table: a ceramic clink and a soft thud
-            cup = _hit(sr, crng.uniform(1700, 2600) * np.array([1.0, 2.1, 3.4, 4.9]), (0.25, 0.15, 0.09, 0.05),
-                       (1.0, 0.5, 0.3, 0.15), crng, contact=0.0004)
-            thud = _hit(sr, crng.uniform(120, 200) * np.array([1.0, 2.2]), (0.06, 0.03), (1.0, 0.4), crng,
-                        contact=0.003, noise=0.0)
-            at = int(min(tc, dur - 0.25) * sr)
-            _place(out, at, cup, 0.35 / max(np.abs(cup).max(), 1e-9))
-            _place(out, at, thud, 0.6 / max(np.abs(thud).max(), 1e-9))
-    elif kind == 1:
-        # bottle: glugs (air bubbles back in through the neck) with swallows
-        while tc < dur - 0.6:
-            run = crng.uniform(0.8, 1.6)
-            tg = tc
-            k = 0
-            while tg < min(tc + run, dur - 0.3):
-                r = crng.uniform(5.0, 9.0)
-                b = _water_bubbles(int(0.15 * sr), sr, np.array([0.0]), np.array([3260.0 / r]), np.array([1.0]),
-                                   damp=0.7, rise=0.3)
-                _place(out, int(tg * sr), b, crng.uniform(0.3, 0.6) / max(np.abs(b).max(), 1e-9))
-                if k % 2 == 1:
-                    _place(out, int((tg + 0.05) * sr), _swallow(sr, crng, rng), crng.uniform(0.6, 0.9))
-                tg += crng.uniform(0.17, 0.28)
-                k += 1
-            tc = tg + crng.uniform(0.5, 1.0)
-    else:
-        # straw: a steady draw, swallows, and the rattle at the bottom
-        t_end = crng.uniform(0.55, 0.75) * dur
-        L = int(t_end * sr)
-        draw = _air_band(rng.standard_normal(L), sr, (400.0, 2500.0, 2, 1.0))
-        e = np.ones(L)
-        e[: int(0.02 * sr)] = np.linspace(0.0, 1.0, int(0.02 * sr))
-        e *= 0.7 + 0.3 * _smooth(crng, L, sr, 3.0)
-        _place(out, 0, draw * e, 0.12 / _rms(draw))
-        tg = crng.uniform(0.5, 0.8)
-        while tg < t_end:
-            _place(out, int(tg * sr), _swallow(sr, crng, rng), crng.uniform(0.6, 0.9))
-            tg += crng.uniform(0.6, 0.9)
-        # the bottom: air and liquid together, a gurgling rattle
-        Lb = int(min(crng.uniform(0.5, 0.9), dur - t_end - 0.05) * sr)
-        if Lb > int(0.1 * sr):
-            tt = _water_times(crng, np.full(Lb, 120.0), sr)
-            rr = _water_radii(crng, len(tt), 1.5, 6.0, 2.2)
-            gb = _water_bubbles(Lb, sr, tt, 3260.0 / rr, crng.uniform(0.3, 1.0, len(tt)), damp=1.0, rise=0.2)
-            nz = _air_band(rng.standard_normal(Lb), sr, (300.0, 3000.0, 2, 1.0))
-            y = gb / max(_rms(gb), 1e-9) * 0.2 + nz / _rms(nz) * 0.1
-            y *= _bump(sr, 0.0, 0.1, 0.7, k=Lb)
-            _place(out, L, y)
-    out = out * _fade_out(n, sr, min(0.15, 0.05 * dur))
-    out[: max(2, int(0.0005 * sr))] *= np.linspace(0.0, 1.0, max(2, int(0.0005 * sr)))
-    return out, _decorrelate(out, sr, crng, span=0.008)
 
 
 FNS = {
@@ -556,7 +470,6 @@ FNS = {
     "vacuum_cleaner": _vacuum_cleaner,
     "washing_machine": _washing_machine,
     "brushing_teeth": _brushing_teeth,
-    "drinking_sip": _drinking_sip,
 }
 
 assert set(FNS) == set(ROLES) == set(VARIANTS) == set(PARAMS)

@@ -110,7 +110,6 @@ EVENT_STYLE = {
     "vacuum_cleaner": ("whining, roaring", 0.00, -14.0, 4.00),
     "washing_machine": ("tumbling, humming", 0.00, -14.0, 4.00),
     "brushing_teeth": ("scrubbing, foamy", 0.00, -14.0, 3.00),
-    "drinking_sip": ("sipping, swallowing", 0.00, -14.0, 3.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the

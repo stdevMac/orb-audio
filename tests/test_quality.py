@@ -232,7 +232,7 @@ def test_onset_at_one_second():
 def test_role_table_covers_all_roles():
     table = role_table()
     assert set(table) == set(EVENT_ROLES)
-    assert len(table) == 52
+    assert len(table) == 51
     for role, (dur, esc, labels, text) in table.items():
         assert dur > 0
         assert esc is None or isinstance(esc, str)
