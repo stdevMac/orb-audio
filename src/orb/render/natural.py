@@ -1132,6 +1132,11 @@ def _glass_frag(sr, crng, f0, t60):
     modes, the higher ones dying sooner."""
     r = np.array((1.0, crng.uniform(1.3, 1.55), crng.uniform(1.9, 2.4), crng.uniform(2.6, 3.2), crng.uniform(3.4, 4.2)))
     g = np.array((1.0, 0.8, 0.6, 0.45, 0.3)) * crng.uniform(0.4, 1.0, 5)
+    # Fragment modes below ~4 kHz are quieter than the hand set had them:
+    # real breaking glass (ESC-50) has much less ringing energy at 1-4 kHz
+    # than ours did (the bright pass's finding). Ramp from 0.15 at 1 kHz to
+    # full at 4 kHz. Over 8 seeds: ESC 0.713 -> 0.737, AST 0.161 -> 0.187.
+    g = g * np.clip((f0 * r - 1000.0) / 3000.0, 0.15, 1.0)
     return _bells_modes(f0 * r, t60 * np.array((1.0, 0.8, 0.6, 0.5, 0.4)), g, sr)
 
 
