@@ -29,7 +29,7 @@ from __future__ import annotations
 import numpy as np
 
 from .foley import _fade_out, _fftconv, _modes_ir, _norm, _smooth
-from .natural import _decorrelate, _fast_attack, _n, _water_band, _water_crackle, _water_noise
+from .natural import _decorrelate, _fast_attack, _grains, _n, _water_band, _water_crackle, _water_noise, _water_times
 
 ROLES = (
     "zipper",
@@ -71,7 +71,8 @@ PARAMS: dict[str, dict[str, float]] = {
 # Keys and coins are small ringing bodies: lines by nature (the real keys
 # measure 16.6 dB on the whistle-line metric), so that check does not apply.
 TONAL = ("keys_jingle", "coins_jingle")
-HI_DAMP = 0.6  # keys: high modes (> 6 kHz) ring this much shorter
+HI_DAMP = 0.3  # keys and coins: modes above HI_FREQ ring this much shorter
+HI_FREQ = 4500.0
 
 
 # -- helpers -----------------------------------------------------------------
@@ -157,6 +158,18 @@ def _bursts(t, crng, t0, length, rate, tau, base, rise=0.002):
     return env * _gate(t, t0, length, 0.003, 0.006)
 
 
+def _rasp(rng, crng, n, sr, rate, lo, hi, alpha=2.0, cap=4.0, order=2):
+    """Friction texture: Poisson impulses (`rate`/s per sample), Pareto
+    amplitudes capped at `cap` times the smallest, band-limited. A fibre or a
+    hook letting go is one of thousands of similar events, so unlike
+    `_water_crackle` (cap 30: a few droplets far louder than the rest) no
+    single grain stands out as a crack; after peak normalisation a 30x grain
+    leaves the rasp itself 30 dB down and the tear reads as a volley of shots."""
+    tt = _water_times(crng, rate, sr)
+    amps = np.minimum(crng.pareto(alpha, len(tt)) + 1.0, cap)
+    return _water_band(_grains(rng, n, tt, amps, sr), sr, lo, hi, order=order)
+
+
 def _lead(n, sr, lo, hi):
     """One band-limited snap at sample 0, peak 1: a tear, a peel or a scrape
     starts with its first fibre or hook, on the event time (sync)."""
@@ -237,16 +250,16 @@ def _zipper(ev, sr, rng, crng, p, seed):
     exc = _force(sp, sr, crng.uniform(0.00022, 0.0003) / size)
     # tape and garment: soft, broad, heavily damped resonances
     fr = np.array((520.0, 900.0, 1400.0, 2100.0, 3100.0, 4500.0, 6500.0)) * size * crng.uniform(0.92, 1.08, 7)
-    t60 = np.array((0.018, 0.016, 0.014, 0.012, 0.01, 0.008, 0.006))
+    t60 = np.array((0.007, 0.006, 0.0055, 0.005, 0.0045, 0.004, 0.0035))
     g = np.array((0.6, 0.9, 1.0, 0.9, 0.75, 0.6, 0.45))
     teeth = _ring(exc, sr, fr, t60, g)
-    snap = _water_band(exc, sr, 1200.0, 9000.0, order=2)  # the click itself
+    snap = _water_band(exc, sr, 1500.0, 10000.0, order=2)  # the click itself
     # slider on teeth: friction noise that rides the clicks
     busy = _activity(sp, sr, 0.0012)
     fric = _water_noise(rng, n, sr, 800.0, 8000.0) * busy / max(busy.max(), 1e-12)
     # the garment moving under the hand
     cloth = _water_noise(rng, n, sr, 120.0, 1500.0) * np.convolve(rub, np.ones(int(0.03 * sr)) / int(0.03 * sr), "same")
-    mono = 0.7 * _norm(teeth) + 0.5 * _norm(snap) + 0.6 * fric + 0.03 * cloth
+    mono = 0.7 * _norm(teeth) + 0.8 * _norm(snap) + 0.5 * fric + 0.02 * cloth
     for st in stops:  # the slider meets the stop, the pull-tab rattles
         tk = np.array((st, st + crng.uniform(0.03, 0.06), st + crng.uniform(0.08, 0.13)))
         ta = np.array((1.0, 0.35, 0.15)) * crng.uniform(0.8, 1.0, 3)
@@ -297,10 +310,10 @@ def _velcro_rip(ev, sr, rng, crng, p, seed):
         level += a * env * ramp
         crack_t += list(s + ln - crng.uniform(0.0, 0.008, 3))
         crack_a += list(a * crng.uniform(2.0, 4.0, 3))
-    hooks = _water_crackle(rng, crng, n, sr, rate, 2500.0, 11500.0, alpha=2.6, order=2)
-    strap = _water_crackle(rng, crng, n, sr, 0.25 * rate, 700.0, 4500.0, alpha=1.6, order=2)
+    hooks = _rasp(rng, crng, n, sr, rate, 2500.0, 11500.0, alpha=2.6, cap=5.0)
+    strap = _rasp(rng, crng, n, sr, 0.25 * rate, 700.0, 4500.0, alpha=2.0, cap=5.0)
     # the strap and the fabric it is sewn to shudder: a low rasp under the hooks
-    body = _water_crackle(rng, crng, n, sr, 0.08 * rate, 70.0, 1200.0, alpha=1.6, order=1)
+    body = _rasp(rng, crng, n, sr, 0.08 * rate, 70.0, 1200.0, alpha=2.0, cap=5.0, order=1)
     lv = np.sqrt(level / max(level.max(), 1e-12))
     mono = _norm(hooks) * lv + 0.3 * _norm(strap) * lv + 0.22 * _norm(body) * lv
     cr = _water_band(_force(_spikes(n, sr, crack_t, crack_a), sr, 0.00008), sr, 1500.0, 11000.0, order=2)
@@ -311,7 +324,7 @@ def _velcro_rip(ev, sr, rng, crng, p, seed):
         ln = crng.uniform(0.12, 0.2)
         if s + ln < dur - 0.08:
             env = _gate(t, s, ln, 0.01, 0.05)
-            press = _water_crackle(rng, crng, n, sr, 1500.0 * env, 1200.0, 8000.0, alpha=1.8, order=2) * env
+            press = _rasp(rng, crng, n, sr, 1500.0 * env, 1200.0, 8000.0, cap=5.0) * env
             thump = _water_noise(rng, n, sr, 120.0, 900.0) * _bump(t, s, 0.004, 0.03)
             mono += 0.25 * _norm(press) * np.abs(mono).max() + 0.06 * thump * np.abs(mono).max()
     mono *= _fade_out(n, sr, min(0.08, 0.1 * dur))
@@ -363,9 +376,9 @@ def _paper_tear(ev, sr, rng, crng, p, seed):
         rate += 7000.0 * dens * env * ramp
         level += a * env * ramp
         tail += a * _bump(t, s + ln, 0.002, 0.035)  # the torn piece comes free and flaps
-    fib = _water_crackle(rng, crng, n, sr, rate, lo + 800.0, 11500.0, alpha=alpha + 0.6, order=2)
+    fib = _rasp(rng, crng, n, sr, rate, lo + 800.0, 11500.0, alpha=alpha + 0.6, cap=3.0 / dens**0.3 + 2.0)
     lv = np.sqrt(level / max(level.max(), 1e-12))
-    mid = _water_crackle(rng, crng, n, sr, 0.35 * rate, lo, 5000.0, alpha=alpha - 0.2, order=2)
+    mid = _rasp(rng, crng, n, sr, 0.35 * rate, lo, 5000.0, alpha=alpha, cap=5.0)
     flex = np.convolve(level, np.ones(int(0.03 * sr)) / int(0.03 * sr), "same") + 0.6 * tail
     rustle = _water_noise(rng, n, sr, 90.0 / sheet, 3000.0 / sheet, order=1) * flex / max(flex.max(), 1e-12)
     mono = _norm(fib) * lv + 0.45 * _norm(mid) * lv
@@ -391,7 +404,7 @@ def _key_modes(crng, k):
         f1 = crng.uniform(3800.0, 5600.0)
         fr = f1 * np.cumprod(np.r_[1.0, crng.uniform(1.18, 1.5, 6)])
         t60 = np.array((0.09, 0.075, 0.06, 0.05, 0.04, 0.032, 0.026)) * crng.uniform(0.5, 1.0)
-        t60 = np.where(fr > 6000.0, HI_DAMP * t60, t60)  # the high modes die in the hand at once
+        t60 = np.where(fr > HI_FREQ, HI_DAMP * t60, t60)  # the high modes die in the hand at once
         bodies.append((fr, t60, crng.uniform(0.4, 1.0, 7)))
     f1 = crng.uniform(1700.0, 2400.0)
     bodies.append((f1 * np.array((1.0, 2.6, 4.9)), np.array((0.06, 0.045, 0.035)), np.array((0.5, 1.0, 0.6))))
@@ -408,6 +421,7 @@ def _coin_modes(crng, k):
         f1 = crng.uniform(4200.0, 6000.0)
         fr = f1 * np.array((1.0, 1.73, 2.33, 2.96)) * crng.uniform(0.99, 1.01, 4)
         tt = np.array((0.16, 0.12, 0.09, 0.07)) * crng.uniform(0.6, 1.0)
+        tt = np.where(fr > HI_FREQ, HI_DAMP * tt, tt)  # else two coins' partials beat at 2-30 ms
         bodies.append((fr, tt, np.array((0.7, 1.0, 0.8, 0.5))))
     return bodies
 
@@ -566,7 +580,7 @@ def _scrape(n, sr, rng, crng, t, s, ln, a, lo=900.0):
     smooth stroke envelope."""
     env = _bursts(t, crng, s, ln, 40.0, 0.012, 0.5, rise=0.003)
     env = env / max(env.max(), 1e-12)
-    grit = _water_crackle(rng, crng, n, sr, 5000.0 * env, lo, 11000.0, alpha=1.7, order=2)
+    grit = _rasp(rng, crng, n, sr, 5000.0 * env, lo, 11000.0, alpha=2.0, cap=5.0)
     rough = _water_noise(rng, n, sr, lo, 7000.0) * env
     return a * (_norm(grit) * env + 0.2 * rough + 0.15 * np.roll(_lead(n, sr, lo, 11000.0), int(s * sr)))
 
@@ -609,9 +623,9 @@ def _match_strike(ev, sr, rng, crng, p, seed):
     tau = crng.uniform(0.09, 0.14) * (1.6 if big else 1.0)
     fl = _bump(t, f0, 0.004, tau)
     flare = _water_noise(rng, n, sr, 900.0, 10000.0) * fl
-    fizz = _water_crackle(rng, crng, n, sr, 2500.0 * fl, 1800.0, 11000.0, alpha=1.5, order=2) * np.sqrt(fl)
+    fizz = _rasp(rng, crng, n, sr, 2500.0 * fl, 1800.0, 11000.0, alpha=1.8, cap=6.0) * np.sqrt(fl)
     # the head spits as it burns off: sparse, sharp pops
-    pops = _water_crackle(rng, crng, n, sr, 120.0 * np.sqrt(fl), 1200.0, 11000.0, alpha=1.2, order=2)
+    pops = _rasp(rng, crng, n, sr, 120.0 * np.sqrt(fl), 1200.0, 11000.0, alpha=1.5, cap=8.0)
     whump = _water_noise(rng, n, sr, 120.0, 900.0) * _bump(t, f0, 0.006, 0.04)
     mono += 0.25 * flare + 0.5 * _norm(fizz) + 0.5 * _norm(pops) + 0.1 * whump
     burn_end = dur - 0.05
