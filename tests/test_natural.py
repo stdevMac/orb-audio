@@ -102,7 +102,9 @@ def hf_table():
 @pytest.mark.parametrize("role", ROLES)
 def test_no_energy_near_nyquist(role, hf_table):
     for s in HF_SEEDS:
-        assert hf_table[role, s][0] < 1e-3, (role, s)
+        # roles with air (1.1) may reach their ESC-50 level above 14 kHz
+        cap = max(1e-3, 10 ** ((foley.AIR[role][1] + 3.0) / 10)) if role in foley.AIR else 1e-3
+        assert hf_table[role, s][0] < cap, (role, s)
 
 
 @pytest.mark.parametrize("role", [r for r in ROLES if r not in TONAL])
