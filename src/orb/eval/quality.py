@@ -111,7 +111,7 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "siren": (4.0, "siren", ["Siren", "Police car (siren)", "Ambulance (siren)"], "a siren"),
     "engine": (4.0, "engine", ["Engine", "Idling", "Accelerating, revving, vroom"], "a car engine"),
     "church_bell": (4.0, "church_bells", ["Church bell"], "church bells"),
-    "fireworks": (4.0, "firework", ["Fireworks", "Firecracker"], "fireworks"),
+    "fireworks": (4.0, "fireworks", ["Fireworks", "Firecracker"], "fireworks"),
 }
 
 

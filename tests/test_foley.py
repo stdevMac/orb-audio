@@ -7,7 +7,7 @@ import pytest
 
 from orb.api import render_spec
 from orb.grammar import EVENT_STYLE, SCENES, Spec, caption, parse_caption, sample_scene, sample_spec, score_from_spec
-from orb.render.foley import ROLES, VARIANTS
+from orb.render.foley import AIR, ROLES, VARIANTS
 from orb.score import EVENT_ROLES
 
 SR = 48000
@@ -204,7 +204,9 @@ def hf_table():
 @pytest.mark.parametrize("role", ROLES)
 def test_no_energy_near_nyquist(role, hf_table):
     for s in HF_SEEDS:
-        assert hf_table[role, s][0] < 1e-3, (role, s)  # < 0.1 % above 14 kHz
+        # < 0.1 % above 14 kHz; roles with air (1.1) may reach their ESC-50 level
+        cap = max(1e-3, 10 ** ((AIR[role][1] + 3.0) / 10)) if role in AIR else 1e-3
+        assert hf_table[role, s][0] < cap, (role, s)
 
 
 @pytest.mark.parametrize("role", ROLES)

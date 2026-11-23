@@ -756,6 +756,91 @@ def _edges(x: np.ndarray, sr: int, fade_in: float = 0.0015) -> np.ndarray:
     return x
 
 
+# -- air (1.1 full band) --------------------------------------------------------
+# Every generator is band-limited (most to 9 kHz) and `_finish` caps at 12 kHz,
+# which killed the fizz but left everything dull next to a real recording.
+# Rather than open the synthesis up again, each role that has air in real life
+# gets an "air" band the way audio codecs rebuild their top octave: noise from
+# 11 to 19 kHz, shaped in time by the clip's own 5-9 kHz envelope, so it lives
+# only on the sound's own attacks and textures (silence stays silent; no hiss
+# floor) and is set to the level of the matching ESC-50 class (median energy
+# above 12 kHz, in dB of the total). Roles not listed keep the 12 kHz cap.
+# Full band (roadmap 1.1). Most generators stop near 9 kHz and the chain caps
+# everything at 12 kHz. A role here gets an "air" band (11-19 kHz noise that
+# follows the clip's own 5-9 kHz envelope), rolling off like a recording, and
+# never louder at 12-16 kHz than the clip's own 8-12 kHz.
+#
+# Only roles whose real top octave is diffuse noise are here. Judged by CLAP
+# similarity to the ESC-50 class (AST hears nothing above 8 kHz), air helped
+# applause (0.355 -> 0.431), footsteps (0.249 -> 0.271) and waves (0.554 ->
+# 0.564), and hurt every transient role tried (knock, clicks, typing, clock
+# tick, splash, glass, fireworks, can, pouring water, wind) by 0.01-0.07,
+# whether the air was noise or harmonics of the clip itself: a real click's
+# top octave is the impulse, not a halo around it. Those keep the cap.
+#
+# role -> (air level asked of _air on the dry clip, ESC-50 class median), dB
+# of energy above 12 kHz; ESC-50 measured on active frames, calibrated over
+# seeds 0-5. Footsteps' own 8-12 kHz is dull, so it lands under its median.
+AIR: dict[str, tuple[float, float]] = {
+    "footsteps": (-22.5, -27.7),
+    "wave_crash": (-20.6, -27.6),
+    "applause": (-20.7, -28.7),
+}
+AIR_DB: dict[str, float] = {r: v[0] for r, v in AIR.items()}
+# role -> dB the air falls from 12-16 kHz to 16-20 kHz (ESC-50 class median;
+# sea waves measure -26, many of those recordings stop at 16 kHz: -15 here).
+AIR_TILT: dict[str, float] = {"footsteps": -9.4, "wave_crash": -15.0, "applause": -10.0}
+AIR_LO, AIR_HI = 11000.0, 19000.0  # the air band (raised-cosine edges 1.5 kHz wide)
+AIR_SHELF = 3.0  # dB the air's 12-16 kHz stays under the clip's own 8-12 kHz
+AIR_STOP = 20000.0  # the final low-pass of an air role: flat to 18.5 kHz, zero at 20 kHz
+
+
+def _cos_band(x: np.ndarray, sr: int, lo: float, hi: float, edge: float = 1500.0, pad: int = 2048,
+              tilt: float = 0.0) -> np.ndarray:
+    """Zero-phase band-pass with raised-cosine skirts `edge` Hz wide (no ringing).
+    `tilt` dB per 4 kHz, 0 dB at 14 kHz: the roll-off of a real recording."""
+    n = len(x)
+    m = n + 2 * pad
+    f = np.fft.rfftfreq(m, 1.0 / sr)
+    up = np.clip((f - (lo - edge)) / edge, 0.0, 1.0)
+    dn = np.clip(((hi + edge) - f) / edge, 0.0, 1.0)
+    mag = (0.5 - 0.5 * np.cos(np.pi * up)) * (0.5 - 0.5 * np.cos(np.pi * dn))
+    if tilt:
+        mag = mag * 10.0 ** (tilt * (f - 14000.0) / 4000.0 / 20.0)
+    return np.fft.irfft(np.fft.rfft(np.pad(x, (pad, pad)), m) * mag, m)[pad : pad + n]
+
+
+def _air(x: np.ndarray, sr: int, db: float, seed: int, tilt: float = 0.0) -> np.ndarray:
+    """`x` plus an air band at `db` (energy above 12 kHz / total, in dB),
+    rolling off `tilt` dB per 4 kHz, and never louder at 12-16 kHz than
+    the clip's own 8-12 kHz less AIR_SHELF dB (a rising shelf is hiss)."""
+    n = len(x)
+    if n < 256 or sr < 2 * (AIR_HI + 1500.0):
+        return x
+    # the envelope of the clip's own top band, 2 ms smoothing, gated 50 dB down
+    src = _cos_band(x, sr, 5000.0, 9000.0)
+    w = np.hanning(max(3, int(0.002 * sr)))
+    env = np.sqrt(np.convolve(src * src, w / w.sum(), mode="same"))
+    peak = float(env.max())
+    if peak <= 0.0:
+        return x
+    env = np.maximum(env - peak * 10 ** (-50 / 20), 0.0)
+    rng = np.random.default_rng((seed * 1_597_334_677 + 0xA1B) & 0xFFFFFFFF)
+    air = _cos_band(rng.standard_normal(n) * env, sr, AIR_LO, AIR_HI, tilt=tilt)
+    e_air = float(np.dot(air, air))
+    if e_air <= 0.0:
+        return x
+    r = 10.0 ** (db / 10.0)
+    e_x = float(np.dot(x, x))
+    g2 = e_x * r / max(1.0 - r, 1e-6) / e_air
+    lo = _cos_band(x, sr, 8750.0, 11250.0)
+    hi = _cos_band(air, sr, 12750.0, 15250.0)
+    e_hi = float(np.dot(hi, hi))
+    if e_hi > 0.0:
+        g2 = min(g2, float(np.dot(lo, lo)) * 10.0 ** (-AIR_SHELF / 10.0) / e_hi)
+    return x + air * np.sqrt(g2)
+
+
 def _finish(x: np.ndarray, sr: int) -> np.ndarray:
     """High-pass, smooth low-pass (after every envelope and attack), remove
     DC, and fade both ends to exactly zero."""
@@ -813,6 +898,10 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     left, right = _finish(left, sr), _finish(right, sr)
+    air = AIR_DB.get(ev.role)
+    if air is not None:
+        tilt = AIR_TILT.get(ev.role, 0.0)
+        left, right = _air(left, sr, air, int(seed), tilt), _air(right, sr, air, int(seed) + 1, tilt)
     peak = max(float(np.abs(left).max()), float(np.abs(right).max()), 1e-12)
     left, right = left / peak, right / peak
 
@@ -827,8 +916,9 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     # very end, so nothing added after `_finish` can reach past HI. The onset
     # is already faded by `_finish`; fading it in again would only delay the
     # first sample, so this pass fades the tail only.
-    left = _edges(_smooth_lowpass(left, sr), sr, fade_in=0.0)
-    right = _edges(_smooth_lowpass(right, sr), sr, fade_in=0.0)
+    stop = (AIR_STOP - 1500.0, AIR_STOP) if air is not None else (HI_PASS, HI)
+    left = _edges(_smooth_lowpass(left, sr, *stop), sr, fade_in=0.0)
+    right = _edges(_smooth_lowpass(right, sr, *stop), sr, fade_in=0.0)
 
     # Narrow the image as it is panned, then place the mid with the same
     # constant-power law as the mono roles (centre = 0.707 per channel).
