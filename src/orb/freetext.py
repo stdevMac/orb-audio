@@ -190,6 +190,29 @@ ROLE_PHRASES: dict[str, list[str]] = {
                      "water filling a tub", "drawing a bath", "the tub filling"],
     "shower": ["shower running", "a running shower", "someone in the shower", "the shower turned on",
                "water from the shower head", "taking a shower", "shower spray", "a hot shower"],
+    "footsteps_gravel": ["footsteps on gravel", "walking on gravel", "gravel footsteps", "crunching gravel steps",
+                         "steps on a gravel path", "boots on gravel", "running on gravel", "walking on stones"],
+    "footsteps_snow": ["footsteps in snow", "walking in snow", "snow crunching underfoot", "crunching snow steps",
+                       "boots in the snow", "steps in fresh snow", "walking through deep snow", "snow footsteps"],
+    "footsteps_wood": ["footsteps on wooden boards", "walking on floorboards", "steps on a wooden deck",
+                       "hollow floorboard steps", "boots on a wooden porch", "footsteps on a wooden bridge",
+                       "walking on a hollow wood floor", "wooden stairs footsteps"],
+    "footsteps_leaves": ["footsteps on dry leaves", "walking through leaves", "crunching leaves underfoot",
+                         "steps on the forest floor", "walking through autumn leaves", "leaves crunching steps",
+                         "walking over crunchy leaves", "rustling leaf footsteps"],
+    "footsteps_metal": ["footsteps on metal", "walking on a metal grate", "steps on a catwalk", "metal stairs footsteps",
+                        "boots on a steel deck", "clanging footsteps", "walking on a metal walkway",
+                        "footsteps on a steel bridge"],
+    "footsteps_water": ["footsteps in puddles", "splashing through puddles", "walking through water", "wet footsteps",
+                        "wading through shallow water", "steps splashing", "running through puddles",
+                        "sloshing footsteps"],
+    "branch_snap": ["branch snap|branch snaps", "twig snap|twig snaps", "a stick breaking", "branch snapping",
+                    "twig cracking underfoot", "stepping on a twig", "a branch cracks", "snapping a stick"],
+    "rock_fall": ["rock fall|rock falls", "falling rocks", "rocks tumbling", "a rockslide", "stones falling",
+                  "falling debris", "rubble falling", "a boulder crashing down", "rocks clattering down"],
+    "fire_crackle": ["fire crackling up close", "crackling logs", "logs popping", "popping embers",
+                     "fire pops and crackles", "wood crackling in the fireplace", "crackling campfire logs",
+                     "embers crackling"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -200,6 +223,7 @@ COUNTABLE = {
     "church_bell", "frog", "owl", "wood_creak", "noise_sweep", "swell",
     "bow_shot", "arrow_hit", "gun_reload", "sword_draw", "chest_open", "lever_pull", "body_fall", "landing",
     "doorbell", "scissors_cut", "tape_pull", "light_switch", "book_close",
+    "branch_snap", "rock_fall",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -212,12 +236,14 @@ SPACING = {
     "bow_shot": 1.2, "arrow_hit": 0.9, "gun_reload": 1.8, "sword_draw": 1.6, "chest_open": 2.2, "lever_pull": 2.2,
     "body_fall": 1.4, "landing": 0.9,
     "doorbell": 3.0, "scissors_cut": 1.6, "tape_pull": 1.4, "light_switch": 0.5, "book_close": 0.8,
+    "branch_snap": 0.9, "rock_fall": 2.5,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
     "thunder": 3.0, "explosion": 1.8, "wave_crash": 3.0, "wind_gust": 2.5, "church_bell": 3.0, "riser": None,
     "swell": None, "fireworks": 3.0, "glass_break": 1.0, "metal_clang": 1.0, "sub_drop": 0.8, "impact": 0.6,
     "door_slam": 0.7, "splash": 0.8, "car_horn": 1.0, "coin_drop": 1.0, "cork_pop": 0.6,
+    "branch_snap": 0.5, "rock_fall": 2.0,
 }
 # Long, continuous sources that layer under the rest instead of queueing.
 CONTINUOUS = {
@@ -226,6 +252,8 @@ CONTINUOUS = {
     "vacuum_cleaner", "washing_machine", "brushing_teeth",
     "plastic_bag_rustle", "phone_vibrate",
     "dripping_tap", "tap_running", "boiling_water", "rain_on_window", "rain_on_umbrella", "bath_filling", "shower",
+    "footsteps_gravel", "footsteps_snow", "footsteps_wood", "footsteps_leaves", "footsteps_metal", "footsteps_water",
+    "fire_crackle",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -316,6 +344,8 @@ HOME = {
     "book_close": "room_cold",
     "dripping_tap": "room_cold", "tap_running": "room_cold", "boiling_water": "room_cold", "rain_on_window": "rain",
     "rain_on_umbrella": "rain", "bath_filling": "room_cold", "shower": "room_cold",
+    "footsteps_leaves": "forest", "footsteps_snow": "wind", "footsteps_water": "rain", "footsteps_gravel": "forest",
+    "branch_snap": "forest", "rock_fall": "wind", "fire_crackle": "night",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -678,6 +708,14 @@ _AFFINITY["city_hum"] = _AFFINITY["city_hum"] + ["helicopter", "airplane", "trai
 _AFFINITY["forest"] = _AFFINITY["forest"] + ["chainsaw", "insects_buzz", "airplane"]
 _AFFINITY["wind"] = _AFFINITY["wind"] + ["airplane", "helicopter"]
 _AFFINITY["room_cold"] = _AFFINITY["room_cold"] + ["hand_saw", "insects_buzz"]
+# The surfaces kit: footsteps on named ground, branches, rocks, a crackling fire.
+for _tex, _rs in {"forest": ["footsteps_leaves", "footsteps_gravel", "branch_snap"],
+                  "night": ["fire_crackle", "branch_snap", "footsteps_leaves"],
+                  "wind": ["footsteps_snow", "rock_fall", "branch_snap"],
+                  "rain": ["footsteps_water"], "stream": ["footsteps_water", "footsteps_gravel"],
+                  "room_cold": ["footsteps_wood"], "drone": ["footsteps_metal", "rock_fall"],
+                  "sci_fi": ["footsteps_metal"], "ocean": ["footsteps_water"]}.items():
+    _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
 TEXTURES_ALL = list(TEXTURE_PLACES)
 
 

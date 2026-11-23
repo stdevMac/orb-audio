@@ -101,6 +101,15 @@ EVENT_ROLES = (
     "chainsaw",
     "hand_saw",
     "insects_buzz",
+    "footsteps_gravel",
+    "footsteps_snow",
+    "footsteps_wood",
+    "footsteps_leaves",
+    "footsteps_metal",
+    "footsteps_water",
+    "branch_snap",
+    "rock_fall",
+    "fire_crackle",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

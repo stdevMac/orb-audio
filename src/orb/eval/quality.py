@@ -155,6 +155,15 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "chainsaw": (4.0, "chainsaw", ["Chainsaw"], "a chainsaw"),
     "hand_saw": (4.0, "hand_saw", ["Sawing"], "a hand saw cutting wood"),
     "insects_buzz": (4.0, "insects", ["Insect", "Fly, housefly", "Bee, wasp, etc.", "Buzz"], "a buzzing fly"),
+    "footsteps_gravel": (3.0, "footsteps", ["Walk, footsteps", "Crunch"], "footsteps on gravel"),
+    "footsteps_snow": (3.0, "footsteps", ["Walk, footsteps", "Crunch"], "footsteps crunching in snow"),
+    "footsteps_wood": (3.0, "footsteps", ["Walk, footsteps", "Wood"], "footsteps on a wooden floor"),
+    "footsteps_leaves": (3.0, "footsteps", ["Walk, footsteps", "Rustle", "Crackle"], "footsteps on dry leaves"),
+    "footsteps_metal": (3.0, "footsteps", ["Walk, footsteps", "Clang"], "footsteps on a metal grate"),
+    "footsteps_water": (3.0, "footsteps", ["Walk, footsteps", "Splash, splatter"], "footsteps splashing through puddles"),
+    "branch_snap": (1.0, None, ["Crack", "Wood", "Snap"], "a branch snapping"),
+    "rock_fall": (3.0, None, ["Rumble", "Thump, thud", "Clatter"], "rocks falling"),
+    "fire_crackle": (5.0, "crackling_fire", ["Crackle", "Fire"], "a crackling fire"),
 }
 
 
