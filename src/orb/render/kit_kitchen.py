@@ -656,7 +656,7 @@ def _bottle_open_fizz(ev, sr, rng, crng, p, seed):
         pry = _object(exc, sr, np.array((2600.0, 4100.0, 6300.0)) * crng.uniform(0.9, 1.1, 3), (0.02, 0.015, 0.01), (1.0, 0.8, 0.5))
         t_gas = 0.0 + crng.uniform(0.04, 0.08)
         mono += 0.6 * _norm(pry)
-        bursts = [(t_gas, 1.0, crng.uniform(0.05, 0.1))]
+        bursts = [(t_gas, 1.0, crng.uniform(0.12, 0.22))]
         # the cap lands on the worktop and rings
         t_cap = t_gas + crng.uniform(0.3, 0.5)
         bt = _bounce_times(t_cap, crng.uniform(0.05, 0.09), 0.55, 5, crng)
@@ -672,7 +672,7 @@ def _bottle_open_fizz(ev, sr, rng, crng, p, seed):
                        (0.015, 0.01, 0.007), (1.0, 0.7, 0.4))
         mono += 0.4 * _norm(crink) + 0.3 * _norm(give)
         t_gas = span * crng.uniform(0.6, 0.9)
-        bursts = [(t_gas, 1.0, crng.uniform(0.08, 0.15))]
+        bursts = [(t_gas, 1.0, crng.uniform(0.12, 0.2))]
     # the gas: a bright jet, loudest at once, darker as the pressure falls
     gas = np.zeros(n)
     for tg, g, tau in bursts:
