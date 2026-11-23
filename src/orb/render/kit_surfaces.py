@@ -270,21 +270,48 @@ def _footsteps_gravel(ev, sr, rng, crng, p, seed):
 # -- footsteps in snow ----------------------------------------------------------
 
 
+def _crunch(rng: np.random.Generator, crng: np.random.Generator, n: int, sr: int, load: np.ndarray, dens: float,
+            lo: float, hi: float, glen: tuple[float, float], cap: float = 4.0) -> np.ndarray:
+    """A compaction crunch: Poisson grains of band noise (each a broken bond
+    or a leaf blade giving way, `glen` s long, raised-cosine windowed so none
+    is a click), their rate following `load` (0..1) up to `dens` grains/s,
+    sizes heavy tailed but capped at `cap` x the median."""
+    t = _times(crng, dens * load, sr)
+    if len(t) == 0:
+        return np.zeros(n)
+    amp = np.minimum(crng.pareto(2.0, len(t)) + 0.5, cap) * np.interp(t, np.arange(n) / sr, load)
+    env = np.zeros(n)
+    lens = np.exp(np.linspace(np.log(glen[0]), np.log(glen[1]), 4))
+    pick = crng.integers(0, 4, len(t))
+    for i, ln in enumerate(lens):
+        sel = pick == i
+        if not sel.any():
+            continue
+        k = max(8, int(ln * sr))
+        w = np.sin(np.pi * (np.arange(k) + 0.5) / k) ** 2
+        imp = np.zeros(n)
+        idx = (t[sel] * sr).astype(int)
+        ok = idx < n
+        np.add.at(imp, idx[ok], amp[sel][ok])
+        env += _fftconv(imp, w, n)
+    return bandlimit(rng.standard_normal(n), sr, lo, hi, order=2) * env
+
+
 def _footsteps_snow(ev, sr, rng, crng, p, seed):
     """Walking in snow. The crunch is compaction: as the foot sinks, bonds
     between ice grains break and the pack collapses in small avalanches, a
-    bursty crackle (the bursts come 30-80 times a second, a stick-slip) that
-    lasts as long as the foot keeps sinking, 0.15-0.3 s. Cold packed snow
-    squeaks: the crystals rub, so the bursts have a pitch-like band near 1-2
-    kHz. Fresh powder is soft: fewer, duller breaks and more of the low
-    "whump" of air pushed out of the pack. No heel click: the snow swallows
-    it."""
+    dense, bursty crunch (hundreds of tiny failures a second, gated by a
+    stick-slip at 30-80 Hz) that lasts as long as the foot keeps sinking,
+    0.15-0.3 s. In ESC-50 snow-like steps sit at 250 Hz - 2 kHz (centroid
+    ~1 kHz). Cold packed snow squeaks: the crystals rub, so the crunch has a
+    pitch-like band near 1-2 kHz. Fresh powder is soft: a duller, sparser
+    crunch and more of the low "whump" of air pushed out of the pack. No heel
+    click: the snow swallows it."""
     n = _n(ev, sr)
     dur = n / sr
     powder = seed % 2 == 1
     pace = (seed // 2) % 3
     steps = _gait(dur, crng, pace)
-    t = np.arange(n) / sr
     load = np.zeros(n)
     whump_e = np.zeros(n)
     for tm, roll, a, _ in steps:
@@ -293,42 +320,25 @@ def _footsteps_snow(ev, sr, rng, crng, p, seed):
         k0, k1 = int(tm * sr), min(n, int((tm + sink + roll) * sr))
         if k1 > k0:
             u = np.linspace(0.0, 1.0, k1 - k0)
-            seg = np.minimum(1.0, u / 0.08) * (1.0 - 0.55 * u) * a
+            seg = np.minimum(1.0, u / 0.06) * (1.0 - 0.5 * u) * a
             load[k0:k1] = np.maximum(load[k0:k1], seg)
         _put(load, sr, tm + roll + sink, 0.002, 0.03, 0.12, 0.3 * a)
-        _put(whump_e, sr, tm, 0.004, 0.06, 0.3, a)
-    # stick-slip bursts: a pulse train at a wandering 30-80 Hz, randomly gated
-    burst_rate = (55.0 if not powder else 35.0) + 25.0 * _smooth(crng, n, sr, 6.0)
-    ph = np.cumsum(burst_rate) / sr
-    idx = np.nonzero(np.diff(np.floor(ph)) > 0)[0]
-    keep = crng.random(len(idx)) < (0.75 if not powder else 0.55)
-    idx = idx[keep]
-    bt = idx / sr
-    bamp = load[idx] * np.minimum(crng.pareto(2.0, len(idx)) + 0.4, 6.0)
-    ok = bamp > 1e-3
-    bt, bamp = bt[ok], bamp[ok]
-    # each burst is a few broken bonds within 1-6 ms
-    gt = np.concatenate([bt + crng.uniform(0.0, 0.006, len(bt)) for _ in range(4)]) if len(bt) else np.zeros(0)
-    ga = np.concatenate([bamp * crng.uniform(0.2, 1.0, len(bt)) for _ in range(4)]) if len(bt) else np.zeros(0)
-    # the step itself opens with a break on its first sample
-    gt = np.concatenate([gt, [s[0] for s in steps]])
-    ga = np.concatenate([ga, [0.8 * s[2] for s in steps]])
-    lo, hi = ((450.0, 4000.0), (350.0, 3000.0))[powder]
-    crackle = _cloud(rng, n, sr, gt, ga, lo, hi, (0.004, 0.003)[powder], bins=24, t60_slope=0.4)
-    edges = _band(_impulses(rng, n, sr, gt, ga), sr, lo, hi + 2000.0)
+        _put(whump_e, sr, tm, 0.002, 0.05, 0.3, a)
+    # stick-slip: the pack fails in bursts at a wandering 30-80 Hz
+    burst = (55.0 if not powder else 40.0) + 20.0 * _smooth(crng, n, sr, 6.0)
+    gate = 0.35 + 0.65 * (0.5 + 0.5 * np.cos(TAU * np.cumsum(burst) / sr)) ** 3
+    load = load * gate
+    load = load / max(load.max(), 1e-9)
+    lo, hi = ((300.0, 2200.0), (250.0, 1700.0))[powder]
+    crunch = _crunch(rng, crng, n, sr, load, (900.0, 550.0)[powder], lo, hi, (0.002, 0.008))
+    fine = _crunch(rng, crng, n, sr, load, (400.0, 200.0)[powder], 1200.0, 4000.0, (0.0008, 0.003))
+    mix = _norm(crunch) + 0.2 * _norm(fine)
     if not powder:
-        # the squeak: the crackle through a 1-2 kHz resonance (crystals rubbing)
-        fs = crng.uniform(1100.0, 1700.0)
-        L = int(0.02 * sr)
-        tt = np.arange(L) / sr
-        ir = np.exp(-tt / 0.003) * np.sin(TAU * fs * tt) + 0.5 * np.exp(-tt / 0.002) * np.sin(TAU * 2.03 * fs * tt)
-        squeak = _fftconv(_impulses(rng, n, sr, gt, ga), ir, n)
-    else:
-        squeak = np.zeros(n)
+        # the squeak: the crunch through a 1-2 kHz resonance (crystals rubbing)
+        fs = crng.uniform(900.0, 1400.0)
+        mix = mix + 0.4 * _norm(bandlimit(crunch, sr, fs / 1.12, fs * 1.12, order=2))
     whump = _band(rng.standard_normal(n) * whump_e, sr, 50.0, (300.0, 220.0)[powder])
-    mix = (_norm(crackle) + 0.4 * _norm(edges) + (0.35 * _norm(squeak) if not powder else 0.0)
-           + (0.12, 0.2)[powder] * _norm(whump))
-    del t
+    mix = mix + (0.15, 0.25)[powder] * _norm(whump)
     p["reverb"], p["reverb_decay"] = 0.04, 0.4  # snow absorbs: an outdoor, dead space
     return _space(mix, sr, crng, 0.01, 0.03, 0.04), _space(mix, sr, crng, 0.01, 0.03, 0.04)
 
@@ -338,35 +348,32 @@ def _footsteps_snow(ev, sr, rng, crng, p, seed):
 
 def _footsteps_leaves(ev, sr, rng, crng, p, seed):
     """Walking through dry leaves. Brittle leaf blades and stems break under
-    the sole: a crackle of very short, broadband snaps (paper-like, heavy
-    tailed), spread over the whole roll of the foot, while the leaves slide
-    over each other (a rustle, 0.5-6 kHz) and the earth below takes a soft
-    thud. On push-off the toe kicks leaves (a short swish and a few snaps).
-    A forest floor has fewer leaves and the odd twig snapping."""
+    the sole: a dense, crisp crunch of very short broadband failures (paper-
+    like, 1-9 kHz, each well under a few ms) spread over the whole roll of
+    the foot, while the leaves slide over each other (a rustle, 0.5-6 kHz)
+    and the earth below takes a soft thud. On push-off the toe kicks leaves
+    (a short swish and a little more crunch). A forest floor has fewer
+    leaves and the odd twig snapping."""
     n = _n(ev, sr)
     dur = n / sr
     twigs = seed % 2 == 1
     pace = (seed // 2) % 3
     steps = _gait(dur, crng, pace)
-    rate = np.zeros(n)
+    load = np.zeros(n)
     rust = np.zeros(n)
     for tm, roll, a, _ in steps:
-        _put(rate, sr, tm, 0.002, 0.07, 0.35, a)
-        _put(rate, sr, tm + roll, 0.004, 0.06, 0.3, 0.6 * a)
-        _put(rust, sr, tm, 0.008, 0.1, 0.45, a)
+        _put(load, sr, tm, 0.002, 0.08, 0.35, a)
+        _put(load, sr, tm + roll, 0.004, 0.07, 0.3, 0.7 * a)
+        _put(rust, sr, tm, 0.004, 0.12, 0.5, a)
         po = tm + roll + crng.uniform(0.15, 0.24) * (0.6 if pace == 2 else 1.0)
-        _put(rate, sr, po, 0.015, 0.05, 0.2, 0.35 * a)
-        _put(rust, sr, po - 0.02, 0.04, 0.07, 0.25, 0.6 * a)
-    rmax = max(rate.max(), 1e-9)
-    tt = _times(crng, (1500.0, 800.0)[twigs] * rate / rmax, sr)
-    amps = np.minimum(crng.pareto(1.6, len(tt)) + 0.2, 20.0) * np.interp(tt, np.arange(n) / sr, rate / rmax)
-    tt = np.concatenate([tt, [s[0] for s in steps]])
-    amps = np.concatenate([amps, [1.5 * s[2] for s in steps]])
-    snaps = _cloud(rng, n, sr, tt, amps, 800.0, 6500.0, 0.003, bins=24, t60_slope=0.3)
-    edges = _band(_impulses(rng, n, sr, tt, amps), sr, 800.0, 8000.0)
+        _put(load, sr, po, 0.015, 0.05, 0.2, 0.35 * a)
+        _put(rust, sr, po - 0.02, 0.04, 0.08, 0.3, 0.7 * a)
+    load = load / max(load.max(), 1e-9)
+    crisp = _crunch(rng, crng, n, sr, load, (1400.0, 800.0)[twigs], 1000.0, 6000.0, (0.0005, 0.0025), cap=6.0)
+    body = _crunch(rng, crng, n, sr, load, (500.0, 300.0)[twigs], 500.0, 2500.0, (0.002, 0.006))
     rustle = _noise(rng, n, sr, 600.0, 6000.0) * rust * (0.5 + 0.5 * _smooth(crng, n, sr, 25.0))
     thud = _thud(rng, n, sr, steps, 0.03, 220.0, ball=0.4)
-    mix = _norm(snaps) + 0.5 * _norm(edges) + 0.45 * _norm(rustle) + 0.35 * _norm(thud)
+    mix = 0.8 * _norm(crisp) + 0.8 * _norm(body) + 0.35 * _norm(rustle) + 0.35 * _norm(thud)
     if twigs:
         # now and then a twig under the heel: a short wooden crack with modes
         tw = np.zeros(n)
@@ -380,9 +387,10 @@ def _footsteps_leaves(ev, sr, rng, crng, p, seed):
                 for j in range(crng.integers(2, 6)):
                     exc += crng.uniform(0.2, 0.6) * _burst(rng, n, k + int(crng.uniform(0.002, 0.03) * sr),
                                                           int(0.001 * sr), 0.0003, sr, rise=0.0002)
-                tw += a * _fftconv(exc, _modes_ir(fr, (0.05, 0.035, 0.02, 0.012), (1.0, 0.6, 0.4, 0.25), sr, n), n)
+                t60 = np.array((0.05, 0.035, 0.02, 0.012)) * np.minimum(1.0, (2500.0 / fr) ** 2)
+                tw += a * _fftconv(exc, _modes_ir(fr, t60, (1.0, 0.6, 0.4, 0.25), sr, n), n)
         if np.abs(tw).max() > 0:
-            mix = mix + 0.8 * _norm(tw)
+            mix = mix + 0.6 * _norm(tw)
     p["reverb"], p["reverb_decay"] = 0.06, 0.5
     return _space(mix, sr, crng, 0.01, 0.04, 0.06), _space(mix, sr, crng, 0.01, 0.04, 0.06)
 
@@ -749,7 +757,11 @@ def _fire_crackle(ev, sr, rng, crng, p, seed):
     bursts (one pocket opens a run of others), and big pops spit a little
     hiss of gas. Under it the flames' turbulence roars: low (most energy
     below 300 Hz), flickering a few times a second. A fireplace is smaller and
-    in a room; a bonfire roars more; dying embers pop now and then."""
+    in a room; a bonfire roars more; dying embers pop now and then.
+    Measured on the 40 ESC-50 crackling_fire clips: a third of the energy is
+    below 125 Hz (the roar), the crackle sits at 2-16 kHz, and there is
+    almost nothing at 250 Hz - 2 kHz; about 4 onsets a second. Unlike the
+    `fire` bed (a steady texture), this is an event with its own pops."""
     n = _n(ev, sr)
     dur = n / sr
     kind = seed % 4
