@@ -42,7 +42,8 @@ _UNKNOWN: list[tuple[str, str, str]] = [
     ("duck or goose", r"ducks?|geese|goose|quack(?:s|ing)?|honk(?:s|ing)?\s+geese", "bird calls"),
     ("parrot", r"parrots?", "bird calls"),
     ("hummingbird", r"hummingbirds?(?:\s+wings?)?", "soft fluttering whooshes"),
-    ("insect buzz", r"bees?|wasps?|mosquito(?:e?s)?|(?:house)?fl(?:y|ies)\s+buzzing|buzzing\s+(?:bee|fl(?:y|ie)|insect)s?", ""),
+    # flies, bees and wasps buzz (insects_buzz); a mosquito's thin whine is not modelled
+    ("mosquito", r"mosquito(?:e?s)?", ""),
     ("whale or dolphin", r"whales?|dolphins?", ""),
     ("snake", r"snakes?|hiss(?:es|ing)?\s+snakes?|rattlesnakes?", ""),
     # people: ORB makes no voices
@@ -60,10 +61,8 @@ _UNKNOWN: list[tuple[str, str, str]] = [
               r"pianos?|guitars?|violins?|cellos?|trumpets?|saxophones?|flutes?|drums?(?:\s+beat)?|drum\s*kit|"
               r"strum(?:s|ming)?|orchestras?|soundtrack|jingle\s+tune", ""),
     # machines ORB has no model for
-    ("helicopter", r"helicopters?|choppers?", "engine rumble"),
-    ("airplane", r"(?:air)?planes?|jets?|aircraft|airliners?", "engine rumble"),
-    ("train", r"trains?|railway|locomotives?", "engine rumble"),
-    ("power tool", r"chainsaws?|drills?|power\s+tools?|lawn\s*mowers?|leaf\s+blowers?", "engine"),
+    # (helicopter, airplane, train, chainsaw: kit_machines makes them since v2)
+    ("power tool", r"drills?|power\s+tools?|lawn\s*mowers?|leaf\s+blowers?", "engine"),
 ]
 
 # Words a noun may carry in front ("a big dog", "two dogs", "distant cows").

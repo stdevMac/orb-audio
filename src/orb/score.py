@@ -94,6 +94,13 @@ EVENT_ROLES = (
     "rain_on_umbrella",
     "bath_filling",
     "shower",
+    # machines (v2 wave, render/kit_machines.py)
+    "helicopter",
+    "airplane",
+    "train",
+    "chainsaw",
+    "hand_saw",
+    "insects_buzz",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

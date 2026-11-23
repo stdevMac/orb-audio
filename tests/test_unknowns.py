@@ -15,7 +15,7 @@ from orb.unknowns import UnsupportedPrompt, find_unknowns
     ("a man shouting then a door slams", "a door slams", "scream or shout", ""),
     ("stadium crowd chanting, then fireworks", "stadium then fireworks", "crowd voices", ""),
     ("a voice saying hello then a chime", "a chime", "voice", ""),
-    ("helicopter passing overhead", "engine rumble overhead", "helicopter", "engine rumble"),
+    ("a lawn mower in the yard", "engine in the yard", "power tool", "engine"),
 ])
 def test_unknown_is_named_and_swapped(prompt, rewritten, label, closest):
     text, notes = find_unknowns(prompt)
@@ -31,6 +31,8 @@ def test_unknown_is_named_and_swapped(prompt, rewritten, label, closest):
     "heels clicking on a wood floor", "thunder rumbling in the evening", "footsteps then a knock",
     "a knock on the door, a coin drops, glass shatters", "ui click, chime, pop",
     "hooves on cobblestones", "hoofbeats in the distance",
+    "helicopter passing overhead", "a plane flies over", "a train goes by", "a chainsaw cutting a log",
+    "a fly buzzing around the room", "bees buzzing in the garden",
 ])
 def test_supported_prompts_are_untouched(prompt):
     assert find_unknowns(prompt) == (prompt, [])

@@ -505,6 +505,33 @@ _MORE_PLACES = {
 for _t, _v in _MORE_PLACES.items():
     TEXTURE_PLACES[_t] = TEXTURE_PLACES[_t] + _v
 
+# Machines (v2 wave, render/kit_machines.py): names, sentence forms, where they
+# live and their mood. Kept in one block so the other kits' blocks merge cleanly.
+_MACHINE_PHRASES = {
+    "helicopter": ["helicopter|helicopters", "chopper|choppers", "helicopter flying over", "helicopter hovering",
+                   "police helicopter", "rescue helicopter", "helicopter rotor blades", "news chopper overhead",
+                   "a helicopter flies over", "a chopper hovers above", "the helicopter lands"],
+    "airplane": ["airplane|airplanes", "plane|planes", "jet|jets", "aircraft", "airliner", "plane flying overhead",
+                 "jet flyover", "propeller plane", "small prop plane", "inside an airplane cabin",
+                 "a plane flies over", "a jet roars overhead", "a plane takes off"],
+    "train": ["train|trains", "passing train", "freight train", "train on the tracks", "railway",
+              "train passing by", "subway train", "clattering train", "inside a train carriage",
+              "a train goes by", "a train rumbles past", "the train clatters along the tracks"],
+    "chainsaw": ["chainsaw|chainsaws", "chain saw", "chainsaw revving", "chainsaw cutting wood",
+                 "lumberjack chainsaw", "chainsaw cutting a log", "a chainsaw starts up", "someone revs a chainsaw",
+                 "a chainsaw cuts through a log"],
+    "hand_saw": ["hand saw", "handsaw", "sawing wood", "wood sawing", "sawing a plank", "carpenter sawing",
+                 "hacksaw", "someone saws a board", "a carpenter saws through wood"],
+    "insects_buzz": ["buzzing fly", "fly buzzing", "flies buzzing", "bee buzzing", "bees buzzing", "bumblebee",
+                     "wasp", "insect buzzing", "buzzing insects", "a fly buzzes around",
+                     "a bee buzzes past", "a fly is trapped at the window"],
+}
+ROLE_PHRASES.update(_MACHINE_PHRASES)
+CONTINUOUS |= {"helicopter", "airplane", "train", "chainsaw", "hand_saw", "insects_buzz"}
+HOME.update({"helicopter": "city_hum", "airplane": "wind", "train": "city_hum", "chainsaw": "forest",
+             "hand_saw": "room_cold", "insects_buzz": "forest"})
+ROLE_MOOD.update({"helicopter": "tense", "airplane": "neutral", "chainsaw": "intense", "insects_buzz": "calm"})
+
 # -- the intent and the composer -------------------------------------------------
 
 
@@ -646,6 +673,11 @@ for _tex, _rs in {"room_cold": ["dripping_tap", "tap_running", "boiling_water", 
                   "rain": ["rain_on_window", "rain_on_umbrella"],
                   "drone": ["dripping_tap"], "city_hum": ["rain_on_umbrella"]}.items():
     _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
+_AFFINITY["traffic"] = _AFFINITY["traffic"] + ["helicopter", "train"]
+_AFFINITY["city_hum"] = _AFFINITY["city_hum"] + ["helicopter", "airplane", "train"]
+_AFFINITY["forest"] = _AFFINITY["forest"] + ["chainsaw", "insects_buzz", "airplane"]
+_AFFINITY["wind"] = _AFFINITY["wind"] + ["airplane", "helicopter"]
+_AFFINITY["room_cold"] = _AFFINITY["room_cold"] + ["hand_saw", "insects_buzz"]
 TEXTURES_ALL = list(TEXTURE_PLACES)
 
 
