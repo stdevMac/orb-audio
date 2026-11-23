@@ -129,6 +129,14 @@ ROLE_PHRASES: dict[str, list[str]] = {
                     "cathedral bells", "chapel bell", "bell ringing in the distance", "temple bell"],
     "fireworks": ["fireworks", "firework|fireworks", "fireworks exploding", "firecrackers", "fireworks show",
                   "new year fireworks", "rockets bursting", "crackling fireworks"],
+    "toilet_flush": ["toilet flush|toilet flushes", "flushing toilet", "toilet flushing", "a flush", "flushing the toilet",
+                     "loo flushing", "toilet being flushed", "bathroom toilet flush"],
+    "vacuum_cleaner": ["vacuum cleaner|vacuum cleaners", "vacuum", "hoover", "vacuuming", "hoovering",
+                       "vacuum cleaner running", "someone vacuuming", "handheld vacuum", "dustbuster"],
+    "washing_machine": ["washing machine|washing machines", "washer", "laundry machine", "washing machine spinning",
+                        "spin cycle", "washing machine running", "front loader", "laundry tumbling"],
+    "brushing_teeth": ["brushing teeth", "toothbrush|toothbrushes", "teeth brushing", "brushing my teeth",
+                       "electric toothbrush", "someone brushing their teeth", "scrubbing teeth"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -157,6 +165,7 @@ HOLD = {
 CONTINUOUS = {
     "footsteps", "bird_chirp", "crickets", "keyboard_typing", "clock_tick", "phone_ring", "heartbeat", "applause",
     "pouring_water", "paper_rustle", "engine", "siren", "clock_alarm", "fireworks",
+    "vacuum_cleaner", "washing_machine", "brushing_teeth",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -240,6 +249,8 @@ HOME = {
     "engine": "traffic", "church_bell": "city_hum", "fireworks": "city_hum", "applause": "room_cold",
     "keyboard_typing": "room_cold", "phone_ring": "room_cold", "water_drop": "drone", "explosion": "drone",
     "sword_clash": "wind", "gunshot": "drone",
+    "toilet_flush": "room_cold", "vacuum_cleaner": "room_cold", "washing_machine": "room_cold",
+    "brushing_teeth": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -395,6 +406,10 @@ _VERB_FORMS = {
     "engine": ["an engine starts", "a car speeds by", "a car pulls away", "an engine roars", "a car zooms off"],
     "church_bell": ["a church bell rings", "the bells toll", "the bell tower chimes"],
     "fireworks": ["fireworks go off", "fireworks light up the sky", "rockets burst overhead"],
+    "toilet_flush": ["someone flushes the toilet", "the toilet flushes", "a toilet is flushed"],
+    "vacuum_cleaner": ["someone vacuums the carpet", "the vacuum cleaner starts", "someone hoovers the floor"],
+    "washing_machine": ["the washing machine spins", "the laundry tumbles", "the washer runs"],
+    "brushing_teeth": ["someone brushes their teeth", "he brushes his teeth", "she brushes her teeth"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -539,7 +554,8 @@ _AFFINITY = {
     "city_hum": ["footsteps", "church_bell", "car_horn", "siren", "applause", "coin_drop", "camera_shutter", "fireworks"],
     "room_cold": ["door_slam", "knock", "footsteps", "glass_break", "phone_ring", "keyboard_typing", "mouse_click",
                   "clock_tick", "paper_rustle", "pouring_water", "can_opening", "cork_pop", "metal_clang",
-                  "clock_alarm", "heartbeat", "applause", "coin_drop", "camera_shutter", "punch"],
+                  "clock_alarm", "heartbeat", "applause", "coin_drop", "camera_shutter", "punch",
+                  "toilet_flush", "vacuum_cleaner", "washing_machine", "brushing_teeth"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],
     "fire": ["wood_creak", "footsteps", "owl", "crickets", "explosion", "sword_clash"],

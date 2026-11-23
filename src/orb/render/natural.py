@@ -2823,3 +2823,13 @@ FNS = {
 }
 
 assert set(FNS) == set(ROLES) == set(VARIANTS) == set(PARAMS)
+
+# Household sounds (v0.2) live in their own module and are appended here, so
+# the role order (and every seed) of the roles above is unchanged.
+from . import kit_household as _kh  # noqa: E402
+
+ROLES = ROLES + _kh.ROLES
+VARIANTS.update(_kh.VARIANTS)
+PARAMS.update(_kh.PARAMS)
+TONAL = TONAL + _kh.TONAL
+FNS.update(_kh.FNS)

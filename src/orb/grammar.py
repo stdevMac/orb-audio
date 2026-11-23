@@ -106,6 +106,10 @@ EVENT_STYLE = {
     "engine": ("low, rumbling", 0.00, -12.0, 4.00),
     "church_bell": ("deep, tolling", 0.00, -10.0, 6.00),
     "fireworks": ("booming, crackling", 0.30, -10.0, 4.00),
+    "toilet_flush": ("rushing, gurgling", 0.05, -12.0, 4.00),
+    "vacuum_cleaner": ("whining, roaring", 0.00, -14.0, 4.00),
+    "washing_machine": ("tumbling, humming", 0.00, -14.0, 4.00),
+    "brushing_teeth": ("scrubbing, foamy", 0.00, -14.0, 3.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the

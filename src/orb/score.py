@@ -62,6 +62,11 @@ EVENT_ROLES = (
     "engine",
     "church_bell",
     "fireworks",
+    # household (v0.2): kit_household
+    "toilet_flush",
+    "vacuum_cleaner",
+    "washing_machine",
+    "brushing_teeth",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
