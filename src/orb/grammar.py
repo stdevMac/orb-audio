@@ -121,6 +121,13 @@ EVENT_STYLE = {
     "lever_pull": ("heavy, mechanical", 0.00, -10.0, 2.00),
     "body_fall": ("heavy, thudding", 0.00, -9.0, 1.20),
     "landing": ("heavy, thudding", 0.00, -10.0, 0.80),
+    "doorbell": ("chiming, ding-dong", 0.00, -12.0, 3.00),
+    "scissors_cut": ("snipping, crisp", 0.10, -14.0, 1.50),
+    "tape_pull": ("screeching, sticky", 0.20, -14.0, 1.20),
+    "plastic_bag_rustle": ("crinkling, crackling", 0.00, -14.0, 2.50),
+    "phone_vibrate": ("buzzing, rattling", 0.00, -14.0, 3.00),
+    "light_switch": ("clicking, sharp", 0.00, -14.0, 0.40),
+    "book_close": ("thudding, papery", 0.15, -12.0, 0.60),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the

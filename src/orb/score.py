@@ -78,6 +78,14 @@ EVENT_ROLES = (
     "lever_pull",
     "body_fall",
     "landing",
+    # home (v0.2): kit_home
+    "doorbell",
+    "scissors_cut",
+    "tape_pull",
+    "plastic_bag_rustle",
+    "phone_vibrate",
+    "light_switch",
+    "book_close",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

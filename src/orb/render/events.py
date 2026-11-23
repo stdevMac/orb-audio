@@ -32,9 +32,11 @@ from .natural import PARAMS as NATURAL_PARAMS
 from .natural import ROLES as NATURAL_ROLES
 from .kit_game import PARAMS as KIT_GAME_PARAMS
 from .kit_game import ROLES as KIT_GAME_ROLES
+from .kit_home import PARAMS as KIT_HOME_PARAMS
+from .kit_home import ROLES as KIT_HOME_ROLES
 
 # Every role with its own stereo physical model (rendered by `render_foley`).
-FOLEY_ROLES = _FOLEY_ROLES + NATURAL_ROLES + KIT_GAME_ROLES
+FOLEY_ROLES = _FOLEY_ROLES + NATURAL_ROLES + KIT_GAME_ROLES + KIT_HOME_ROLES
 
 # Upper limit for every noise attack. Raw white-noise bursts sprayed energy
 # to 24 kHz; above ~12 kHz they only add fizz, not snap. Impact and glitch use
@@ -60,6 +62,7 @@ ROLE_PARAMS: dict[str, dict[str, float]] = {
     # everyday, nature and action roles (v0.3): rendered by `natural.py`
     **NATURAL_PARAMS,
     **KIT_GAME_PARAMS,
+    **KIT_HOME_PARAMS,
 }
 
 
