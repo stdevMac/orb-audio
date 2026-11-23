@@ -55,9 +55,11 @@ from .grammar import (
 from .render.events import ROLE_PARAMS as _ROLE_PARAMS
 from .render.foley import VARIANTS as _FOLEY_VARIANTS
 from .render.natural import VARIANTS as _NATURAL_VARIANTS
+from .render.kit_kitchen import VARIANTS as _KITCHEN_VARIANTS
 from .score import AMBIENCE_TEXTURES, EVENT_ROLES, TEXTURES
 
 FOLEY_VARIANTS = {**_FOLEY_VARIANTS, **_NATURAL_VARIANTS}
+FOLEY_VARIANTS.update(_KITCHEN_VARIANTS)
 
 SAMPLE_RATE = 48000
 

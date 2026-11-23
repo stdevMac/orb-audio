@@ -57,6 +57,10 @@ TONAL_ROLES = frozenset(
         "sword_draw",
         "doorbell",
         "phone_vibrate",
+        "microwave_beep",
+        "cutlery_clink",
+        "cup_set_down",
+        "cabinet_close",
     }
 )
 
@@ -147,6 +151,13 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "rain_on_umbrella": (5.0, "rain", ["Rain", "Raindrop", "Rain on surface"], "rain on an umbrella"),
     "bath_filling": (5.0, None, ["Bathtub (filling or washing)", "Water tap, faucet"], "a bath filling with water"),
     "shower": (5.0, None, ["Water tap, faucet", "Bathtub (filling or washing)", "Spray"], "a shower running"),
+    "frying_sizzle": (4.0, None, ["Frying (food)", "Sizzle"], "food sizzling in a frying pan"),
+    "cutlery_clink": (3.0, None, ["Cutlery, silverware", "Chink, clink"], "cutlery clinking on a plate"),
+    "chopping": (3.0, None, ["Chopping (food)"], "chopping vegetables on a cutting board"),
+    "microwave_beep": (3.0, None, ["Microwave oven", "Beep, bleep"], "a microwave oven beeping"),
+    "cup_set_down": (1.0, None, ["Dishes, pots, and pans", "Knock"], "a mug set down on a table"),
+    "cabinet_close": (1.5, None, ["Cupboard open or close", "Door"], "a kitchen cupboard door closing"),
+    "bottle_open_fizz": (3.0, None, ["Hiss", "Liquid"], "a fizzy drink bottle being opened"),
 }
 
 

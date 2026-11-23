@@ -135,6 +135,13 @@ EVENT_STYLE = {
     "rain_on_umbrella": ("pattering, close", 0.00, -14.0, 5.00),
     "bath_filling": ("roaring, bubbly", 0.00, -14.0, 5.00),
     "shower": ("hissing spray, tiled", 0.00, -14.0, 5.00),
+    "frying_sizzle": ("sizzling, spitting", 0.00, -14.0, 4.00),
+    "cutlery_clink": ("clinking, metallic", 0.00, -12.0, 3.00),
+    "chopping": ("knocking, crisp", 0.00, -12.0, 3.00),
+    "microwave_beep": ("beeping, humming", 0.00, -14.0, 3.00),
+    "cup_set_down": ("knocking, ceramic", 0.00, -10.0, 1.00),
+    "cabinet_close": ("thudding, wooden", 0.00, -10.0, 1.50),
+    "bottle_open_fizz": ("hissing, fizzing", 0.00, -12.0, 3.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
