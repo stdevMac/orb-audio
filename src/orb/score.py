@@ -247,6 +247,9 @@ class Event:
     gain_db: float = -6.0
     pan: float = 0.0
     seed: int = 0
+    # Metres from the listener in the cue's space (`orb.render.space`).
+    # None = the space's default distance.
+    distance: float | None = None
 
     def __post_init__(self) -> None:
         _check(self.role in EVENT_ROLES, f"unknown event role {self.role!r}")
@@ -276,6 +279,9 @@ class Score:
     music: list[MusicTrack] = field(default_factory=list)
     textures: list[Texture] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
+    # The acoustic space every event sounds in (`orb.render.space`); "none"
+    # is the dry render.
+    space: str = "none"
 
     def __post_init__(self) -> None:
         _check(self.duration > 0, "duration must be > 0")

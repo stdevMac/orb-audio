@@ -42,12 +42,15 @@ from .grammar import (
     BED_CHOICES,
     BED_DB_RANGE,
     DEFAULT_BED_DB,
+    DISTANCE_RANGE,
     EVENT_PARAMS,
     EVENT_STYLE,
     MAX_EVENTS,
     MOODS,
     NO_BED,
+    NO_SPACE,
     PAN_LABELS,
+    SPACE_CHOICES,
     Spec,
     SpecEvent,
     event_param_errors,
@@ -81,8 +84,8 @@ MIN_GAIN_DB = -60.0
 MAX_GAIN_DB = 0.0
 MAX_VARIANTS = 32
 
-_SPEC_KEYS = {"duration", "texture", "mood", "events", "bed_db"}
-_EVENT_KEYS = {"role", "t", "dur", "gain_db", "pan", "seed", "params"}
+_SPEC_KEYS = {"duration", "texture", "mood", "events", "bed_db", "space"}
+_EVENT_KEYS = {"role", "t", "dur", "gain_db", "pan", "seed", "params", "distance"}
 
 
 class OrbToolError(ValueError):
@@ -132,6 +135,17 @@ EVENT_SCHEMA: dict[str, Any] = {
                 "caption cannot express params."
             ),
         },
+        "distance": {
+            "type": "number",
+            "minimum": DISTANCE_RANGE[0],
+            "maximum": DISTANCE_RANGE[1],
+            "description": (
+                "Metres from the listener, in the Spec's space. The direct sound falls 6 dB per doubling and "
+                "loses highs to the air, while the room's reverberation stays: far sounds are quieter, duller "
+                "and wetter. Omit for the space's default distance (level unchanged). pan is the direction. "
+                "With space \"none\" a distance alone renders the source in a free field."
+            ),
+        },
     },
     "required": ["role", "t"],
     "additionalProperties": False,
@@ -169,6 +183,16 @@ SPEC_SCHEMA: dict[str, Any] = {
             ),
         },
         "mood": {"type": "string", "enum": list(MOODS), "description": "Overall energy and colour."},
+        "space": {
+            "type": "string",
+            "enum": list(SPACE_CHOICES),
+            "description": (
+                "The acoustic space every event sounds in: a physical room or outdoor model (early "
+                "reflections, reverberation time per octave band, air absorption), shared by the whole cue. "
+                "\"none\" (default) is the dry studio render. With a space the audio runs past `duration` "
+                "until the tail has rung out. \"next_room\" is heard through a wall."
+            ),
+        },
         "events": {"type": "array", "maxItems": MAX_EVENTS, "items": EVENT_SCHEMA},
     },
     "required": ["duration", "texture", "mood"],
@@ -363,6 +387,9 @@ def validate_spec(data: Any) -> dict[str, Any]:
     mood = data.get("mood")
     if mood not in MOODS:
         errors.append(f"mood: {mood!r} is not one of {list(MOODS)}")
+    space = data.get("space", NO_SPACE)
+    if space not in SPACE_CHOICES:
+        errors.append(f"space: {space!r} is not one of {list(SPACE_CHOICES)}")
 
     raw_events = data.get("events", [])
     if not isinstance(raw_events, list):
@@ -426,10 +453,16 @@ def validate_spec(data: Any) -> dict[str, Any]:
         if param_errors:
             errors.extend(f"{p}.{e}" for e in param_errors)
             continue
+        distance = ev.get("distance")
+        if distance is not None and (not _num(distance) or not (DISTANCE_RANGE[0] <= distance <= DISTANCE_RANGE[1])):
+            errors.append(f"{p}.distance: must be a number of metres in [{DISTANCE_RANGE[0]:g}, {DISTANCE_RANGE[1]:g}]")
+            continue
         event = {"role": role, "t": float(t), "dur": float(dur), "gain_db": float(gain), "pan": float(pan), "seed": seed}
         if params:
             event["params"] = {k: float(v) for k, v in params.items()}
             has_params = True
+        if distance is not None:
+            event["distance"] = float(distance)
         events.append(event)
 
     if texture == NO_BED and not raw_events:
@@ -452,6 +485,8 @@ def validate_spec(data: Any) -> dict[str, Any]:
     spec = {"duration": float(duration), "texture": texture, "mood": mood, "events": events}
     if bed_db is not None:
         spec["bed_db"] = float(bed_db)
+    if space != NO_SPACE:
+        spec["space"] = space
     return {"valid": True, "errors": [], "warnings": warnings, "spec": spec, "caption": spec_caption(spec)}
 
 
@@ -467,8 +502,10 @@ def spec_caption(spec: dict[str, Any]) -> str:
         spec["duration"],
         spec["texture"],
         spec["mood"],
-        [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"]) for e in spec["events"]],
+        [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"], distance=e.get("distance"))
+         for e in spec["events"]],
         spec.get("bed_db"),
+        spec.get("space", NO_SPACE),
     )
     return caption(score_from_spec(s, with_music=False))
 
@@ -760,12 +797,15 @@ def describe_grammar() -> dict[str, Any]:
             "A few roles take per-event params (roles.<role>.params): set params.f0 to put a bell, church bell, "
             "pop, click, impact or sub drop on a pitch, so a cue can follow the key of the music it sits over. "
             "Params are Spec-only: a caption cannot express them.",
+            "space puts the whole cue in one acoustic space and events[].distance (metres) places each event in "
+            "it; pan is the direction. The audio is then longer than duration (the tail rings out). In a caption: "
+            "', in the {space}' after the bed clause and ' {metres}m' after an event's seed.",
         ],
         "caption_grammar": (
             "{duration:.2f}-second {mood} cue, {texture} bed[, with {role} @{t:.2f} {dur:.2f}s "
-            "{gain:+.0f}dB {pan} #{seed:02x}, ...]  (role/texture underscores become spaces; "
+            "{gain:+.0f}dB {pan} #{seed:02x}[ {distance:g}m], ...]  (role/texture underscores become spaces; "
             "gain even dB in [-30, 0]; duration in 0.5 s steps). '{texture} bed' may be 'no bed': "
-            "such a caption is read exactly, without the planner."
+            "such a caption is read exactly, without the planner. ', in the {space}' may follow the bed clause."
         ),
         "pan_labels": {label: round(i / (len(PAN_LABELS) - 1) * 2 - 1, 2) for i, label in enumerate(PAN_LABELS)},
         "spec_schema": SPEC_SCHEMA,
