@@ -6,6 +6,8 @@ rendering of a 30 s cue.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
@@ -261,6 +263,22 @@ def align_peak(x: np.ndarray, sr: int, target_s: float) -> np.ndarray:
     return shift_clip(x, target - envelope_peak(x, sr))
 
 
+# Set while a cue renders into a shared space (`orb.render.space`): the roles'
+# private reverbs are skipped and the dry signal goes to the room instead.
+_REVERB_BYPASS = False
+
+
+@contextmanager
+def dry_reverb():
+    """Inside this block `reverb` returns its input: one room for the whole cue."""
+    global _REVERB_BYPASS
+    before, _REVERB_BYPASS = _REVERB_BYPASS, True
+    try:
+        yield
+    finally:
+        _REVERB_BYPASS = before
+
+
 def reverb(
     x: np.ndarray,
     sr: int,
@@ -279,7 +297,7 @@ def reverb(
     With `tail=True` the output is `len(x) + len(ir) - 1` samples long, so the
     tail decays naturally instead of being cut at the end of the dry clip.
     """
-    if wet <= 0 or len(x) == 0:
+    if wet <= 0 or len(x) == 0 or _REVERB_BYPASS:
         return x
     rng = np.random.default_rng(seed)
     n_ir = max(8, int(decay * 2.5 * sr))

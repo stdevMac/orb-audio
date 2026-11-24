@@ -21,6 +21,12 @@ __pycache__/
 # Small eval sets ship so the numbers in RESULTS.md can be reproduced
 !/data/freetext_eval.jsonl
 !/data/freetext_blind.jsonl
+!/data/feedback_eval.jsonl
+# The same prompts with labels for the 120-role vocabulary, and the second blind set
+!/data/freetext_eval_v2labels.jsonl
+!/data/freetext_blind_v2labels.jsonl
+!/data/feedback_eval_v2labels.jsonl
+!/data/freetext_blind_v2.jsonl
 !/data/freetext_val.jsonl
 !/data/heldout_v7.jsonl
 !/data/heldout_v7_2k.jsonl

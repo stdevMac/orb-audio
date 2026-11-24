@@ -38,11 +38,11 @@ The user approved the larger form: maximum realism and maximum sound count, no s
 | pkg | branch | what | depends on | status |
 |---|---|---|---|---|
 | P0 | – | remote box, judges, reference corpus (ESC-50 + FSD50K CC0/CC-BY clips) | – | in progress |
-| P1 | `v02/ruler` | freetext import test; relabel evals for 120 roles; blind set v2 (200); blind excluded from training data | – | approved |
+| P1 | `v02/ruler` | freetext import test; relabel evals for 120 roles; blind set v2 (200); blind excluded from training data | – | merged bcff03c |
 | P2 | `v02/refdist` | distance to real recordings per role, with a real-vs-real floor; judges baseline for all roles | P0 | approved |
-| P3 | `v02/space` | 8 rooms + distance model, Spec `space` / event `distance` | – | approved |
+| P3 | `v02/space` | 8 rooms + distance model, Spec `space` / event `distance` | – | merged |
 | P4 | `v02/master` | LUFS presets, true-peak limiter, dither | – | approved |
-| P5 | `v02/fitcore` | three-part analysis (modes + residual + transient), engine core, automatic preset fitting against P2 | P0, P2 | approved |
+| P5 | `v02/fitcore` | three-part analysis (modes + residual + transient), engine core, automatic preset fitting against P2 | P0, P2 | event half merged; texture half in rework |
 | P6 | `v02/solids` | solids engine: 7 actions × 10+ materials, fitted | P5 | approved |
 | P7 | `v02/liquids` | liquids engine: drops, pours, splashes, bubbles, flow | P5 | approved |
 | P8 | `v02/air` | air engine: whoosh, wind, steam, hiss, jets | P5 | approved |
@@ -51,7 +51,7 @@ The user approved the larger form: maximum realism and maximum sound count, no s
 | P11 | `v02/roles` | migrate / fix existing roles by evidence, the 8 borderline ones first; click check | P2, P6–P10 | approved |
 | P12 | `v02/beds` | 30+ beds built as loops, none vocal | P3, P7–P10 | approved |
 | P13 | `v02/vocab` | compositional tokens, caption grammar, free-text generator, tools | P3, P6–P12 | approved |
-| P14 | `v02/planner` | streaming data, fine-tune from v9, evals on old and new sets | P1, P13 | approved |
+| P14 | `v02/planner` | streaming data, fine-tune from v9, evals on old and new sets | P1, P13 | approved; training waits for the GPU machine (CPU box: ~5 s/step) |
 | P15 | `v02/game` | packs, loop export, manifest, JS runtime, demo level | P4, P12 | approved |
 | P16 | `v02/proof` | listening test kit (prepared, not run) | all | approved |
 
@@ -195,7 +195,7 @@ Things the quality run showed that are not one of the eight gaps (tracked as 8d)
 - **The eval labels are out of date.** The sets were written before v9's new roles. The planner now picks the more specific role and is marked wrong: "footsteps on gravel in the wind" → `footsteps_gravel` (label wants `footsteps`); "close-up footsteps on a wooden floor" → `footsteps_wood`; "a punch then a body hitting the floor" → `punch` + `body_fall` (label does not allow `body_fall`); "a loud explosion followed by debris" → `explosion` + `rock_fall`. Four of the five blind failures are of this kind. Only one is a real error ("a phone buzzing twice on a wooden desk" → one vibrate plus two can openings).
 - **The sets are too small for the claims.** Blind: 40 prompts, one prompt is 2.5 points, 95% interval about ±10 points. Counts: 15 prompts (8 pass). Long mixed: 13 prompts (2 pass). Neither tag can show a 5-point change.
 - **Real errors that remain.** Counts: vague quantities are under-counted ("a few birds" → 1, "several fireworks" → 2, "a pair of sword hits" → 1), and "the clock tower strikes four" becomes four metal clangs. Sequences: 7 of 13 failures are an invented extra event for a phrase with no role ("someone picks it up" → `ui_pop`, "snooze button gets slapped" → `frying_sizzle`, "the rain starts" → `train`). Long prompts: roles dropped (no `wood_creak`, no `bird_chirp`), a repeated role ("a bright little chime" → 4 bells), and filler framing ("for my cooking video:") producing a stray event. Modifiers: intensity is the weakest check (68%).
-- **Leak risk.** `gen_freetext.py` excludes only the prompts of `freetext_eval.jsonl` from training data, not the blind set.
+- **Leak risk.** `gen_freetext.py` excludes only the prompts of `freetext_eval.jsonl` from training data, not the blind set. (Closed on `v02/ruler`: the default now excludes both blind sets and the feedback set; `tests/test_freetext.py` checks it.)
 - **Training on this Mac.** `SpecDataset` reads the whole JSONL into memory (450k rows as Python dicts), and `configs/planner_v9.json` uses 8 workers, which copies it per worker. It must stream before any local run. Checkpoints and `--resume` already exist. `data/planner_v9_train.jsonl` is not on disk but is regenerable from the two generator commands in RESULTS.md.
 - MPS step time (measured, v9 model, real rows up to 500 tokens): batch 16 = 0.67 s/step (24 rows/s), batch 32 = 1.33 s/step (same throughput), batch 8 = 0.60 s/step (13 rows/s). About 1.1 GB of GPU memory. CPU is 4–10× slower. So batch 16 on MPS. The v9 run (60k steps × 32 rows) would take about 22 hours here; a from-scratch run is out.
 
@@ -305,3 +305,8 @@ Total: about 19 working days.
 - 2026-11-24: file created (stage 1).
 - 2026-11-24: stage 2 baselines run, findings and designs written.
 - 2026-11-24: user approved the larger plan (v2-max). Remote box set up. Stage 3 started.
+- 2026-11-24: P1 merged (bcff03c). Planner v9 "before" numbers with 95 % intervals: our set 66.0 % old labels / 68.4 % v2 labels; old blind 87.5 % / 95.0 %; feedback 5/7 / 6/7; **blind v2 (200 new prompts) 34.0 % [27.8, 40.8]**. On blind v2: roles present 70 %, no extras 49 %, texture 74.5 %, counts 44 % by tag, long mixed 20 %, synonyms 25 %. Largest error class: invented extra events (102 rows), then literal-word confusions ("thunderous applause" adds thunder), unseen synonyms, wrong beds, ignored far/quiet and worded durations. Old blind prompts were not excluded from v8/v9 training data, so 87.5 % may be optimistic. Blind v2 prompts and labels were written by one agent; an independent label check is still open.
+- 2026-11-24: user: run everything on the remote box; planner training waits for a GPU machine the user will provide.
+- 2026-11-24: P3 merged. 15 spaces (closet, bathroom, kitchen, living_room, corridor, stairwell, hall, cathedral, tunnel, cave, car, next_room, street, forest, field), distance in metres. On the merged tree: `eval_noise.py` targets: OK, `eval_space.py` targets: OK, 345 tests passed (baseline bit-identical). RT (T20, 125 Hz–8 kHz) within 6 % of design in 10 rooms, car 14 % (< 10 ms); DRR within 1 dB in 7 spaces and within 2 dB in closet, car, corridor, tunnel (no diffuse field there). Open: 63 Hz decay off by up to 25 % in five rooms; bed and music are not sent to the room; citations written from memory, to verify; nobody has listened yet (set: box `~/orb-work/listen/space/`, 276 WAVs). Planner tokens needed later: 16 space names, distance buckets 0.5–64 m. Any master stage must also be applied in `spacemix.render_stems_space`.
+- 2026-11-24: P5 event half merged (new files only; noise gate OK, 213 tests, baseline bit-identical). Held-out log-mel distance, three-part / modes only / current role / real-vs-real: glass 5.9/17.6/16.3/10.2, metal 4.7/17.0/15.4/7.8, wood 5.0/18.7/11.6/5.5, ceramic 5.3/15.3/15.8/11.1, coin 5.3/21.2/16.6/8.2, door slam 4.6/22.0/11.2/9.0, drip 7.3/16.2/16.9/10.6, gravel step 5.0/24.4/14.7/5.7. Onset rise is worse than modes-only on glass, metal, ceramic, gravel. Texture half fails the proof (worse than plain band noise on spectrum in all six families; fire and wind no better on modulation); sent back for a joint statistics fit, micro-event layer, slow modulation, background-noise subtraction. Nobody has listened yet (box: `~/orb-work/listen/fitcore/`).
+
