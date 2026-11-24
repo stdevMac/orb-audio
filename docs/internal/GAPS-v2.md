@@ -40,7 +40,7 @@ The user approved the larger form: maximum realism and maximum sound count, no s
 | P0 | – | remote box, judges, reference corpus (ESC-50 + FSD50K CC0/CC-BY clips) | – | in progress |
 | P1 | `v02/ruler` | freetext import test; relabel evals for 120 roles; blind set v2 (200); blind excluded from training data | – | merged bcff03c |
 | P2 | `v02/refdist` | distance to real recordings per role, with a real-vs-real floor; judges baseline for all roles | P0 | approved |
-| P3 | `v02/space` | 8 rooms + distance model, Spec `space` / event `distance` | – | approved |
+| P3 | `v02/space` | 8 rooms + distance model, Spec `space` / event `distance` | – | merged |
 | P4 | `v02/master` | LUFS presets, true-peak limiter, dither | – | approved |
 | P5 | `v02/fitcore` | three-part analysis (modes + residual + transient), engine core, automatic preset fitting against P2 | P0, P2 | approved |
 | P6 | `v02/solids` | solids engine: 7 actions × 10+ materials, fitted | P5 | approved |
@@ -307,4 +307,5 @@ Total: about 19 working days.
 - 2026-11-24: user approved the larger plan (v2-max). Remote box set up. Stage 3 started.
 - 2026-11-24: P1 merged (bcff03c). Planner v9 "before" numbers with 95 % intervals: our set 66.0 % old labels / 68.4 % v2 labels; old blind 87.5 % / 95.0 %; feedback 5/7 / 6/7; **blind v2 (200 new prompts) 34.0 % [27.8, 40.8]**. On blind v2: roles present 70 %, no extras 49 %, texture 74.5 %, counts 44 % by tag, long mixed 20 %, synonyms 25 %. Largest error class: invented extra events (102 rows), then literal-word confusions ("thunderous applause" adds thunder), unseen synonyms, wrong beds, ignored far/quiet and worded durations. Old blind prompts were not excluded from v8/v9 training data, so 87.5 % may be optimistic. Blind v2 prompts and labels were written by one agent; an independent label check is still open.
 - 2026-11-24: user: run everything on the remote box; planner training waits for a GPU machine the user will provide.
+- 2026-11-24: P3 merged. 15 spaces (closet, bathroom, kitchen, living_room, corridor, stairwell, hall, cathedral, tunnel, cave, car, next_room, street, forest, field), distance in metres. On the merged tree: `eval_noise.py` targets: OK, `eval_space.py` targets: OK, 345 tests passed (baseline bit-identical). RT (T20, 125 Hz–8 kHz) within 6 % of design in 10 rooms, car 14 % (< 10 ms); DRR within 1 dB in 7 spaces and within 2 dB in closet, car, corridor, tunnel (no diffuse field there). Open: 63 Hz decay off by up to 25 % in five rooms; bed and music are not sent to the room; citations written from memory, to verify; nobody has listened yet (set: box `~/orb-work/listen/space/`, 276 WAVs). Planner tokens needed later: 16 space names, distance buckets 0.5–64 m. Any master stage must also be applied in `spacemix.render_stems_space`.
 
