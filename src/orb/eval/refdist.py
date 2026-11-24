@@ -877,7 +877,10 @@ class RefStore:
         self.cache = Path(cache or os.environ.get("ORB_REFS_CACHE", DEFAULT_CACHE)).expanduser()
         meta = json.loads((self.cache / "clips.json").read_text())
         if tuple(meta["dims"]) != DIMS:
-            raise RuntimeError(f"{self.cache} was built with another feature layout; rebuild it")
+            raise RuntimeError(
+                f"{self.cache} holds {len(meta['dims'])} feature dims, this code expects {len(DIMS)}: the cache and the "
+                "code are from different commits. Use the refdist code the cache was built with, or rebuild "
+                "with `scripts/eval_refdist.py --build features` and `--build index`.")
         self.clips: list[dict] = meta["clips"]
         self._feat: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self._rows: dict[str, dict[int, np.ndarray]] = {}
