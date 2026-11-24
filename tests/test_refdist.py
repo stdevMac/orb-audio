@@ -96,6 +96,49 @@ def test_real_scores_near_floor_and_others_near_ceiling(store):
                 assert far["typicality"] > own["typicality"]
 
 
+def test_nearest_score_does_not_depend_on_the_set_size(store):
+    """Six clips against a class of any size: the item score is the same question for 2 or 12 clips."""
+    for name in MAKERS:
+        few = refdist.distance(_fresh(name, 2), name, sr=SR, store=store)["nearest"]["score"]
+        many = refdist.distance(_fresh(name, 12), name, sr=SR, store=store)["nearest"]["score"]
+        assert 0.3 < few < 2.5 and 0.3 < many < 2.5, (name, few, many)
+        assert abs(few - many) < 0.8, (name, few, many)
+        other = next(o for o in MAKERS if o != name)
+        assert refdist.distance(_fresh(other, 6), name, sr=SR, store=store)["nearest"]["score"] > 1.5 * many
+
+
+def test_fused_is_in_ceiling_units_and_weights_clap():
+    comb = {"score": 2.0, "ceiling": 1.6}  # floor units: 1.0 = held-out real recordings
+    clap = {"score": 3.0, "ceiling": 4.0}
+    fused, real = refdist.fused_score(comb, clap)
+    assert fused == pytest.approx((2.0 / 1.6 + 2 * 3.0 / 4.0) / 3, abs=1e-3)
+    assert real == pytest.approx((1 / 1.6 + 2 / 4.0) / 3, abs=1e-3)
+    # a set that sits on both ceilings scores 1.0, a real one scores fused_real
+    assert refdist.fused_score({"score": 1.6, "ceiling": 1.6}, {"score": 4.0, "ceiling": 4.0})[0] == pytest.approx(1.0)
+    assert refdist.fused_score({"score": 1.0, "ceiling": 1.6}, {"score": 1.0, "ceiling": 4.0})[0] == pytest.approx(real, abs=1e-3)
+    # no embedding term, or a part that could not be scored: no fused
+    assert refdist.fused_score(comb, None) == (None, None)
+    assert refdist.fused_score({"score": None, "ceiling": 1.6}, clap) == (None, None)
+
+
+def test_new_features_see_what_they_are_for():
+    """Periodicity for a pulsed bed, comb strength for a harmonic one, low-end decay for a boomy hit."""
+    ix = {n: i for i, n in enumerate(refdist.DIMS)}
+    rng = np.random.default_rng(3)
+    hum = refdist.clip_features(_hum(rng), SR, "bed")
+    rain = refdist.clip_features(_rain(rng), SR, "bed")
+    assert np.nanmedian(hum[:, ix["comb"]]) > np.nanmedian(rain[:, ix["comb"]]) + 3.0
+    t = np.arange(int(3.0 * SR)) / SR
+    pulsed = rng.standard_normal(len(t)) * (0.1 + (np.sin(2 * np.pi * 4.0 * t) > 0.6))
+    p = refdist.clip_features(pulsed, SR, "bed")
+    assert np.nanmedian(p[:, ix["mod_per"]]) > np.nanmedian(rain[:, ix["mod_per"]]) + 0.2
+    tt = np.arange(int(1.2 * SR)) / SR
+    boom = np.sin(2 * np.pi * 70 * tt) * np.exp(-tt / 0.25) + 0.5 * rng.standard_normal(len(tt)) * np.exp(-tt / 0.01)
+    tick = np.sin(2 * np.pi * 70 * tt) * np.exp(-tt / 0.02) + 0.5 * rng.standard_normal(len(tt)) * np.exp(-tt / 0.01)
+    b, k = refdist.clip_features(boom, SR, "event"), refdist.clip_features(tick, SR, "event")
+    assert b[0, ix["lf_t10"]] > k[0, ix["lf_t10"]]
+
+
 def test_degrading_moves_the_score_up(store):
     from scipy.signal import butter, sosfiltfilt
 
@@ -158,6 +201,19 @@ def test_refmap_selection_rules():
     cell = refmap.REF_CLASSES["metal_drop"]
     assert refmap.fsd_match(cell, ["Thump_and_thud"], dict(cc0, tags="['metal', 'pipe', 'dropping']"))
     assert not refmap.fsd_match(cell, ["Thump_and_thud"], dict(cc0, tags="['wood', 'drop']"))
+    # a thin cell may match on the description, when both words are close together
+    coin = refmap.REF_CLASSES["coin_roll"]
+    said = dict(cc0, tags="['money']", description="A coin spinning on a table until it settles.")
+    assert refmap.fsd_match(coin, ["Coin_(dropping)"], said)
+    far = dict(cc0, tags="['money']", description="A coin. " + "Then something else happens here. " * 3 + "A ball is rolling.")
+    assert not refmap.fsd_match(coin, ["Coin_(dropping)"], far)
+    assert not refmap.fsd_match(coin, ["Coin_(dropping)", "Liquid"], said)  # no thin cell takes a liquid
+    assert not refmap.fsd_match(cell, ["Thump_and_thud"], dict(cc0, tags="['x']", description="metal pipe dropping"))  # not loose
+    assert refmap.cap_of("coin_roll") == refmap.CAP_WIDE and refmap.cap_of("printer") == 50  # engine cells take all there is
+    dice = refmap.REF_CLASSES["dice"]  # one tag group and loose: the word in the description is enough
+    assert refmap.fsd_match(dice, ["Rattle"], dict(cc0, tags="['game']", description="Two dice thrown on a table."))
+    assert not refmap.fsd_match(dice, ["Rattle"], dict(cc0, tags="['game']", description="Dice in a drum loop."))
+    assert refmap.cap_of("glass_shatter") == refmap.CAP_PER_CLASS and refmap.cap_of("glass_shatter", 99) == 99
     res = refmap.resolve({"glass_shatter": 100, "thump": 50})
     assert res["roles"]["glass_break"] == {"ref": "glass_shatter", "match": "exact", "n": 100, "why": ""}
     assert res["roles"]["punch"]["match"] == "near" and res["roles"]["punch"]["ref"] == "thump"

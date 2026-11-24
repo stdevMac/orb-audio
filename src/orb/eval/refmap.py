@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 MIN_CLIPS = 12  # fewer usable clips than this and a reference class is not used
@@ -97,6 +97,10 @@ class RefClass:
     ast: tuple[str, ...] = ()
     animal: bool = False
     note: str = ""
+    # ``loose``: a class with two tag groups (a thing and an action) may also
+    # take a clip whose Freesound *description* names both within a few words
+    # of each other ("dragged the plastic bin"). Used for the thin cells only.
+    loose: bool = False
 
 
 def _w(s: str) -> tuple[str, ...]:
@@ -162,6 +166,8 @@ for _m, _mw in MATERIAL_WORDS.items():
             no_labels=("Walk_and_footsteps", "Run", "Rain", "Raindrop", "Fire", "Explosion", "Gunshot_and_gunfire"),
             no_tags=_w("synth synthesizer loop drum music beat footsteps walking"),
             ast=_ACTION_AST[_a] + _MATERIAL_AST[_m],
+            # the cells every agent found thin: any rolling or scraping, and paper / cardboard
+            loose=_a in ("roll", "scrape") or _m in ("cardboard", "paper"),
         )
 
 # -- solids: named things -----------------------------------------------------
@@ -369,6 +375,158 @@ _add("microwave_beep", kind="event", fsd=["Microwave_oven"], tags=(_w("beep beep
 _add("crossing_beep", kind="bed", tags=(_w("crossing pedestrian crosswalk"), _w("beep beeps beeping signal")),
      ast=["Beep, bleep"])
 
+# -- thin object cells the solids engine asked for ----------------------------
+# Small classes cut by object (and action) words. Most of them stay below
+# MIN_CLIPS and are then no reference class; they are listed so that the
+# recordings are in the corpus for whoever fits those objects.
+_SOLID_NO = _w("synth synthesizer loop drum drums music beat footsteps walking walk")
+_HIT_LABELS = ["Tap", "Thump_and_thud", "Knock", "Rattle", "Chink_and_clink", "Crack", "Hammer"]
+_add("dice", kind="event", tags=(_w("dice yahtzee"),), no_tags=_SOLID_NO, ast=["Rattle", "Tap", "Thump, thud"])
+_HANDLE = ACTION_WORDS["hit"] + ACTION_WORDS["drop"] + ACTION_WORDS["scrape"] + ACTION_WORDS["roll"]
+_add("pebbles", kind="event", tags=(_w("pebble pebbles stones rocks shingle"), _HANDLE + _w("shake shaking rattle rattling throw thrown pour handful")),
+     no_tags=_SOLID_NO + _w("water splash river sea beach waves"), ast=["Rattle", "Thump, thud", "Tap", "Crunch"], loose=True)
+_add("leather_cloth", kind="event",
+     tags=(_w("leather cloth cushion pillow sofa fabric"), _HANDLE + _w("punch slap pat creak creaking stretch flap flapping whip")),
+     no_tags=_SOLID_NO + _w("coin coins zipper zip car"), ast=["Thump, thud", "Squeak", "Rub", "Rustle"], loose=True)
+_add("metal_can", kind="event", tags=(_w("can cans tin soda"), _w("hit hits tap taps tapping kick kicking drop dropped fall "
+     "falling crush crushing rattle shake")), no_tags=_SOLID_NO + _w("spray open opening trash vending garbage"),
+     ast=["Clang", "Tap", "Chink, clink", "Crushing"], loose=True)
+_add("tile_hit", kind="impact", tags=(_w("tile tiles"), ACTION_WORDS["hit"] + ACTION_WORDS["drop"] + ACTION_WORDS["break"]),
+     no_tags=_SOLID_NO + _w("water shower"), ast=["Tap", "Knock", "Chink, clink"], loose=True)
+_add("glass_pane", kind="impact", tags=(_w("window pane"), _w("knock knocks knocking tap taps tapping")),
+     no_tags=_SOLID_NO + _w("rain car"), ast=["Knock", "Tap", "Glass"], loose=True)
+_add("ice", kind="event", tags=(_w("ice icicle"), _w("cube cubes clink crack cracking break breaking drop glass")),
+     no_tags=_SOLID_NO + _w("cream skating hockey"), ast=["Chink, clink", "Glass", "Crack"])
+_add("marble_ball", kind="event", tags=(_w("marble marbles"),), no_tags=_SOLID_NO + _w("floor hall stairs"),
+     ast=["Rattle", "Tap", "Roll"])
+_add("plate", kind="impact", fsd=["Dishes_and_pots_and_pans", "Chink_and_clink"], tags=(_w("plate plates dish saucer"),),
+     no_tags=_SOLID_NO, ast=["Dishes, pots, and pans", "Chink, clink"])
+_add("plastic_hollow", kind="impact",
+     tags=(_w("bucket container tupperware jerrycan tub barrel bin"), ACTION_WORDS["hit"] + ACTION_WORDS["drop"] + _w("drum drumming")),
+     no_tags=_w("synth synthesizer loop music beat footsteps walking walk glass metal water rain trash garbage"),
+     ast=["Tap", "Thump, thud", "Knock", "Plastic"], loose=True)
+_add("bottle_roll", kind="bed", tags=(_w("bottle bottles jar"), ACTION_WORDS["roll"]), no_tags=_SOLID_NO,
+     ast=["Roll", "Rattle", "Glass"], loose=True)
+_add("bottle_drop", kind="event", tags=(_w("bottle bottles"), ACTION_WORDS["drop"] + _w("bounce bounces")),
+     no_tags=_SOLID_NO + _w("water splash"), no_labels=["Shatter"], ast=["Thump, thud", "Glass", "Clatter"], loose=True)
+_add("bottle_crush", kind="event", tags=(_w("bottle bottles"), _w("crush crushing crunch squeeze crumple")),
+     no_tags=_SOLID_NO, ast=["Crushing", "Crumpling, crinkling", "Plastic"], loose=True)
+_add("wheel_roll", kind="bed", tags=(_w("caster casters trolley cart suitcase wheelbarrow luggage"),),
+     no_tags=_SOLID_NO + _w("car train engine horse golf"), ast=["Roll", "Rattle", "Rumble"])
+_add("rattle_can", kind="bed", tags=(_w("can tin box jar matchbox pills"), _w("shake shaking shaken rattle rattling")),
+     no_tags=_SOLID_NO, ast=["Rattle"], loose=True)
+_add("squeak_rub", kind="event", fsd=["Squeak"], tags=(_w("glass balloon styrofoam finger window plastic polystyrene rub rubbing"),),
+     no_tags=_SOLID_NO + _w("toy door shoe shoes"), ast=["Squeak", "Rub"])
+_add("coin_roll", kind="event", tags=(_w("coin coins"), _w("roll rolls rolling spin spins spinning wobble settle")),
+     no_tags=_SOLID_NO + _w("slot casino machine"), ast=["Coin (dropping)", "Roll", "Jingle, tinkle"], loose=True)
+_add("metal_pipe", kind="impact", fsd=_HIT_LABELS, tags=(_w("pipe tube scaffold rod"),),
+     no_tags=_SOLID_NO + _w("water organ smoke exhaust"), ast=["Clang", "Tap", "Thump, thud"])
+_add("pot_lid", kind="event", tags=(_w("lid lids"),), no_tags=_SOLID_NO + _w("sizzle frying fried boiling piano toilet"),
+     ast=["Dishes, pots, and pans", "Clang", "Chink, clink"])
+_add("brick", kind="event", tags=(_w("brick bricks concrete cinder paving"),
+     ACTION_WORDS["hit"] + ACTION_WORDS["drop"] + ACTION_WORDS["scrape"] + ACTION_WORDS["break"]),
+     no_tags=_SOLID_NO + _w("glass coin coins water"), ast=["Thump, thud", "Rumble", "Scrape", "Crunch"], loose=True)
+_add("rolling", kind="bed", tags=(ACTION_WORDS["roll"],),
+     no_tags=_SOLID_NO + _w("snare thunder piano film camera window dice rock cigarette tape"), ast=["Roll", "Rattle", "Rumble"])
+_add("scraping", kind="event", tags=(_w("scrape scrapes scraping scraped drag dragging dragged grind grinding"),),
+     no_tags=_SOLID_NO + _w("guitar violin vinyl dj coffee"), ast=["Scrape", "Scratch", "Rub", "Squeak"])
+
+# -- more cells from the solids engine's wanted list (the 12 GB extension) ------
+_add("cardboard", kind="event", tags=(_w("cardboard carton"),), no_tags=_SOLID_NO, no_labels=["Writing"],
+     ast=["Cardboard", "Thump, thud", "Tap", "Crumpling, crinkling"], loose=True)
+_add("paper_handle", kind="event",
+     tags=(_w("paper page pages newspaper"), _w("tap tapping flick flicking slide sliding flip flipping "
+                                                           "shuffle shuffling rustle rustling handling")),
+     no_tags=_SOLID_NO + _w("printer toilet towel sandpaper"), no_labels=["Writing"], ast=["Paper", "Rustle", "Tap"], loose=True)
+_add("rubber_ball", kind="impact",
+     tags=(_w("ball basketball tennisball football soccer"), _w("bounce bounces bouncing bounced dribble dribbling")),
+     no_tags=_SOLID_NO + _w("pong table game crowd match gym pinball"), ast=["Basketball bounce", "Bouncing", "Thump, thud"], loose=True)
+_add("rubber", kind="event", tags=(_w("rubber balloon latex"), _HANDLE + _w("stretch stretching snap snapping squeak bounce")),
+     no_tags=_SOLID_NO + _w("duck toy boots"), ast=["Squeak", "Rub", "Thump, thud"], loose=True)
+_add("door_creak", kind="event", fsd=["Squeak", "Door"],
+     tags=(_w("door doors hinge hinges gate"), _w("creak creaks creaking creaky squeak squeaks squeaking squeaky")),
+     ast=["Creak", "Squeak", "Door"], loose=True)
+_add("plank_drop", kind="event", tags=(_w("plank planks board boards timber lumber log logs"), ACTION_WORDS["drop"]),
+     no_tags=_SOLID_NO + _w("skateboard keyboard tree chainsaw chalk blackboard"), no_labels=["Writing"], ast=["Wood", "Thump, thud"], loose=True)
+_add("pills", kind="bed", tags=(_w("pill pills tablets vitamins"),), no_tags=_SOLID_NO, ast=["Rattle"], loose=True)
+_add("furniture_drag", kind="event",
+     tags=(_w("chair chairs table desk furniture stool bench crate"),
+           ACTION_WORDS["scrape"] + _w("dragged scraped slide sliding push pushing pushed move moving")),
+     no_tags=_SOLID_NO + _w("turntable"), no_labels=["Cutlery_and_silverware", "Dishes_and_pots_and_pans"], ast=["Scrape", "Rub", "Squeak"], loose=True)
+_add("twig_snap", kind="event",
+     tags=(_w("twig twigs stick sticks branch branches"), _w("snap snaps snapping snapped break breaking broken crack cracking")),
+     no_tags=_SOLID_NO + _w("fire campfire fireplace"), ast=["Crack", "Snap", "Wood"], loose=True)
+
+# A first look at what these rules bring in showed the same strays in most of
+# them (liquids, vehicles, tools, weapons, zippers): none of these cells takes
+# a clip that FSD50K labels as one of those.
+THIN_CELLS = _w(
+    "dice pebbles leather_cloth metal_can tile_hit glass_pane ice marble_ball plate plastic_hollow bottle_roll "
+    "bottle_drop bottle_crush wheel_roll rattle_can squeak_rub coin_roll metal_pipe pot_lid brick rolling scraping "
+    "cardboard paper_handle rubber_ball rubber door_creak plank_drop pills furniture_drag twig_snap"
+)
+_NOT_SOLID = [
+    "Liquid", "Water", "Pour", "Splash_and_splatter", "Engine", "Vehicle", "Motor_vehicle_(road)", "Car", "Truck",
+    "Motorcycle", "Rail_transport", "Subway_and_metro_and_underground", "Explosion", "Boom", "Gunshot_and_gunfire",
+    "Fireworks", "Fire", "Telephone", "Ringtone", "Alarm", "Rain", "Raindrop", "Waves_and_surf", "Ocean", "Wind",
+    "Tools", "Power_tool", "Drill", "Zipper_(clothing)", "Keys_jangling", "Drawer_open_or_close", "Crackle",
+    "Thunder", "Thunderstorm", "Train", "Toilet_flush", "Sink_(filling_or_washing)", "Frying_(food)", "Screech",
+]
+_THIN_NO = {
+    "dice": _w("slicing slice chopping knife vegetable cards card shuffle shuffled"),
+    "bottle_drop": _w("coin coins machine"),
+    "bottle_crush": _w("smash shatter"),
+    "leather_cloth": _w("glass shatter"),
+    "metal_can": _w("coin coins water faucet filling sink bathroom"),
+    "ice": _w("pour pouring poured lake"),
+    "plastic_hollow": _w("pour pouring liquid slosh"),
+    "wheel_roll": _w("zipper zip zipping zippers"),
+    "rattle_can": _w("door drawer keys liquid"),
+    "pot_lid": _w("phone"),
+    "brick": _w("shells shell casings rain"),
+    "rolling": _w("bread waves machine car phone casino jackpot grenade"),
+    "scraping": _w("blender grinder subway bike"),
+}
+# Cells and thin role classes that also read the description: with two tag groups both
+# words must be near each other there, with one group the word must be there.
+_LOOSE_TOO = _w(
+    "dice marble_ball wheel_roll ice squeak_rub mouse_click sword_draw gun_reload chair_scrape crossing_beep hail"
+)
+for _n in _LOOSE_TOO:
+    REF_CLASSES[_n] = replace(REF_CLASSES[_n], loose=True)
+for _n in THIN_CELLS:
+    _rc = REF_CLASSES[_n]
+    REF_CLASSES[_n] = replace(
+        _rc,
+        no_labels=tuple(dict.fromkeys(tuple(_rc.no_labels) + tuple(_NOT_SOLID))),
+        no_tags=tuple(dict.fromkeys(tuple(_rc.no_tags) + tuple(_THIN_NO.get(_n, ())))),
+    )
+
+# FSD50K clips selected per class when the default is more than anyone uses.
+# The corpus has a fixed size budget (12 GB on disk with ESC-50 and the caches).
+CLASS_CAP: dict[str, int] = {
+    # mapped to no role and no engine family
+    **{n: 50 for n in _w("printer crackle power_tool zipper")},
+}
+
+
+# Cells an engine is fitted from take every clip FSD50K has (in practice a few
+# hundred at most): cross-validation there wants as many distinct sources as there are.
+CAP_WIDE = 400
+WIDE_CELLS = frozenset(
+    THIN_CELLS
+    + tuple(f"{m}_{a}" for m in MATERIAL_WORDS for a in ACTION_WORDS)
+    + _w("knock thump tap squeak creak rattle drawer crack coin_drop coins_jingle glass_clink chair_scrape bed_creak "
+         "branch_snap body_fall")
+)
+
+
+def cap_of(name: str, default: int = CAP_PER_CLASS) -> int:
+    if name in WIDE_CELLS and default >= CAP_PER_CLASS:
+        return CAP_WIDE
+    return min(default, CLASS_CAP.get(name, default))
+
+
 # ESC-50 categories that are never used: voices and calling animals.
 ESC_VOCAL = frozenset(
     """dog rooster pig cow frog cat hen chirping_birds sheep crow crying_baby sneezing coughing
@@ -570,8 +728,24 @@ def _words(meta: dict) -> str:
         "light switch", "lightswitch light switch").replace("lawn mower", "lawnmower").replace("body fall", "bodyfall body fall")
 
 
+_PAT: dict[tuple, re.Pattern] = {}
+_TEXT: dict[int, tuple] = {}  # id(meta) -> (meta, words, description); holding meta keeps the id unique
+
+
 def _has(words: str, vocab: tuple[str, ...]) -> bool:
-    return re.search(r"\b(?:" + "|".join(map(re.escape, vocab)) + r")\b", words) is not None
+    pat = _PAT.get(vocab)
+    if pat is None:
+        pat = _PAT[vocab] = re.compile(r"\b(?:" + "|".join(map(re.escape, vocab)) + r")\b")
+    return pat.search(words) is not None
+
+
+def _text(meta: dict) -> tuple[str, str]:
+    """(title and tags, description) of a clip, lower case, computed once per clip."""
+    hit = _TEXT.get(id(meta))
+    if hit is None or hit[0] is not meta:
+        desc = re.sub(r"[-_.]+", " ", (meta.get("description") or "").lower())
+        hit = _TEXT[id(meta)] = (meta, _words(meta), desc)
+    return hit[1], hit[2]
 
 
 def fsd_match(rc: RefClass, labels: list[str], meta: dict) -> bool:
@@ -590,12 +764,29 @@ def fsd_match(rc: RefClass, labels: list[str], meta: dict) -> bool:
     if ls & set(rc.no_labels):
         return False
     if rc.tags or rc.no_tags:
-        words = _words(meta)
-        if any(not _has(words, g) for g in rc.tags):
-            return False
+        words, desc = _text(meta)
         if rc.no_tags and _has(words, rc.no_tags):
             return False
+        if any(not _has(words, g) for g in rc.tags):
+            if not (rc.loose and len(rc.tags) in (1, 2)):
+                return False
+            if rc.no_tags and _has(desc, rc.no_tags):
+                return False
+            if len(rc.tags) == 1:
+                return _has(desc, rc.tags[0])
+            if not (_has(desc, rc.tags[0]) and _has(desc, rc.tags[1])):
+                return False
+            return _near(desc, rc.tags[0], rc.tags[1])
     return True
+
+
+def _near(text: str, a: tuple[str, ...], b: tuple[str, ...], span: int = 5) -> bool:
+    """Is a word of ``a`` within ``span`` words of a word of ``b``?"""
+    toks = re.findall(r"[a-z0-9]+", text)
+    sa, sb = set(a), set(b)
+    ia = [i for i, t in enumerate(toks) if t in sa]
+    ib = [i for i, t in enumerate(toks) if t in sb]
+    return any(abs(i - j) <= span for i in ia for j in ib)
 
 
 def fsd_rank(rc: RefClass, clip_id: str, labels: list[str], pp: bool) -> tuple:

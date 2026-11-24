@@ -165,11 +165,24 @@ def _load_for_embed(path: str) -> np.ndarray:
         return np.zeros(SR // 10, np.float32)
 
 
-def build_embed(cache: Path, jobs: int, chunk: int = 256, models: tuple[str, ...] = ("ast", "clap")) -> None:
+def used_first(refs: Path) -> set[str]:
+    """Keys of the clips in a class that some role, bed or engine family is scored against."""
+    used = {c for v in list(refmap.ROLE_REFS.values()) + list(refmap.TEXTURE_REFS.values()) for c, _ in v}
+    used |= set(refmap.FAMILY_REFS.values())
+    clips, member = corpus(refs)
+    return {clips[i]["key"] for n in used for i in member.get(n, [])}
+
+
+def build_embed(
+    cache: Path, jobs: int, chunk: int = 256, models: tuple[str, ...] = ("ast", "clap"), first: set[str] | None = None
+) -> None:
     """AST + CLAP embeddings of every reference clip, in resumable chunks (``cache/embed_parts``).
 
-    ``embed.npz`` is assembled from every model whose parts are complete, so a
-    CLAP-only build is usable while the (much slower) AST pass is still running.
+    ``embed.npz`` holds the embedding of every model whose parts are complete,
+    so a CLAP-only build is usable while the (much slower) AST pass is still
+    running. The AST label probabilities are written for whatever clips have
+    them (NaN rows for the rest): the purity check works on those. Clips whose
+    key is in ``first`` are embedded before the others.
     """
     import multiprocessing as mp
 
@@ -178,37 +191,55 @@ def build_embed(cache: Path, jobs: int, chunk: int = 256, models: tuple[str, ...
     parts.mkdir(exist_ok=True)
     log = lambda s: print(s, flush=True)  # noqa: E731
     t0 = time.time()
+    def done_keys(model: str) -> set:
+        have: set = set()
+        for p in sorted(parts.glob(f"{model}_*.npz")):
+            with np.load(p) as z:
+                have.update(str(k) for k in z["keys"])
+        return have
+
+    # Parts are keyed by clip, not by position, so they survive a change of
+    # the corpus: only clips nobody has embedded yet are computed.
     for model in models:  # one model in memory at a time
         tmp = parts / f"tmp_{model}_{os.getpid()}.npz"
-        for a in range(0, len(clips), chunk):
-            p = parts / f"{model}_{a:06d}.npz"
-            if p.exists():
-                continue
-            keys = [c["key"] for c in clips[a : a + chunk]]
+        have = done_keys(model)
+        todo = [c for c in clips if c["key"] not in have]
+        if first:
+            todo.sort(key=lambda c: c["key"] not in first)  # stable: the used classes first
+        log(f"{model}: {len(have)} clips cached, {len(todo)} to do")
+        for a in range(0, len(todo), chunk):
+            part = todo[a : a + chunk]
+            keys = [c["key"] for c in part]
             with mp.get_context("fork").Pool(min(jobs, 4)) as pool:
-                xs = pool.map(_load_for_embed, [c["path"] for c in clips[a : a + chunk]], chunksize=16)
+                xs = pool.map(_load_for_embed, [c["path"] for c in part], chunksize=16)
             if model == "ast":
                 e, probs, labels = ast_embed(xs)
                 (cache / "ast_labels.json").write_text(json.dumps(labels))
                 np.savez(tmp, keys=np.array(keys), e=e, probs=probs)
             else:
                 np.savez(tmp, keys=np.array(keys), e=clap_embed(xs))
-            os.replace(tmp, p)
-            log(f"{model} {min(a + chunk, len(clips))}/{len(clips)}  {time.time() - t0:.0f} s")
+            os.replace(tmp, parts / f"{model}_k{int(time.time() * 1000):013d}.npz")
+            log(f"{model} {min(a + chunk, len(todo))}/{len(todo)}  {time.time() - t0:.0f} s")
     out: dict = {}
-    starts = range(0, len(clips), chunk)
+    order = [c["key"] for c in clips]
     for model in ("ast", "clap"):
-        if not all((parts / f"{model}_{a:06d}.npz").exists() for a in starts):
-            log(f"{model}: parts incomplete, left out of embed.npz")
+        rows: dict = {}
+        prob: dict = {}
+        for p in sorted(parts.glob(f"{model}_*.npz")):
+            with np.load(p) as z:
+                for i, k in enumerate(z["keys"]):
+                    rows[str(k)] = z["e"][i]
+                    if model == "ast":
+                        prob[str(k)] = z["probs"][i]
+        if model == "ast" and prob:
+            nan = np.full(len(next(iter(prob.values()))), np.nan, np.float16)
+            out["probs"] = np.stack([prob.get(k, nan) for k in order])
+        if any(k not in rows for k in order):
+            log(f"{model}: {sum(k not in rows for k in order)} clips missing, embedding left out of embed.npz")
             continue
-        for a in starts:
-            with np.load(parts / f"{model}_{a:06d}.npz") as z:
-                assert list(z["keys"]) == [c["key"] for c in clips[a : a + chunk]], "the corpus changed: delete embed_parts"
-                out.setdefault(model, []).append(z["e"])
-                if model == "ast":
-                    out.setdefault("probs", []).append(z["probs"])
+        out[model] = np.stack([rows[k] for k in order])
     if out:
-        np.savez(cache / "embed_tmp.npz", **{k: np.concatenate(v) for k, v in out.items()})
+        np.savez(cache / "embed_tmp.npz", **out)
         os.replace(cache / "embed_tmp.npz", cache / "embed.npz")
     log(f"embeddings written: {sorted(out)}")
 
@@ -227,16 +258,21 @@ def purity(cache: Path, member: dict[str, list[int]]) -> tuple[dict[str, list[in
         P = z["probs"].astype(np.float32)
     labels = json.loads((cache / "ast_labels.json").read_text())
     ix = {n: i for i, n in enumerate(labels)}
+    seen = np.isfinite(P[:, 0])  # clips the AST pass has reached
+    P = np.nan_to_num(P)
     rank = (-P).argsort(1).argsort(1)  # 0 = most probable label
     speech, music = ix["Speech"], ix["Music"]
-    out, report = {}, {"checked": True, "classes": {}}
+    out, report = {}, {"checked": True, "clips_checked": int(seen.sum()), "clips": int(len(seen)), "classes": {}}
     for name, ids in member.items():
         known = [ix[a] for a in refmap.REF_CLASSES[name].ast if a in ix]
-        keep, why = [], {"speech": 0, "music": 0, "off_class": 0}
+        keep, why = [], {"speech": 0, "music": 0, "off_class": 0, "unchecked": 0}
         for c in ids:
             best_p = float(P[c, known].max()) if known else 1.0
             best_r = int(rank[c, known].min()) if known else 0
-            if P[c, speech] >= 0.5:
+            if not seen[c]:
+                why["unchecked"] += 1
+                keep.append(c)
+            elif P[c, speech] >= 0.5:
                 why["speech"] += 1
             elif P[c, music] >= 0.5 and best_p < 0.1:
                 why["music"] += 1
@@ -368,7 +404,11 @@ def _f(v, nd=2):
 
 def write_report(out: Path, data: dict, old: dict | None) -> None:
     res = data["results"]
-    order = sorted(res, key=lambda n: -(res[n]["combined"]["score"] or 0))
+    def rank_key(n):  # the ranking score: fused, or the signal score where there is no embedding
+        v = res[n].get("fused")
+        return -(v if v is not None else (res[n]["combined"]["score"] or 0))
+
+    order = sorted(res, key=rank_key)
     L = ["# Distance to real recordings", ""]
     m = data["meta"]
     L.append(f"{len(res)} scored, {len(data['excluded'])} excluded; seeds {m['seeds']}; code {m.get('commit', '?')}.")
@@ -376,11 +416,16 @@ def write_report(out: Path, data: dict, old: dict | None) -> None:
     L.append(
         "Scores are in floor units: 1.0 = what a held-out set of real recordings of the same class gets. "
         "`ceil` is what real recordings of *other* classes get against this class. `typ` is the clip-level "
-        "typicality (1.0 = a typical real clip). `clap` / `ast` are the embedding terms in the same units; "
-        "`fused` is the mean of `combined` and `clap`."
+        "typicality (1.0 = a typical real clip) and `near` the distance from each rendered item to its nearest "
+        "real items (1.0 = what a real item gets; it does not depend on how many clips were rendered). "
+        "`clap` / `ast` are the embedding terms in the same units. **`fused`** is the ranking score, the table is "
+        "sorted by it, worst first: the signal distance and the CLAP distance, each over its own ceiling, weighted "
+        "1 : 2, so 1.0 = as far from the class as real recordings of a different sound, and `real` is where a "
+        "held-out set of real recordings of the class sits on it. `was` / `d` compare `fused` with the last run "
+        "(a `*` marks rows compared on `combined` because one side has no embedding)."
     )
     L.append("")
-    head = "| # | role | reference | n ref | combined | ceil | spectrum | envelope | modulation | fine | typ | clap | ast | fused |"
+    head = "| # | role | reference | n ref | fused | real | combined | ceil | spectrum | envelope | modulation | fine | typ | near | clap | ast |"
     if old:
         head += " was | d |"
     L.append(head + " what is off |")
@@ -390,14 +435,18 @@ def write_report(out: Path, data: dict, old: dict | None) -> None:
         c = r["components"]
         emb = r.get("embedding", {})
         row = (
-            f"| {i} | {n} | {r['ref']} ({r['match']}) | {r['n_ref_clips']} | **{_f(r['combined']['score'])}** | {_f(r['combined']['ceiling'])} | "
+            f"| {i} | {n} | {r['ref']} ({r['match']}) | {r['n_ref_clips']} | **{_f(r.get('fused'))}** | {_f(r.get('fused_real'))} | {_f(r['combined']['score'])} | {_f(r['combined']['ceiling'])} | "
             + " | ".join(_f(c[k]["score"]) for k in refdist.COMPONENTS)
-            + f" | {_f(r['typicality'])} | {_f(emb.get('clap', {}).get('score'))} | {_f(emb.get('ast', {}).get('score'))} | {_f(r.get('fused'))} |"
+            + f" | {_f(r['typicality'])} | {_f((r.get('nearest') or {}).get('score'))} | {_f(emb.get('clap', {}).get('score'))} | {_f(emb.get('ast', {}).get('score'))} |"
         )
         if old:
             o = old.get("results", {}).get(n)
-            if o and o["combined"]["score"] is not None and r["combined"]["score"] is not None:
-                row += f" {_f(o['combined']['score'])} | {r['combined']['score'] - o['combined']['score']:+.2f} |"
+            # recomputed from the old run's parts, so runs written with another definition of fused compare
+            of = refdist.fused_score(o["combined"], (o.get("embedding") or {}).get("clap"))[0] if o else None
+            if of is not None and r.get("fused") is not None:
+                row += f" {_f(of)} | {r['fused'] - of:+.2f} |"
+            elif o and o["combined"]["score"] is not None and r["combined"]["score"] is not None:
+                row += f" {_f(o['combined']['score'])}* | {r['combined']['score'] - o['combined']['score']:+.2f}* |"
             else:
                 row += " - | - |"
         says = "; ".join(f"{x['says']} ({x['z']:+.1f})" for x in r["reasons"]) or "-"
@@ -507,7 +556,7 @@ def _degrade_job(job):
     return name, out
 
 
-def validate(store, cache: Path, out: Path, jobs: int) -> None:
+def validate(store, cache: Path, out: Path, jobs: int, degradations: bool = True) -> None:
     import multiprocessing as mp
 
     rng = np.random.default_rng(1)
@@ -544,8 +593,12 @@ def validate(store, cache: Path, out: Path, jobs: int) -> None:
     scales = {n: store.scale(n) for n in names}
     clip_sets = {n: set(store.info(n)["clips"]) for n in names}
 
-    def rank_run(cands: list[str]) -> dict:
-        hits = {m: {} for m in ("dsp", "dsp_floor", "dsp_xkind", "clap", "ast", "dsp+clap")}
+    def rank_run(cands: list[str], n_held: int | None = None, near: bool = True) -> dict:
+        """``n_held``: score only that many of the held-out clips (6 = the size of a rendered set)."""
+        # fused: the ranking score of refdist (ceiling units, CLAP weighted); fused_floor: the mean of the two
+        # terms in floor units (what `fused` was before); *_ceil: one term over its ceiling
+        hits = {m: {} for m in ("dsp", "dsp_floor", "dsp_ceil", "dsp_xkind", "near", "clap", "clap_ceil", "ast", "dsp+clap", "fused", "fused_floor")}
+        wf = np.array(refdist.FUSED_W) / sum(refdist.FUSED_W)
         sig_g = store.sigma_global
         conf = {}
         r2 = np.random.default_rng(2)
@@ -553,6 +606,8 @@ def validate(store, cache: Path, out: Path, jobs: int) -> None:
             e = store.info(x)
             groups = [store.clips[c].get("group", str(c)) for c in e["clips"]]
             held, rest = refdist._split(r2, e["clips"], groups, max(5, int(0.4 * len(e["clips"]))))
+            if n_held:
+                held = held[:n_held]
             hs = set(held)
             d = {m: {} for m in hits}
             for y in cands:
@@ -580,6 +635,15 @@ def validate(store, cache: Path, out: Path, jobs: int) -> None:
                 for m in ("clap", "ast"):
                     if m in emb:
                         d[m][y] = float(np.mean(refdist.cosine_to_centroid(emb[m][ref_clips], emb[m][held])))
+                # the same numbers in floor units, as distance() reports them
+                if near and ey.get("near_floor"):
+                    d["near"][y] = store.nearest(y, store.near_set(ey["kind"], held)[0], exclude=held) / max(ey["near_floor"], 1e-3)
+                if "clap" in emb and "clap" in ey.get("emb", {}):
+                    cn = d["clap"][y] / max(ey["emb"]["clap"]["floor"], 1e-4)
+                    d["fused_floor"][y] = 0.5 * (d["dsp_floor"][y] + cn)
+                    d["dsp_ceil"][y] = raw / max(ey["ceiling"][C], 1e-3)
+                    d["clap_ceil"][y] = d["clap"][y] / max(ey["emb"]["clap"]["ceiling"], 1e-4)
+                    d["fused"][y] = wf[0] * d["dsp_ceil"][y] + wf[1] * d["clap_ceil"][y]
             if "clap" in emb:
                 ys = list(d["dsp"])
                 rk = lambda v: np.argsort(np.argsort([v[y] for y in ys]))  # noqa: E731
@@ -646,9 +710,11 @@ def validate(store, cache: Path, out: Path, jobs: int) -> None:
         out["per_class"] = per
         return out
 
-    report["b_rank_all_classes"] = rank_run(names)
+    report["b_rank_all_classes"] = rank_run(names, near=False)
     report["b_rank_role_classes"] = rank_run(role_classes)
-    for k in ("b_rank_all_classes", "b_rank_role_classes"):
+    report["b_rank_role_classes_6"] = rank_run(role_classes, n_held=6)
+    report["b_rank_all_classes_6"] = rank_run(names, n_held=6)
+    for k in ("b_rank_all_classes", "b_rank_role_classes", "b_rank_role_classes_6", "b_rank_all_classes_6"):
         print("(b)", k, {m: v for m, v in report[k].items() if m not in ("rank_dsp", "nearest_dsp")}, flush=True)
     report["b_beat_all_classes"] = beat_run(names)
     report["b_beat_role_classes"] = beat_run(role_classes)
@@ -657,8 +723,12 @@ def validate(store, cache: Path, out: Path, jobs: int) -> None:
     (out / "validation_ab.json").parent.mkdir(parents=True, exist_ok=True)
     (out / "validation_ab.json").write_text(json.dumps(report, indent=1))
 
+    if not degradations:  # (c) re-analyses about 170 clips per class: by far the slow part
+        (out / "validation.json").write_text(json.dumps(report, indent=1))
+        return
+
     # (c) degrading real clips must move the score up, step by step
-    pick = [n for n in role_classes if store.info(n)["n_clips"] >= 40]
+    pick =[n for n in role_classes if store.info(n)["n_clips"] >= 40]
     with mp.get_context("fork").Pool(min(jobs, 8)) as pool:
         deg = dict(pool.map(_degrade_job, [(n, str(cache)) for n in pick], chunksize=1))
     c_rep: dict = {"classes": len(pick), "by_degradation": {}}
@@ -696,6 +766,7 @@ def main() -> None:
     ap.add_argument("--build", choices=["features", "embed", "index"], default=None)
     ap.add_argument("--embed-models", default="ast,clap", help="with --build embed: which passes to run (parts are resumable)")
     ap.add_argument("--validate", action="store_true")
+    ap.add_argument("--no-degradations", action="store_true", help="with --validate: skip (c), the slow part")
     a = ap.parse_args()
 
     refs = Path(a.refs).expanduser()
@@ -709,7 +780,7 @@ def main() -> None:
         print(f"features in {time.time() - t:.0f} s")
         return
     if a.build == "embed":
-        build_embed(cache, jobs, models=tuple(m for m in a.embed_models.split(",") if m in ("ast", "clap")))
+        build_embed(cache, jobs, models=tuple(m for m in a.embed_models.split(",") if m in ("ast", "clap")), first=used_first(refs))
         return
     if a.build == "index":
         build_index(refs, cache)
@@ -718,7 +789,7 @@ def main() -> None:
     store = refdist.get_store(cache)
     out = Path(a.out)
     if a.validate:
-        validate(store, cache, out, jobs)
+        validate(store, cache, out, jobs, degradations=not a.no_degradations)
         return
 
     seeds = parse_seeds(a.seeds)
@@ -745,8 +816,12 @@ def main() -> None:
     old = json.loads(Path(a.compare).read_text()) if a.compare else None
     write_report(out, data, old)
     res = data["results"]
-    for n in sorted(res, key=lambda n: -(res[n]["combined"]["score"] or 0))[:10]:
-        print(f"{n:22s} {res[n]['combined']['score']}", "; ".join(x["says"] for x in res[n]["reasons"]))
+    def rank(n):  # fused is the ranking score; the signal score stands in where there is no embedding
+        v = res[n].get("fused")
+        return v if v is not None else (res[n]["combined"]["score"] or 0)
+
+    for n in sorted(res, key=lambda n: -rank(n))[:10]:
+        print(f"{n:22s} {rank(n)}", "; ".join(x["says"] for x in res[n]["reasons"]))
     print(f"{len(res)} scored, {len(data['excluded'])} excluded -> {out / 'refdist.md'} ({data['meta']['wall_seconds']} s)")
 
 

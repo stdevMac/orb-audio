@@ -7,17 +7,25 @@ can act on, each made of named, level-invariant features:
 
 ``spectrum``
     long-term spectrum in 24 ERB bands (dB re total), centroid, spread,
-    roll-off (85 / 95 %), flatness and tilt.
+    roll-off (85 / 95 %), flatness and tilt; and the spectrum *of the onset*
+    (centroid, brightness against the whole sound, flatness, and how far the
+    centroid drifts from the attack to the tail).
 ``envelope``
     rise time, time of the peak, effective duration, temporal centroid,
-    length, crest factor, envelope spread, and the decay (time to fall 10 and
-    20 dB) broadband and in six bands.
+    length, crest factor, envelope spread, the decay (time to fall 10 and
+    20 dB) broadband and in six bands, and the *shape* of the decay: its
+    curvature broadband and below 200 Hz, how long the low end takes to fall
+    10 dB, and how much of the low end arrives late (a thud, a footstep and a
+    passing car differ there more than in their long-term spectrum).
 ``modulation``
-    the modulation spectrum, 0.5-200 Hz in 8 bands, of four audio bands.
+    the modulation spectrum, 0.5-200 Hz in 8 bands, of four audio bands, and
+    the periodicity of the envelope (strength of its autocorrelation peak and
+    the rate it sits at: steps and engines repeat, rain does not).
 ``fine``
     tonal-versus-noise ratio, number of spectral peaks (modal density),
     spectral crest, pitch strength, main peak, inharmonicity, spectral flux,
-    event rate and inter-onset statistics.
+    event rate and inter-onset statistics, and the strength and pitch of a
+    harmonic comb (engines, horns and hums have one, impacts do not).
 
 Real and rendered clips go through the *same* preparation (48 kHz mono, DC
 removed, silence trimmed, impacts cut into isolated events, steady sounds cut
@@ -38,9 +46,41 @@ components. Every number is then reported in two units that make it readable:
 from the class median, 1.0 = like a typical real clip): unlike the set
 distance it does not penalise a set for being less varied than real life.
 
+``nearest`` is the other clip-level number: the distance from each test item
+to its nearest real items of the class, over what a real item of the class
+gets against the other recordings (1.0 = as close to some real recording as
+real recordings are to each other). It does not depend on how many clips are
+scored, so six rendered seeds and three hundred recordings are on the same
+footing; the set distance handles that by taking its floor from held-out real
+sets of the same size (3 / 6 / 12 / 24 clips). ``nearest`` says whether each
+render has a real neighbour; it is poor at telling classes apart (see the
+validation report), so it is reported and never used to rank.
+
 An optional embedding term (CLAP and AST clip embeddings: cosine distance to
 the class centroid, in the same floor / ceiling units) is reported next to
 these, never mixed into ``combined``.
+
+**``fused`` is the ranking score**: use it to order roles, to compare two
+versions of a role and to gate; read ``combined``, the components and the
+reasons to find out *what* is off. It is the weighted mean (1 : 2) of the
+signal distance and the CLAP distance, each divided by its own ceiling:
+
+    fused = (raw_signal / ceiling_signal + 2 * raw_clap / ceiling_clap) / 3
+
+so 1.0 means "as far from the class as real recordings of a different sound"
+and ``fused_real`` (reported with it, typically 0.5-0.7) is where a held-out
+set of real recordings of the class sits. Ceiling units and the CLAP weight
+were chosen on real recordings only: six held-out clips of a class come out
+closest to their own class 86 % of the time with it, against 71 % for the
+mean of the two terms in floor units and 48 % for the signal term alone
+(99 role classes; ``scripts/eval_refdist.py --validate`` reports this as
+(b)). CLAP alone does as well there (91 % top-1, the same mean rank), so the
+signal term is kept for what it adds on rendered sounds, which CLAP has never
+been checked on, and because it is the part that explains itself. Dividing by
+the floor, as ``score`` does, makes a number readable but ranks badly across
+classes: at six clips the floor is noisy and close to the ceiling. ``fused``
+needs the embedding term (``embeddings=`` / ``--embed``); without it there
+is no ``fused`` and ``combined`` stands in.
 
 The reference features live in a cache directory built once from the corpus
 (``scripts/eval_refdist.py --build``); :func:`distance` then only analyses the
@@ -73,28 +113,42 @@ MOD_EDGES = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 200.0)
 ENV_RATE = 500.0  # Hz: frame rate of the band envelopes
 
 _SPEC_SUMMARY = ("centroid", "spread", "rolloff85", "rolloff95", "flatness", "slope")
+# the spectrum of the first 10 ms (what the strike itself sounds like) and how
+# the spectrum moves from there to the tail
+_ONSET = ("onset_cent", "onset_bright", "onset_flat", "cent_drift")
+# the low band (50-200 Hz) on its own: how fast it falls and whether it falls
+# like one exponential (a thud) or holds and then drops (a body, a drum)
+_LOW = ("lf_t10", "lf_curve", "decay_curve", "lf_late")
 _ENV = ("rise", "t_peak", "eff_dur", "t_cent", "dur", "crest", "env_std", "t10", "t20") + tuple(
     f"t20_b{i}" for i in range(len(DECAY_EDGES) - 1)
-)
+) + _LOW
+# is the level periodic (an engine's firing, a walk, a tick) and at what rate
+_PERIOD = ("mod_per", "mod_rate")
+# a comb of harmonics over a low fundamental (engines, motors, horns)
+_COMB = ("comb", "comb_f0")
 _FINE = (
     "tonal_ratio", "peak_density", "spec_crest", "pitch_strength", "f_peak", "inharm", "flux",
     "onset_rate", "ioi_med", "ioi_cv",
-)
+) + _COMB
 
 
 def _layout():
     names, comp, w = [], [], []
-    for i in range(N_ERB):  # the band shape is half the component, the summaries the other half
+    # the band shape weighs as much as the six summaries together; each onset
+    # feature weighs as much as one summary (weights are normalised per component)
+    for i in range(N_ERB):
         names.append(f"erb{i:02d}"); comp.append(0); w.append(0.5 / N_ERB)
-    for n in _SPEC_SUMMARY:
+    for n in _SPEC_SUMMARY + _ONSET:
         names.append(n); comp.append(0); w.append(0.5 / len(_SPEC_SUMMARY))
     for n in _ENV:
         names.append(n); comp.append(1); w.append(1.0)
     for b in range(len(MOD_AUDIO_EDGES) - 1):
         for m in range(len(MOD_EDGES) - 1):
             names.append(f"mod{b}_{m}"); comp.append(2); w.append(1.0)
+    for n in _PERIOD:  # together they weigh as much as one audio band's modulation spectrum
+        names.append(n); comp.append(2); w.append(4.0)
     for n in _FINE:
-        names.append(n); comp.append(3); w.append(1.0)
+        names.append(n); comp.append(3); w.append(1.5 if n in _COMB else 1.0)
     return tuple(names), np.array(comp), np.array(w)
 
 
@@ -105,15 +159,17 @@ _IX = {n: i for i, n in enumerate(DIMS)}
 # A feature that can be undefined for a good reason (never falls 20 dB, fewer
 # than three peaks): how often it is undefined is itself compared.
 _NAN_MATTERS = np.zeros(D, bool)
-for _n in ("t10", "t20", "inharm", "ioi_med", "ioi_cv") + tuple(f"t20_b{i}" for i in range(len(DECAY_EDGES) - 1)):
+for _n in ("t10", "t20", "inharm", "ioi_med", "ioi_cv", "lf_t10", "lf_curve", "decay_curve", "mod_rate", "comb_f0") + tuple(
+    f"t20_b{i}" for i in range(len(DECAY_EDGES) - 1)
+):
     _NAN_MATTERS[_IX[_n]] = True
 
 # Which features count for which kind of sound.
 KIND_MASK = {k: np.ones(D, bool) for k in KINDS}
-for _n in _ENV:  # a steady sound has no attack, length or decay of its own
+for _n in _ENV + _ONSET:  # a steady sound has no attack, length or decay of its own
     if _n not in ("crest", "env_std"):
         KIND_MASK["bed"][_IX[_n]] = False
-for _n in ("onset_rate", "ioi_med", "ioi_cv"):  # an isolated hit is one event by construction
+for _n in ("onset_rate", "ioi_med", "ioi_cv") + _PERIOD:  # an isolated hit is one event by construction
     KIND_MASK["impact"][_IX[_n]] = False
 
 # The smallest spread a feature is ever normalised by (in its own unit), so a
@@ -121,7 +177,9 @@ for _n in ("onset_rate", "ioi_med", "ioi_cv"):  # an isolated hit is one event b
 _ABS = {"centroid": 0.1, "spread": 0.1, "rolloff85": 0.1, "rolloff95": 0.1, "flatness": 0.5, "slope": 0.3,
         "crest": 0.5, "env_std": 0.3, "tonal_ratio": 0.03, "peak_density": 0.15, "spec_crest": 1.0,
         "pitch_strength": 0.03, "f_peak": 0.1, "inharm": 0.02, "flux": 0.2, "onset_rate": 0.05,
-        "ioi_med": 0.05, "ioi_cv": 0.05}
+        "ioi_med": 0.05, "ioi_cv": 0.05, "onset_cent": 0.1, "onset_bright": 0.1, "onset_flat": 0.5,
+        "cent_drift": 0.1, "lf_curve": 0.1, "decay_curve": 0.1, "lf_late": 1.0, "mod_per": 0.03, "mod_rate": 0.15,
+        "comb": 0.5, "comb_f0": 0.15}
 ABS_MIN = np.array([_ABS.get(n, 1.0 if n.startswith(("erb", "mod")) else 0.05) for n in DIMS])
 
 QGRID = np.linspace(0.05, 0.95, 19)
@@ -321,6 +379,51 @@ def _smooth(p: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(p, np.ones(n) / n, mode="same")
 
 
+def _curve(db: np.ndarray, rate: float) -> float:
+    """Shape of a decay: log2 of (time to fall 20 dB / time to fall 10 dB).
+
+    1.0 is one exponential; above it the sound drops fast and then lingers,
+    below it it holds and then drops.
+    """
+    i = int(np.argmax(db))
+    b10 = np.nonzero(db[i:] < db[i] - 10.0)[0]
+    b20 = np.nonzero(db[i:] < db[i] - 20.0)[0]
+    if len(b10) == 0 or len(b20) == 0:
+        return float("nan")
+    return float(np.log2((1000.0 * b20[0] / rate + 4.0) / (1000.0 * b10[0] / rate + 4.0)))
+
+
+_COMB_F0 = np.geomspace(25.0, 1200.0, 96)
+_COMB_K = np.arange(1, 11)
+
+
+def _comb(x: np.ndarray) -> tuple[float, float]:
+    """(strength in dB, log2 f0 or NaN) of the best comb of harmonics below 5 kHz.
+
+    The long-term spectrum is whitened (peaks above a running median); for
+    every candidate fundamental the level at its first ten harmonics is
+    compared with the level half-way between them.
+    """
+    from scipy.ndimage import maximum_filter1d, median_filter
+
+    n_fft = 16384
+    S = _stft_power(x, n_fft, n_fft // 4).mean(0)
+    df = SR / n_fft
+    hi = int(5200.0 / df)
+    SdB = _db(S[:hi] + 1e-12)
+    W = np.clip(SdB - median_filter(SdB, size=51, mode="nearest"), 0.0, 30.0)
+    W[: int(20.0 / df)] = 0.0
+    Wm = maximum_filter1d(W, size=3, mode="nearest")
+    fk = _COMB_F0[:, None] * _COMB_K[None, :]
+    ok = fk <= 5000.0
+    on = np.where(ok, Wm[np.minimum(np.rint(fk / df).astype(int), hi - 1)], 0.0).sum(1) / ok.sum(1)
+    off = np.where(ok, W[np.minimum(np.rint((fk + 0.5 * _COMB_F0[:, None]) / df).astype(int), hi - 1)], 0.0).sum(1) / ok.sum(1)
+    score = on - off
+    j = int(np.argmax(score))
+    s = float(max(score[j], 0.0))
+    return s, (float(np.log2(_COMB_F0[j])) if s >= 6.0 else float("nan"))
+
+
 def features(item: np.ndarray) -> np.ndarray:
     """All features of one prepared item (48 kHz mono, unit RMS) -> (D,) float32, NaN = undefined."""
     from scipy.ndimage import median_filter
@@ -379,6 +482,38 @@ def features(item: np.ndarray) -> np.ndarray:
         if btot[b] > 1e-4 * btot.sum():  # the band holds real energy
             out[_IX[f"t20_b{b}"]] = _fall_time(_db(_smooth(BD[:, b], 5) + eps), 20.0, ENV_RATE)
 
+    out[_IX["decay_curve"]] = _curve(sm, ENV_RATE)
+
+    # the low band on its own, cut out exactly (one FFT of the whole item)
+    Xf = np.fft.rfft(x)
+    ff = np.fft.rfftfreq(len(x), 1.0 / SR)
+    xl = np.fft.irfft(Xf * ((ff >= DECAY_EDGES[0]) & (ff < DECAY_EDGES[1])), len(x))
+    if float(np.sum(xl**2)) > 1e-4 * float(np.sum(x**2)) and len(xl) >= 960:
+        low_db = _db(_frame_power(np.concatenate([np.zeros(480), xl, np.zeros(480)]), hop_b, 960) + eps)  # 20 ms windows
+        out[_IX["lf_t10"]] = _fall_time(low_db, 10.0, ENV_RATE)
+        out[_IX["lf_curve"]] = _curve(low_db, ENV_RATE)
+    ic = int(np.searchsorted(np.cumsum(env_p), 0.5 * env_p.sum()))  # half of the energy is before this frame
+    if 1 <= ic < len(env_p) - 1:
+        early = (BD[:ic, 0].sum() + eps) / (env_p[:ic].sum() + eps)
+        late = (BD[ic:, 0].sum() + eps) / (env_p[ic:].sum() + eps)
+        out[_IX["lf_late"]] = float(np.clip(_db(late) - _db(early), -30.0, 30.0))
+
+    # ---- the onset's own spectrum (10 ms around the peak) ------------------
+    fb = np.fft.rfftfreq(512, 1.0 / SR)
+    selb = (fb >= 150.0) & (fb <= 16000.0)
+    lfb = np.log2(fb[selb])
+    ib = int(np.argmax(env_p))
+    on_s = PB[max(ib - 2, 0) : ib + 3, selb].mean(0) + eps
+    all_s = PB[:, selb].mean(0) + eps
+    c_on = float((on_s * lfb).sum() / on_s.sum())
+    out[_IX["onset_cent"]] = c_on
+    out[_IX["onset_bright"]] = c_on - float((all_s * lfb).sum() / all_s.sum())
+    out[_IX["onset_flat"]] = float(np.mean(_db(on_s)) - _db(np.mean(on_s)))
+    tail = PB[ib + 10 :, selb]  # from 20 ms after the peak
+    if len(tail) >= 5 and float(tail.sum()) > 1e-4 * float(PB[:, selb].sum()):
+        tl = tail.mean(0) + eps
+        out[_IX["cent_drift"]] = float((tl * lfb).sum() / tl.sum()) - c_on
+
     # ---- modulation spectrum of four audio bands ---------------------------
     BM = PB @ _rect_matrix(512, MOD_AUDIO_EDGES).T
     n = BM.shape[0]
@@ -399,7 +534,28 @@ def features(item: np.ndarray) -> np.ndarray:
                 v = 2.0 * A[sel].sum() / (n * (win**2).sum()) if sel.any() else 0.0
                 out[_IX[f"mod{b}_{m}"]] = float(np.clip(_db(v + 1e-6), -60.0, 20.0))
 
+    # is the level periodic? autocorrelation of the detrended broadband envelope
+    if n >= 200:  # 0.4 s
+        a = np.sqrt(env_p)
+        a = a - _smooth(a, min(251, 2 * (n // 4) + 1))
+        A = np.abs(np.fft.rfft(a, 2 * n)) ** 2
+        r = np.fft.irfft(A)[: n // 2]
+        if r[0] > 0:
+            r = r / r[0] * n / (n - np.arange(n // 2))  # unbiased: fewer products at long lags
+            neg = np.nonzero(r < 0.0)[0]
+            lo_lag = max(5, int(neg[0]) if len(neg) else n)  # past the central lobe, at most 100 Hz
+            hi_lag = min(n // 2, int(2.0 * ENV_RATE))
+            if hi_lag - lo_lag >= 3:
+                j = lo_lag + int(np.argmax(r[lo_lag:hi_lag]))
+                per = float(np.clip(r[j], 0.0, 1.0))
+                out[_IX["mod_per"]] = per
+                if per >= 0.15:
+                    out[_IX["mod_rate"]] = float(np.log2(ENV_RATE / j))
+            else:
+                out[_IX["mod_per"]] = 0.0
+
     # ---- fine structure ----------------------------------------------------
+    out[_IX["comb"]], out[_IX["comb_f0"]] = _comb(x)
     S = _stft_power(x, 4096, 1024).mean(0)
     f = np.fft.rfftfreq(4096, 1.0 / SR)
     sel = (f >= 100.0) & (f <= 12000.0)
@@ -555,6 +711,57 @@ def item_typicality(ref: RefSet, X: np.ndarray, kind: str) -> np.ndarray:
         return np.nanmean(np.stack(parts), axis=0)
 
 
+NEAR_K = 3  # neighbours averaged
+NEAR_PER_CLIP = 4  # reference items kept per recording
+NEAR_MAX = 600  # reference items kept per class
+
+
+def item_distances(A: np.ndarray, B: np.ndarray, scale: np.ndarray, kind: str) -> np.ndarray:
+    """Distance between every item of ``A`` and every item of ``B`` -> (len(A), len(B)).
+
+    Per component the weighted mean of |a - b| in class sigmas (capped; a
+    feature defined on one side only costs 2 sigma where that matters, and is
+    skipped otherwise), then the mean of the components: the item-to-item
+    cousin of :func:`raw_distance`.
+    """
+    A = np.asarray(A, np.float64) / scale[None, :]
+    B = np.asarray(B, np.float64) / scale[None, :]
+    tot = np.zeros((len(A), len(B)))
+    cnt = np.zeros((len(A), len(B)))
+    for c in range(len(COMPONENTS)):
+        m = KIND_MASK[kind] & (DIM_COMP == c)
+        if not m.any():
+            continue
+        w, nm, Bm = DIM_W[m], _NAN_MATTERS[m], B[:, m]
+        fb = np.isfinite(Bm)
+        step = max(1, int(2_000_000 // max(1, len(B) * int(m.sum()))))
+        for i in range(0, len(A), step):
+            Am = A[i : i + step, m]
+            fa = np.isfinite(Am)
+            d = np.abs(Am[:, None, :] - Bm[None, :, :])
+            d = np.where((fa[:, None, :] ^ fb[None, :, :]) & nm[None, None, :], 2.0, d)
+            ok = np.isfinite(d)
+            ws = (ok * w[None, None, :]).sum(-1)
+            s = (np.where(ok, np.minimum(d, DIM_CAP), 0.0) * w[None, None, :]).sum(-1)
+            good = ws > 0
+            tot[i : i + step] += np.where(good, s / np.maximum(ws, 1e-12), 0.0)
+            cnt[i : i + step] += good
+    return np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)
+
+
+def knn_mean(Dm: np.ndarray, k: int = NEAR_K) -> np.ndarray:
+    """Per row: mean of the ``k`` smallest finite distances (NaN when a row has none)."""
+    Dm = np.where(np.isfinite(Dm), Dm, np.inf)
+    k = max(1, min(k, Dm.shape[1])) if Dm.shape[1] else 0
+    if k == 0:
+        return np.full(len(Dm), np.nan)
+    part = np.sort(np.partition(Dm, k - 1, axis=1)[:, :k], axis=1)
+    part = np.where(np.isfinite(part), part, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return np.nanmean(part, axis=1)
+
+
 # What a signed shift means, for the people who will fix the engine.
 _REASONS = {
     "centroid": ("too dark", "too bright"),
@@ -574,6 +781,10 @@ _REASONS = {
     "flux": ("spectrum too static over time", "spectrum changes too much"),
     "onset_rate": ("too few events", "too many events"),
     "f_peak": ("main peak too low", "main peak too high"),
+    "onset_bright": ("attack too dull against the body", "attack too bright against the body"),
+    "lf_t10": ("low end dies too fast", "low end booms too long"),
+    "mod_per": ("less rhythmic / periodic than real", "too regular / periodic"),
+    "comb": ("lacks a harmonic series (real has one)", "too harmonic / buzzy"),
 }
 _GROUPS = {
     "low_end": [i for i in range(N_ERB) if _erb_matrix(2048)[1][i] < 250.0],
@@ -673,6 +884,35 @@ class RefStore:
         rows = [self._rows[kind][int(c)] for c in clip_ids if int(c) in self._rows[kind]]
         return X[np.concatenate(rows)] if rows else np.zeros((0, D), np.float32)
 
+    def near_set(self, kind: str, clip_ids) -> tuple[np.ndarray, np.ndarray]:
+        """A few items of every clip (at most NEAR_MAX in all) and the clip each came from."""
+        X, _ = self.feat(kind)
+        rows, own = [], []
+        for c in clip_ids:
+            g = self._rows[kind].get(int(c))
+            if g is None:
+                continue
+            pick = g[np.unique(np.rint(np.linspace(0, len(g) - 1, min(len(g), NEAR_PER_CLIP))).astype(int))]
+            rows.append(pick)
+            own.extend([int(c)] * len(pick))
+        if not rows:
+            return np.zeros((0, D), np.float32), np.zeros(0, int)
+        r, o = np.concatenate(rows), np.array(own)
+        if len(r) > NEAR_MAX:
+            sel = np.unique(np.rint(np.linspace(0, len(r) - 1, NEAR_MAX)).astype(int))
+            r, o = r[sel], o[sel]
+        return X[r], o
+
+    def nearest(self, name: str, X: np.ndarray, exclude=()) -> float:
+        """Mean over the items of ``X`` of the distance to their nearest real items of ``name``."""
+        e = self.info(name)
+        ex = set(int(c) for c in exclude)
+        R, _ = self.near_set(e["kind"], [c for c in e["clips"] if c not in ex] if ex else e["clips"])
+        if not len(R) or not len(X):
+            return float("nan")
+        d = knn_mean(item_distances(X, R, self.ref(name).scale, e["kind"]))
+        return float(np.nanmean(d)) if np.isfinite(d).any() else float("nan")
+
     def embeddings(self) -> dict | None:
         if self._emb is None and (self.cache / "embed.npz").exists():
             with np.load(self.cache / "embed.npz") as z:
@@ -734,6 +974,10 @@ class RefStore:
             "reasons": reasons(shift),
             "worst_features": [{"feature": n, "d": round(v, 2), "z": _r(shift[_IX[n]])} for n, v in worst],
         }
+        if e.get("near_floor"):
+            nr = self.nearest(name, X)
+            nf = max(e["near_floor"], 1e-3)
+            out["nearest"] = {"score": _r(nr / nf), "ceiling": _r(e.get("near_ceiling", float("nan")) / nf), "raw": _r(nr)}
         if E:
             emb = self.embeddings() or {}
             out["embedding"] = {}
@@ -744,13 +988,37 @@ class RefStore:
                     out["embedding"][m] = {
                         "score": _r(dist / fl), "ceiling": _r(e["emb"][m]["ceiling"] / fl), "raw": _r(dist, 4),
                     }
-            # Signal distance and CLAP distance, each in units of the class's own
-            # held-out real recordings, averaged: the pair separates classes that
-            # the signal features alone confuse (see the validation report).
-            cl = out["embedding"].get("clap")
-            if cl and cl["score"] is not None and s[len(COMPONENTS)] == s[len(COMPONENTS)]:
-                out["fused"] = _r(0.5 * (float(s[len(COMPONENTS)]) + cl["score"]))
+            fused, real = fused_score(out["combined"], out["embedding"].get("clap"))
+            if fused is not None:
+                out["fused"], out["fused_real"] = fused, real
         return out
+
+
+# Weights of the signal term and the CLAP term in the ranking score.
+FUSED_W = (1.0, 2.0)
+
+
+def fused_score(combined: dict, clap: dict | None) -> tuple[float | None, float | None]:
+    """The ranking score and where real recordings sit on it -> (fused, fused_real).
+
+    Takes the two packed scores of a result (``combined`` and
+    ``embedding["clap"]``: ``score`` and ``ceiling`` in floor units, so
+    ``score / ceiling`` is the raw distance over the raw ceiling) and returns
+    their weighted mean in *ceiling* units: 1.0 = as far from the class as
+    real recordings of a different sound. ``fused_real`` is the same mean for
+    a held-out set of real recordings of the class (floor / ceiling).
+    Works on results written before ``fused`` had this definition.
+    """
+    if not clap:
+        return None, None
+    terms = []
+    for p in (combined, clap):
+        s, c = p.get("score"), p.get("ceiling")
+        if s is None or c is None or not c > 0:
+            return None, None
+        terms.append((s / c, 1.0 / c))
+    w = np.array(FUSED_W) / sum(FUSED_W)
+    return _r(sum(wi * t[0] for wi, t in zip(w, terms))), _r(sum(wi * t[1] for wi, t in zip(w, terms)))
 
 
 def _r(v, nd: int = 3):
@@ -825,6 +1093,15 @@ def build_index(cache: Path, classes: dict[str, dict], min_clips: int = 12, seed
             e["floor"][str(k)] = [float(v) for v in np.nanmedian(np.stack(vals), axis=0)]
         typ = item_typicality(full, X, kind)
         e["typ_floor"] = float(np.nanmedian(typ))
+        # nearest real items: what a real item gets against the other recordings
+        R, own = store.near_set(kind, clips)
+        gid = {c: g for c, g in zip(clips, groups)}
+        og = np.array([gid[int(c)] for c in own])
+        Dm = item_distances(R, R, scale, kind)
+        Dm[og[:, None] == og[None, :]] = np.inf
+        nn = knn_mean(Dm)
+        e["near_floor"] = float(np.nanmean(nn)) if np.isfinite(nn).any() else None
+        near_o = []
         others, typ_o = [], []
         for other in names:
             if other == name or overlap(clips, keep[other]["clips"]) >= 0.2:
@@ -835,6 +1112,10 @@ def build_index(cache: Path, classes: dict[str, dict], min_clips: int = 12, seed
             if len(Xo):
                 others.append(raw_distance(full, Xo, kind)[0])
                 typ_o.append(float(np.nanmedian(item_typicality(full, Xo, kind))))
+                no = knn_mean(item_distances(store.near_set(kind, pick)[0], R, scale, kind))
+                if np.isfinite(no).any():
+                    near_o.append(float(np.nanmean(no)))
+        e["near_ceiling"] = float(np.median(near_o)) if near_o else float("nan")
         e["ceiling"] = [float(v) for v in np.nanmedian(np.stack(others), axis=0)] if others else [float("nan")] * 5
         e["ceiling_p10"] = [float(v) for v in np.nanquantile(np.stack(others), 0.1, axis=0)] if others else [float("nan")] * 5
         e["typ_ceiling"] = float(np.median(typ_o)) if typ_o else float("nan")
