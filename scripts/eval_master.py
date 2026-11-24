@@ -248,7 +248,15 @@ def limiter_cases(ceiling: float = -1.0) -> dict:
 def corpus(quick: bool) -> dict[str, tuple[np.ndarray, dict | None]]:
     """name -> (audio, spec or None). The noise suite, then every role x seeds."""
     clips: dict[str, tuple[np.ndarray, dict | None]] = {}
-    for name, spec in eval_noise.suite():
+    suite = list(eval_noise.suite())
+    by_name = dict(suite)
+    # Small live rooms with every source far away: the renders that reach the
+    # space mixer's 0.98 peak guard.
+    for sp in ("bathroom", "closet"):
+        base = by_name.get(f"space/{sp}")
+        if base is not None:
+            suite.append((f"space/{sp}_far", {**base, "events": [dict(e, distance=6.0) for e in base["events"]]}))
+    for name, spec in suite:
         clips[f"suite/{name}"] = (api.render_spec(spec), spec)
     roles = sorted(quality.role_table())
     seeds = (0,) if quick else (0, 1, 2)
@@ -263,6 +271,8 @@ def corpus(quick: bool) -> dict[str, tuple[np.ndarray, dict | None]]:
 def _kind(name: str, spec: dict | None) -> str:
     if spec is None:
         return "role"
+    if spec.get("space", "none") != "none" or any("distance" in e for e in spec["events"]):
+        return "space"  # rendered in a space: longer than the Spec, the tail rings out
     return "bed" if not spec["events"] else "mix"
 
 
@@ -322,7 +332,7 @@ def _spread(v: list[float]) -> tuple[float, float, float]:
 
 def preset_tables(rows: dict) -> tuple[str, list[str]]:
     lines, problems = [], []
-    kinds = ("bed", "mix", "role")
+    kinds = ("bed", "mix", "space", "role")
     b_int = {k: [r["before"]["integrated_lufs"] for r in rows.values() if r["kind"] == k] for k in kinds}
     b_mom = {k: [r["before"]["momentary_max_lufs"] for r in rows.values() if r["kind"] == k] for k in kinds}
     over = sum(r["tp_fft16_before"] > -1.0 for r in rows.values())
@@ -400,6 +410,20 @@ def long_mix_table(rows: dict, clips: dict) -> str:
             ok = sum(r["on_target"] for r in reps)
             lines.append(f"  {'':<10} cap {cap:g} dB on the {len(short)} short ones: {ok} on target, worst {min(r['error_lu'] for r in reps):+.2f} LU, "
                          f"gain up to {max(r['gain_db'] for r in reps):+.1f} dB, reduction up to {max(r['gain_reduction_db'] for r in reps):.1f} dB")
+    return "\n".join(lines)
+
+
+def space_table(rows: dict, clips: dict, preset: str = "streaming") -> str:
+    """Cues in a space, one line each: the tail is part of what is mastered."""
+    lines = [f"cues in a space under {preset} (length is the rendered cue, tail included; the Spec says 8.0 s):",
+             f"  {'cue':<28}{'len s':>7}{'peak':>7}{'TP in':>8}{'mode':>11}{'gain':>7}{'GR':>6}{'LUFS':>8}{'max M':>8}{'err':>7}{'TP out':>8}  stopped by"]
+    for n, r in rows.items():
+        if r["kind"] != "space":
+            continue
+        x, p = clips[n][0], r["presets"][preset]
+        lines.append(f"  {n[len('suite/'):]:<28}{x.shape[0] / SR:>7.2f}{float(np.abs(x).max()):>7.3f}{r['tp_fft16_before']:>8.2f}"
+                     f"{p['mode']:>11}{p['gain_db']:>+7.1f}{p['gr_db']:>6.2f}{p['lufs']:>8.2f}{p['momentary']:>8.2f}"
+                     f"{p['error_lu']:>+7.2f}{p['tp_fft16']:>8.2f}  {p['limited_by'] or '-'}")
     return "\n".join(lines)
 
 
@@ -580,6 +604,8 @@ def main() -> int:
     print(shortfall_table(rows))
     print()
     print(long_mix_table(rows, clips))
+    print()
+    print(space_table(rows, clips))
 
     print("\n== pack mode (master_set, game preset, 5 one-shots at different levels)")
     pack = pack_case()

@@ -322,6 +322,25 @@ def test_render_spec_default_is_untouched_and_master_is_an_option():
     assert rep["preset"] == "game"
 
 
+def test_master_covers_the_tail_of_a_cue_in_a_space():
+    # A cue in a space runs past its Spec's duration; the whole of it, tail
+    # included, is what gets mastered. A small live room with a far source is
+    # the render that reaches the space mixer's peak guard.
+    for space, distance in (("cathedral", None), ("bathroom", 6.0)):
+        # late in the cue, so that even the short room is still ringing at its end
+        events = [dict(e, t=1.7, **({"distance": distance} if distance else {})) for e in SPEC["events"]]
+        spec = {**SPEC, "space": space, "events": events}
+        plain = api.render_spec(spec)
+        assert plain.shape[0] > int(SPEC["duration"] * SR)
+        out = api.render_spec(spec, master="streaming")
+        assert out.shape == plain.shape and out.dtype == np.float32
+        ref, rep = api.master_audio(plain, "streaming")
+        assert np.array_equal(out, ref)
+        assert _fft_true_peak(out) <= -1.0 + 1e-6
+        assert rep["on_target"] or rep["limited_by"] is not None
+        assert rep["error_lu"] <= 0.2
+
+
 def test_master_is_not_part_of_the_spec():
     from orb.tools import SPEC_SCHEMA, validate_spec
 
