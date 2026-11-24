@@ -23,7 +23,8 @@ rendered).
 
 - Times in seconds, decays as T60 (s), levels in dB, frequencies in Hz.
 - An event instance is normalised to a waveform peak of 1 at `effort=1`. A
-  texture preset is normalised to an RMS of 0.1 at `level=1`.
+  texture preset renders at its stored `rms` (0.1 unless its crest factor
+  forbids it) at `level=1`.
 - Renderers return float64 `(n, 2)` (`channels=1` gives `(n,)`), are
   deterministic for a given `rng` state, and never click: events start under a
   contact ramp and end under an 8 ms fade, textures fade at both ends unless
@@ -73,7 +74,8 @@ An **instance** (one fitted event; also accepted wherever a preset is):
 | `modes` | `f`, `t60`, `a` (linear, relative to peak 1), `ph` (rad, cosine phase at the onset); optional `t60b` + `xb` (second decay stage that starts `xb` dB down), `gc` + `gt` (pitch glide: starts `gc` cents off, relaxes with time constant `gt`) |
 | `trans` | the transient as up to 8 damped wavelets with T60 < 30 ms: `f`, `t60`, `a`, `ph`. Parametric, not a stored waveform |
 | `resid` | per band: `lv` (dB power at the onset), `t1`, `xb`, `t2` (two-stage decay: `P0 [(1-c) 10^(-6t/t1) + c 10^(-6t/t2)]`, `c = 10^(-xb/10)`; `xb = 60` means single stage); `atk` (s, rise of the noise); optional `coh` (inter-channel coherence per band; a default curve is used when absent) |
-| `lead`, `hits` | optional second contact on the same object: the main contact starts `lead` s into the event, and each `[dt, gain_db]` of `hits` is another hit at `dt` s, rendered as a softer strike of the same instance |
+| `resid.pk`, `resid.tp` | optional onset burst of the residual: `pk` dB over `lv`, falling with time constant `tp` (s). This is what puts the noise part of the attack on the contact |
+| `lead`, `hits` | optional second contact on the same object: the main contact starts `lead` s into the event, and each entry of `hits` is another hit at `dt` s: `[dt, instance]`, a contact fitted on its own (the usual case), or `[dt, gain_db]`, a softer strike of the same instance |
 | `vel_exp`, `resid_exp`, `nl`, `x_ref` | optional physical exponents an engine may set: level vs effort (default 1), extra residual growth with effort (0.3), tension-modulation glide (0), strike position of the recording (0.31) |
 
 `var` (all fitted with robust SDs, see `src/orb/fit/variation.py`):
@@ -106,36 +108,141 @@ dB; modes paired by nearest frequency) or two texture presets.
 
 ## Texture preset format
 
+A **family** (what `fits/<name>.py` holds) is up to three fitted clips of one
+class and the spreads between the class's clips:
+
 ```python
 {"kind": "texture",
- "lv":  [40],        # long-term band power, dB
- "ms":  [40][10],    # modulation spectrum: dB variance of the log envelope per
-                     # octave of modulation frequency (0.5 .. 256 Hz), in excess
-                     # of plain band noise
- "cc":  [40][K],     # loadings of each band's envelope on K shared modulators
- "coh": [40],        # optional inter-channel coherence (stereo sources only)
- "ev":  {...},       # optional micro-event layer
- "har": {...}}       # optional periodic layer
+ "protos": [texture, ...],
+ "var": {"tilt": dB / octave, "band": dB, "depth": log2, "rate": log2,
+         "f0": cents, "mix": 0..1}}
 ```
 
-`ev`: `rate` (1/s), `ioi_cv` (regularity: 1 = Poisson, < 1 regular, > 1
-bursty), `lv` (dB power of the layer), `amp` (mean, SD in dB), `f` (median Hz,
-SD in octaves), `t60` (median s, SD log10), `chirp` (median, SD in octaves
-over the event), `ton` (0 noise burst .. 1 damped sinusoid), `prof` (band
-profile of the bursts), optional `width`, `kernels`.
+A **texture** (one fitted clip; also accepted wherever a preset is):
+
+```python
+{"kind": "texture", "v": 2,
+ "lv":  [40],        # expected power of the noise layer per ERB band, dB
+ "q":   [20][8],     # level distribution per pair of bands: dB re the median at
+                     # the probabilities core.Q_PROBS (1 % .. 99.9 %)
+ "ms":  [20][12],    # weight (dB) of each octave of modulation rate,
+                     # 0.0625 .. 128 Hz (core.tex_mod_centers())
+ "cs":  [40][2],     # loadings on two shared modulators below 4 Hz
+ "cf":  [40][2],     # ... and two above
+ "ev":  {...},       # optional micro-event layer
+ "har": {...},       # optional periodic layer
+ "coh": [40],        # optional inter-channel coherence (stereo sources only)
+ "crest": 12.3,      # peak / RMS of the recording (informative; the proof compares)
+ "rms": 0.05}        # output RMS at level=1, see "Level" below
+```
+
+The noise layer is a Gaussian process per band with the modulation weights
+`ms`, mapped point by point onto the level distribution `q`: mean, variance,
+skew and kurtosis of the band envelopes are all in `q`, and the slow part of
+`ms` (below 1 Hz) with the shared slow modulators `cs` is the gust / swell
+model (level and tilt move together because the loadings differ across bands).
+
+`ev`: `rate` (1/s), `c` and `fb` (onset process: `c` <= 1 is a renewal process
+with that interval CV, 1 = Poisson; `c` > 1 is a Poisson process whose rate
+wanders log-normally with spread `c - 1` below `fb` Hz: bursts), `amp` =
+`[law, mu, sd, lo, hi]` (event energy in dB: law 0 normal, law 1 exponential
+above `lo`, a power law; always cut at `lo` / `hi`, the recording's own 1 % and
+99.5 %), `f` (median Hz, SD in octaves), `t60` (median s, SD log10, slope
+against log frequency), `chirp` (median, SD in octaves / s; upward for bubbles),
+`ton` (share of damped sinusoids; the rest are noise bursts with the band
+profile `prof`), `eq` (per-band correction from the joint fit).
 
 `har`: `f0`, `h` (harmonic levels, dB), `ph`, `jit` (% cycle-to-cycle),
 `shim` (dB), `drift` (cents, rate), `cyd` / `cyp` (per band: depth and phase
-of the noise pulsing with the cycle).
+of the noise pulsing with the cycle, i.e. noise modulated at the firing rate).
+
+**Level.** A texture is fitted at an RMS of 0.1 and stored with `rms`, the
+level at which it renders at `level=1`: 0.1, or lower when the recording's
+crest factor is so high that 0.1 would clip (`rms * crest` stays at or under 0.6).
+Ordinary presets need no limiter; a sparse one (single crackles in silence) is
+simply quieter, as the recording is.
 
 ### Texture controls (`core.render_texture`)
 
 `loop`, `level`, `rate` (event rate, drift speed), `pitch` (f0 and event
-frequencies), `tilt` (dB / octave), `depth` (modulation depth), `layers` and
-`gains` (`noise` / `events` / `harm`), `channels`, and
+frequencies), `rpm` (rotary sources: f0 and the cycle-locked pulsing follow,
+harmonic levels are re-read from the recorded spectral envelope, +3 dB per
+doubling), `tilt` (dB / octave), `depth` (scales the level distributions about
+their medians; 0 is stationary noise), `vary` (scale of the family's `var`; 0
+is the fitted clip), `proto`, `crng` (which clip and where between clips),
+`layers` and `gains` (`noise` / `events` / `harm`), `channels`, and
 `kernel_fn(rng, i) -> np.ndarray`, which replaces the built-in micro-event
 kernel, e.g. with a fitted three-part event (this is how `granular` should
 make gravel, and `liquids` drips inside a pour).
+
+`core.texture_instance(preset, crng, vary, proto)` returns the concrete
+texture and the draw's offsets when an engine needs to hold one place.
+
+### How a texture is fitted (`orb.fit.texture.fit_texture`)
+
+1. **Statistics** (`orb.fit.texstats.measure`): band powers, level quantiles,
+   modulation power per octave from 0.06 Hz (only bands the clip is long
+   enough for: 1.5 periods), cross-band correlations of the slow and fast
+   envelopes, envelope asymmetry. `texstats.distance` compares two of them.
+2. **Analysis by synthesis** (`refine`): render the preset, measure the same
+   statistics, move `q`, `ms`, `cs`, `cf` towards the target, repeat. `lv` is
+   not iterated: it is the target band power minus what the event and harmonic
+   layers put into the band, so the three layers together carry the
+   recording's long-term spectrum by construction.
+3. **Micro-events** (`orb.fit.microevents`): onsets are peaks over a running
+   background in six bands at 2 kHz frame rate, with per-band thresholds set
+   on phase-randomised noise of the same spectrum (0.3 false events / s), the
+   rate corrected for the detector's dead time. With an event layer the noise
+   keeps a symmetric level distribution (`background_q`: the bursts belong to
+   the events) and rate, level law, interval CV and decay are calibrated until
+   a render shows the recording's detected statistics (counting only render
+   events at least as strong as the recording's weakest).
+4. **Harmonic layer**: f0 from the autocorrelation, tracked per frame (jitter,
+   drift), harmonic amplitudes, cycle-locked noise per band. Mains hum
+   (50 / 60 Hz and doubles with no jitter) is not a source.
+5. **Model selection**: with 8 s or more, the candidates `noise`, `noise+ev`,
+   `noise+har`, `noise+ev+har` are fitted on the first half and scored on the
+   second (statistics distance + event statistics + harmonicity + crest
+   factor error in dB / 3); a layer stays only when it lowers the held-out
+   score by 5 %. The chosen structure is then fitted on the whole clip.
+   `diag["select"]` has the scores.
+6. **Family** (`orb.fit.library.build_texture`): clips are fitted one by one,
+   outliers (feature distance beyond median + 3 robust SD) and clips labelled
+   with a class of another family are dropped (a family lists under `also`
+   the classes it may share: every hail clip of the corpus is also labelled
+   rain), the medoids become `protos`,
+   and `var` is the robust spread between clips of tilt, band shape,
+   modulation depth, rate and f0. The modulation bands a short prototype
+   could not measure are filled from the family's long clips (`pool_slow`).
+
+### Noise from the recordings
+
+Recording noise must not reach a preset.
+
+- Events: the clip's background is estimated before the onset (or from its
+  quietest frames) per band and subtracted from the residual levels; a band's
+  decay is followed only down to `GATE_DB` (8 dB) above the background and is
+  kept only when its onset stands `PEAK_DB` (12 dB) above it; modal decays are
+  capped at what was measured above the floor (`cap_modes`, and `cap_resid`
+  for the residual bands, none of which rings longer than 4 s); events under
+  `SNR_PROTO` (35 dB) are never prototypes and those under `SNR_STATS` (20 dB)
+  do not count in the spreads.
+- The renderer adds no floor of its own. A residual band is an envelope times
+  band noise at the band's low rate; a sharp onset fills that whole baseband,
+  and its hard edge (half the band rate, or 0 Hz for the lowest band) used to
+  ring over the entire buffer as a sinc tail, 70 to 85 dB under the event and
+  stationary. `Bank.add(..., taper=True)` rolls the baseband off smoothly and
+  events are rendered with it: the tail is now under -150 dB.
+- `orb.fit.event.tail_check` renders an event for 12 s and requires the tail
+  at 10 s to be below -90 dB re peak with no stationary hiss in the residual;
+  `build_event` takes no prototype that fails it, and `scripts/eval_fit.py`
+  reports it for every held-out fit and every shipped prototype.
+- Textures: `scripts/eval_fit.py` requires that no band 40 dB under the
+  loudest one carries over 3 dB more than the source does. Bands next to one
+  that is 20 dB louder are reported apart (`cliff`): where the source's
+  spectrum ends in a low-pass, the last band is measured through its
+  half-overlapping neighbour, which is the resolution of 40 bands and not a
+  floor.
 
 ## Adding a preset by fitting
 
@@ -155,8 +262,15 @@ commands run from the repository root with `PYTHONPATH=src`.
 
    ```
    python scripts/fit_sound.py family glass_tap --kind event --classes glass_clink --jobs 8
-   python scripts/fit_sound.py family brook --kind texture --classes stream --jobs 8
+   python scripts/fit_sound.py family brook --kind texture --classes stream --jobs 8 --limit 24
+   python scripts/fit_sound.py family anvil --kind event --ids 108408,386518   # curated clips
    ```
+
+   A texture clip takes about a minute to fit, so `--limit` (long clips
+   first) keeps a family to a few dozen. The manifest's labels are noisy:
+   clips that also carry a class of another family and statistical outliers
+   are dropped; `--ids` takes a hand-picked list instead (no label filter, no
+   hold-out).
 
    or fit named files (your own CC0 / CC-BY recordings):
 

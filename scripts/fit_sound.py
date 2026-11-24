@@ -45,7 +45,8 @@ def cmd_family(a) -> None:
     classes = tuple(a.classes.split(",")) if a.classes else fam.get("classes")
     if not kind or not classes:
         sys.exit(f"{a.name}: not in orb.fit.library.FAMILIES; pass --kind and --classes")
-    rep = library.build(a.name, kind, classes, a.out, a.jobs, a.refs, a.cache, a.limit, a.protos)
+    ids = [s for s in a.ids.split(",") if s] if a.ids else None
+    rep = library.build(a.name, kind, classes, a.out, a.jobs, a.refs, a.cache, a.limit, a.protos, ids=ids)
     print(json.dumps(rep))
 
 
@@ -85,9 +86,11 @@ def cmd_inspect(a) -> None:
         for e in library.fit_clip_texture(a.path):
             p, d = e["inst"], e["diag"]
             print(f"  texture {d['dur']:.1f} s  f0 {d.get('f0', 0):.1f} Hz (periodicity {d.get('periodicity', 0):.2f})  "
-                  f"harmonic layer {'yes' if 'har' in p else 'no'}  "
-                  f"micro-events {p['ev']['rate']:.1f}/s" if "ev" in p else "  no micro-events",
-                  f" distance {d['dist']:.2f}  {pack.size(p)} bytes")
+                  f"layers kept: {d.get('picked') or '+'.join(['noise'] + list(d.get('layers', [])))}  "
+                  + (f"harmonics at {p['har']['f0']:.1f} Hz  " if "har" in p else "")
+                  + (f"micro-events {p['ev']['rate']:.1f}/s  " if "ev" in p else "")
+                  + f"crest {p.get('crest', 0):.1f}  rms {p.get('rms', 0.1):.3f}  statistics distance {d['dist']:.2f}  "
+                  f"{pack.size(p)} bytes")
 
 
 def cmd_index(a) -> None:
@@ -108,6 +111,7 @@ def main() -> None:
     p.add_argument("--classes")
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--ids", default="", help="curated clip ids (comma-separated) instead of the class labels")
     p.add_argument("--refs", default=library.REFS)
     p.add_argument("--cache", default=library.CACHE)
     common(p)

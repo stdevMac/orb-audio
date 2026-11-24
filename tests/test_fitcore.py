@@ -4,6 +4,7 @@ renderer is deterministic, click-free and numpy-only."""
 from __future__ import annotations
 
 import ast
+import json
 import pathlib
 
 import numpy as np
@@ -12,6 +13,7 @@ import pytest
 from orb.render.engines import core
 
 SR = 48000
+TAU = 2.0 * np.pi
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FC = core.band_centers()
 
@@ -232,33 +234,167 @@ def test_noise_is_not_fitted_as_modes():
     assert modes_db < resid_db - 6.0, (modes_db, resid_db, diag["modes"])
 
 
-def test_fit_recovers_texture_statistics():
+def _coloured(rng, n: int) -> np.ndarray:
+    """Noise with a spectrum that falls away from 800 Hz."""
+    S = np.fft.rfft(rng.standard_normal(n))
+    f = np.maximum(np.fft.rfftfreq(n, 1 / SR), 20.0)
+    return np.fft.irfft(S * 10.0 ** (-4.0 * np.abs(np.log2(f / 800.0)) / 20.0), n)
+
+
+def test_fit_imposes_spectrum_level_distribution_and_modulation():
+    from orb.fit import metrics, texstats
     from orb.fit.texture import fit_texture
 
-    p = _texture_preset()
-    p.pop("ev")
-    p.pop("har")
-    x = core.render_texture(p, 6 * SR, SR, np.random.default_rng(21), channels=1)
-    q, diag = fit_texture(x, SR, events=False, harmonic=False)
-    lv, lq = np.asarray(p["lv"]), np.asarray(q["lv"]) + 20 * np.log10(diag["rms"] / 0.1)
-    assert np.abs(lv - lq)[2:-1].mean() < 1.5
-    ms, mq = np.asarray(p["ms"]), np.asarray(q["ms"])
-    # the modulated octaves (2-8 Hz) come back within 3 dB on average, the flat ones stay low
-    assert abs(float(np.mean(mq[8:32, 2:5] - ms[8:32, 2:5]))) < 3.0
-    assert float(np.mean(mq[8:32, 7:9])) < -14.0
-    # the bands move together
-    assert float(np.mean(np.abs(np.asarray(q["cc"])[8:32, 0]))) > 0.5
+    rng = np.random.default_rng(21)
+    n = 6 * SR
+    t = np.arange(n) / SR
+    gust = np.exp(1.2 * np.sin(TAU * 3.0 * t + 2.0 * np.sin(TAU * 0.4 * t)))  # every band swells together at 3 Hz
+    x = _coloured(rng, n) * gust
+    q, diag = fit_texture(x, SR, events=False, harmonic=False, iters=4)
+    assert q["v"] == 2 and "ev" not in q and "har" not in q
+    ref = x * (0.1 / np.sqrt(np.mean(x**2)))
+    y = core.render_texture(q, n, SR, np.random.default_rng(3), channels=1) * (0.1 / q["rms"])
+    flat =core.render_texture({"kind": "texture", "v": 2, "lv": q["lv"]}, n, SR, np.random.default_rng(3), channels=1,
+                               depth=0.0)
+    # long-term spectrum as good as plain band noise, modulation spectrum far better
+    assert metrics.spectrum_distance(ref, y, SR) < metrics.spectrum_distance(ref, flat, SR) + 0.5
+    assert metrics.modspec_distance(ref, y, SR) < 0.6 * metrics.modspec_distance(ref, flat, SR)
+    T, G = texstats.measure(ref, SR), texstats.measure(y, SR)
+    live = T["live"]
+    assert np.abs(T["lv"] - G["lv"])[live].mean() < 1.5
+    # the level distributions (10 % to 90 % spread) and the common movement of the bands
+    spread = lambda s: float(np.mean((s["q"][:, 5] - s["q"][:, 1])[live]))  # noqa: E731
+    assert abs(spread(T) - spread(G)) < 0.25 * spread(T)
+    assert float(np.mean(np.abs(np.asarray(q["cs"])[8:32]).max(axis=1))) > 0.5
+    # no limiter needed: the level it is played at keeps the peaks under full scale
+    st = core.render_texture(q, n, SR, np.random.default_rng(4))
+    assert float(np.abs(st).max()) < 1.0 and abs(q["crest"] - np.abs(ref).max() / 0.1) < 0.01
 
 
-def test_fit_recovers_harmonic_layer_and_event_rate():
-    from orb.fit.texture import fit_texture
+def test_fit_recovers_harmonic_layer_with_rpm_control():
+    from orb.fit.texture import find_f0, fit_texture
 
-    p = _texture_preset()
-    x = core.render_texture(p, 6 * SR, SR, np.random.default_rng(22), channels=1)
-    q, diag = fit_texture(x, SR)
+    rng = np.random.default_rng(22)
+    n = 6 * SR
+    t = np.arange(n) / SR
+    ph = TAU * 31.0 * t + 0.3 * np.sin(TAU * 0.5 * t)
+    x = sum(np.sin(k * ph + k) / k for k in range(1, 13)) + 0.3 * _coloured(rng, n) * (1.0 + 0.6 * np.sin(ph))
+    q, diag = fit_texture(x, SR, events=False, select=False, iters=3)
     assert abs(q["har"]["f0"] / 31.0 - 1.0) < 0.03
-    assert abs(q["har"]["h"][0] + 20 * np.log10(diag["rms"] / 0.1) - p["har"]["h"][0]) < 3.0
-    assert 4.0 < q["ev"]["rate"] < 30.0
+    y = core.render_texture(q, 4 * SR, SR, np.random.default_rng(1), channels=1)
+    f0, per = find_f0(y, SR)
+    assert abs(f0 / 31.0 - 1.0) < 0.05 and per > 0.3
+    fast, _ = find_f0(core.render_texture(q, 4 * SR, SR, np.random.default_rng(1), channels=1, rpm=2.0), SR)
+    assert abs(fast / 62.0 - 1.0) < 0.06
+    # without the layer nothing periodic is left (the noise bands alone do not carry f0)
+    _, bare = find_f0(core.render_texture(q, 4 * SR, SR, np.random.default_rng(1), channels=1, layers=("noise",)), SR)
+    assert bare < 0.5 * per
+
+
+def _clicks(rng, n: int, rate: float) -> np.ndarray:
+    x = 0.02 * _coloured(rng, n)
+    k = np.arange(int(0.02 * SR))
+    for s in np.sort(rng.integers(0, n - len(k), int(rate * n / SR))):
+        f = 2500.0 * 2.0 ** rng.normal(0.0, 0.4)
+        x[s : s + len(k)] += 10.0 ** (rng.normal(0.0, 4.0) / 20.0) * np.sin(TAU * f * k / SR) * np.exp(-k / (0.003 * SR))
+    return x
+
+
+def test_micro_events_are_detected_fitted_and_rendered_at_their_rate():
+    from orb.fit import microevents
+    from orb.fit.texture import fit_texture
+
+    rng = np.random.default_rng(23)
+    x = _clicks(rng, 6 * SR, 14.0)
+    x *= 0.1 / np.sqrt(np.mean(x**2))
+    det = microevents.detect(x, SR)
+    sm = microevents.summary(det)
+    assert 9.0 < sm["rate"] < 18.0 and 0.6 < sm["cv"] < 1.4  # Poisson onsets: CV near 1
+    q, diag = fit_texture(x, SR, harmonic=False, select=False, iters=3)
+    assert "ev" in q and 5.0 < q["ev"]["rate"] < 40.0
+    lo, hi = q["ev"]["amp"][3], q["ev"]["amp"][4]
+    assert hi - lo < 60.0  # the level law is cut at the data's own quantiles
+    y = core.render_texture(q, 6 * SR, SR, np.random.default_rng(2), channels=1) * (0.1 / q["rms"])
+    got = microevents.summary(microevents.detect(y, SR, det["thr"]))
+    d = microevents.distance(sm, got)
+    assert d["rate"] < 1.0 and d["total"] < 3.0, (sm, got)
+    # the same detector on stationary noise finds (next to) nothing
+    flat = _coloured(rng, 6 * SR)
+    assert microevents.summary(microevents.detect(flat * (0.1 / np.sqrt(np.mean(flat**2))), SR))["rate"] < 1.0
+
+
+def test_layers_that_do_not_help_held_out_statistics_are_dropped():
+    from orb.fit.texture import fit_texture
+
+    rng = np.random.default_rng(24)
+    n = 8 * SR
+    x = _coloured(rng, n) * np.exp(0.5 * np.sin(TAU * 0.7 * np.arange(n) / SR))  # wind-like: no events, no pitch
+    q, diag = fit_texture(x, SR, iters=2)
+    assert diag["picked"] == "noise" and "ev" not in q and "har" not in q, diag.get("select")
+
+
+def test_texture_family_pools_clips_and_slow_modulation():
+    from orb.fit import library
+
+    base = {"kind": "texture", "v": 2, "lv": (-32.0 - 4.0 * np.abs(np.log2(FC / 800.0))).tolist(),
+            "q": (np.outer(np.ones(20), core.Q_Z) * 3.0).tolist(), "ms": np.zeros((20, core.N_MODS)).tolist(),
+            "cs": np.zeros((core.N_BANDS, 2)).tolist(), "cf": np.zeros((core.N_BANDS, 2)).tolist(), "rms": 0.1}
+    insts = []
+    for i in range(6):
+        p = json.loads(json.dumps(base))
+        p["lv"] = (np.asarray(p["lv"]) + (i - 2.5) * 0.8 * np.log2(FC / 1000.0)).tolist()  # clips differ in tilt
+        ms = np.zeros((20, core.N_MODS))
+        ms[:, :3] = -12.0 if i < 3 else -30.0  # the long clips (first three) saw strong slow movement
+        p["ms"] = ms.tolist()
+        insts.append(p)
+    durs = [30.0, 30.0, 30.0, 4.0, 4.0, 4.0]
+    library.pool_slow(insts, durs)
+    ms = np.asarray(insts[4]["ms"])
+    assert np.allclose(ms[:, :2], -12.0)  # under 1.5 / 4 s the short clip takes the class's slow bands
+    assert np.allclose(ms[:, 3:], 0.0)
+    var = library.texture_spreads(insts)
+    assert 0.3 < var["tilt"] <= 1.5 and var["rate"] == 0.0
+    fam = {"kind": "texture", "protos": insts[:3], "var": var}
+    a = core.render(fam, SR, SR, np.random.default_rng(1), crng=np.random.default_rng(5), channels=1)
+    b = core.render(fam, SR, SR, np.random.default_rng(1), crng=np.random.default_rng(6), channels=1)
+    c = core.render(fam, SR, SR, np.random.default_rng(1), crng=np.random.default_rng(5), channels=1)
+    assert np.array_equal(a, c) and not np.array_equal(a, b)
+    tilt = lambda y: np.polyfit(np.log2(FC[4:36]), 10 * np.log10(core.band_power(y, SR))[4:36], 1)[0]  # noqa: E731
+    assert abs(tilt(a) - tilt(b)) < 6.0  # another clip of the class, not another class
+
+
+def test_label_filter_and_outliers():
+    from orb.fit import library
+
+    assert library.label_clash({"classes": ["metal_hit", "drip"]}, ("metal_hit",))
+    assert not library.label_clash({"classes": ["metal_hit"]}, ("metal_hit",))
+    assert not library.label_clash({"classes": ["steam", "hiss"]}, ("steam", "hiss"))
+    feats = np.random.default_rng(0).normal(0.0, 1.0, (20, 6))
+    feats[7] += 25.0
+    odd = library.outliers(feats)
+    assert odd[7] and odd.sum() <= 2
+
+
+def test_recording_noise_stays_out_of_a_fitted_event():
+    from orb.fit.event import T60_MAX, fit_event
+
+    p = _event_preset()
+    rng = np.random.default_rng(9)
+    n = SR
+    hiss = 2e-3 * rng.standard_normal(n + SR // 4)
+    x = hiss.copy()
+    x[SR // 4 :] += core.render_event(p, n, SR, np.random.default_rng(5), vary=0.0, channels=1)
+    noise = core.band_power(hiss[: SR // 4], SR)
+    inst, diag = fit_event(x[SR // 4 - 480 :], SR, noise=noise)
+    rs = inst["resid"]
+    assert max(max(rs["t1"]), max(rs["t2"])) <= 1.25 * T60_MAX
+    y = core.render_event(inst, 11 * SR, SR, np.random.default_rng(6), vary=0.0, channels=1)
+    tail = 20 * np.log10(max(float(np.abs(y[-SR // 4 :]).max()), 1e-12) / float(np.abs(y).max()))
+    assert tail < -90.0, tail
+    # one second in, the residual is far below the recording's hiss (it was not fitted as a slow decay)
+    r = core.render_event(inst, 2 * SR, SR, np.random.default_rng(6), vary=0.0, channels=1, parts=("resid",))
+    late = np.sqrt(np.mean(r[int(1.5 * SR) :] ** 2)) * diag["peak"]
+    assert late < 0.1 * 2e-3, late
 
 
 def test_second_contact_is_fitted_and_rendered():
@@ -270,7 +406,9 @@ def test_second_contact_is_fitted_and_rendered():
     x = np.r_[0.5 * one[:lead], one[: len(one) - lead]]  # a lighter touch 30 ms before the hit
     inst, diag = fit_event(x, SR)
     assert abs(diag["offset"] - lead) < 0.004 * SR
-    assert abs(inst["lead"] - 0.03) < 0.004 and -10.0 < inst["hits"][0][1] < -3.0
+    # the lighter contact is an event of its own, fitted on its own stretch
+    sub = inst["hits"][0][1]
+    assert abs(inst["lead"] - 0.03) < 0.004 and isinstance(sub, dict) and abs(sub["dur"] - 0.03) < 0.004
     y = core.render_event(inst, len(x), SR, np.random.default_rng(6), vary=0.0, channels=1)
     early, main = np.abs(y[: lead // 2]).max(), np.abs(y[lead : 2 * lead]).max()
     assert 0.2 * main < early < 0.9 * main

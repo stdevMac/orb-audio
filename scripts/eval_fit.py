@@ -41,12 +41,13 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import numpy as np  # noqa: E402
 
-from orb.fit import SR, library, metrics, segment  # noqa: E402
-from orb.fit.texture import fit_texture  # noqa: E402
+from orb.fit import SR, library, metrics, microevents, segment, texstats  # noqa: E402
+from orb.fit import event as fit_event_mod  # noqa: E402
+from orb.fit.texture import find_f0, fit_texture  # noqa: E402
 from orb.render.engines import core  # noqa: E402
 
 KEYS = ("logmel", "decay", "rise", "modspec", "feat")
-TKEYS = ("spectrum", "modspec", "feat")
+TKEYS = ("spectrum", "modspec", "slow", "events", "harm", "crest", "feat")
 
 
 def _rms(x):
@@ -86,9 +87,41 @@ def event_scores(ref: np.ndarray, y: np.ndarray, fref: np.ndarray | None = None,
             "feat": metrics.feature_distance(fref, metrics.features(y, SR))}
 
 
-def texture_scores(ref: np.ndarray, y: np.ndarray) -> dict:
+def texture_ref(ref: np.ndarray) -> dict:
+    """What every candidate is compared with, measured once on the held-out audio."""
+    det = microevents.detect(ref, SR)
+    f0, per = find_f0(ref, SR)
+    return {"x": ref, "stats": texstats.measure(ref, SR), "det": det, "ev": microevents.summary(det), "f0": f0, "per": per,
+            "feat": metrics.texture_features(ref, SR)}
+
+
+def texture_scores(R: dict, y: np.ndarray) -> dict:
+    """spectrum / modspec / feat: the ruler of the first report. slow: the
+    modulation bands below 0.7 Hz (dB). events: rate, level distribution and
+    inter-onset CV of the micro-events, through the detector with the
+    reference's thresholds. harm: difference in periodicity, plus the f0
+    error in octaves where the reference is periodic. crest: |dB|."""
+    ref = R["x"]
+    G = texstats.measure(y, SR)
+    f0, per = find_f0(y, SR)
+    harm = abs(per - R["per"])
+    if R["per"] >= 0.35 and R["f0"] > 0:
+        harm += min(abs(float(np.log2(max(f0, 1.0) / R["f0"]))), 1.0)
+    ev = microevents.distance(R["ev"], microevents.summary(microevents.detect(y, SR, R["det"]["thr"])))
     return {"spectrum": metrics.spectrum_distance(ref, y, SR), "modspec": metrics.modspec_distance(ref, y, SR),
-            "feat": metrics.feature_distance(metrics.texture_features(ref, SR), metrics.texture_features(y, SR))}
+            "slow": texstats.distance(R["stats"], G)["slow"], "events": ev["total"], "harm": float(harm),
+            "crest": float(abs(20 * np.log10(max(G["crest"], 1e-9) / max(R["stats"]["crest"], 1e-9)))),
+            "feat": metrics.feature_distance(R["feat"], metrics.texture_features(y, SR))}
+
+
+def tail_check(inst: dict, seed: int = 0) -> dict:
+    """Does a fitted event end in silence? Rendered for 12 s at a peak of 1:
+    `tail_db` is the peak level from 9.75 to 10 s (dBFS; must be under -90),
+    `hiss` is True when the residual alone holds, for a second anywhere
+    after the onset, a level above -85 dBFS that falls by less than 6 dB / s
+    (a stationary floor taken over from the recording)."""
+    c = fit_event_mod.tail_check(inst, SR, seed)
+    return {"tail_db": c["tail_db"], "hiss": c["hiss"]}
 
 
 def _event_clip(args):
@@ -108,11 +141,15 @@ def _event_clip(args):
             full = library.resynth(e["inst"], n, at=at) * pk
             modes = library.resynth(e["inst"], n, at=at, parts=("modes",)) * pk
             row = {"clip": clip["id"], "full": event_scores(seg, full, fref, floor),
-                   "modes": event_scores(seg, modes, fref, floor)}
+                   "modes": event_scores(seg, modes, fref, floor), "check": tail_check(e["inst"]),
+                   "snr": float(e["diag"].get("snr", 120.0))}
             if role:
-                c = role_event(role, n, 1000 + k)
-                c = c * (_rms(seg) / max(_rms(c), 1e-12))
-                row["role"] = event_scores(seg, c, fref, floor)
+                try:
+                    c = role_event(role, n, 1000 + k)
+                    c = c * (_rms(seg) / max(_rms(c), 1e-12))
+                    row["role"] = event_scores(seg, c, fref, floor)
+                except Exception:  # no such role on this branch
+                    pass
             rows.append(row)
             feats.append(fref.tolist())
             segs.append(seg)
@@ -136,19 +173,39 @@ def _texture_clip(args):
         x = x * (0.1 / _rms(x))
         h = len(x) // 2
         A, B = x[:h], x[h : 2 * h]
-        preset, _ = fit_texture(A, SR)
-        g = _rms(A) / 0.1  # the fit is normalised to an RMS of 0.1
+        preset, dg = fit_texture(A, SR)
+        # the fit is normalised to an RMS of 0.1 and played at the preset's own `rms`
+        g = (_rms(A) / 0.1) * (core.REF_RMS / preset.get("rms", core.REF_RMS))
         full = core.render_texture(preset, h, SR, np.random.default_rng(1), channels=1) * g
         # the baseline: the same band levels with nothing else (no modulation, events or harmonics)
-        flat, _ = fit_texture(A, SR, events=False, harmonic=False)
+        flat = {"kind": "texture", "v": 2, "lv": texstats.band_lv(A, SR).tolist()}
         plain = core.render_texture(flat, h, SR, np.random.default_rng(1), channels=1, layers=("noise",),
-                                    depth=0.0) * g
-        row = {"clip": clip["id"], "full": texture_scores(B, full), "modes": texture_scores(B, plain),
-               "real": texture_scores(B, A)}
+                                    depth=0.0) * (_rms(A) / 0.1)
+        R = texture_ref(B)
+        row = {"clip": clip["id"], "full": texture_scores(R, full), "modes": texture_scores(R, plain),
+               "real": texture_scores(R, A), "layers": dg.get("layers", []), "picked": dg.get("picked", "")}
+        # nothing added where the source has nothing: in the bands 40 dB under its loudest, the
+        # render may not stand over the source (dB; over 3 is a floor that was not there)
+        ta, tg = texstats.band_lv(A, SR), texstats.band_lv(full, SR)
+        low = ta < ta.max() - 40.0
+        # ... a band next to one that is 20 dB louder is not a floor: the source's spectrum falls
+        # off a cliff there (a low-pass, the end of the recording's band) and the neighbour's own
+        # half-overlapping band is what is measured; it is reported apart, as `cliff`
+        near = np.maximum(np.r_[ta[1:], -200.0], np.r_[-200.0, ta[:-1]]) > ta + 20.0
+        st = core.render_texture(preset, h, SR, np.random.default_rng(1))
+        over = tg - ta
+        row["check"] = {"floor": float(np.max(over[low & ~near])) if (low & ~near).any() else 0.0,
+                        "cliff": float(np.max(over[low & near])) if (low & near).any() else 0.0,
+                        "peak": float(np.abs(st).max()), "rms": float(preset.get("rms", core.REF_RMS)),
+                        "crest_real": float(R["stats"]["crest"]),
+                        "crest_fit": float(np.abs(full).max() / max(_rms(full), 1e-12))}
         if role:
-            c = role_audio(role, h, 1000)
-            row["role"] = texture_scores(B, c * (_rms(B) / max(_rms(c), 1e-12)))
-        return {"rows": [row], "feats": [metrics.texture_features(B, SR).tolist()], "len": [h]}
+            try:
+                c = role_audio(role, h, 1000)
+                row["role"] = texture_scores(R, c * (_rms(B) / max(_rms(c), 1e-12)))
+            except Exception:  # no such role on this branch
+                pass
+        return {"rows": [row], "feats": [R["feat"].tolist()], "len": [h]}
     except Exception as exc:
         return {"error": f"{clip['id']}: {exc!r}"}
 
@@ -213,11 +270,45 @@ def run_family(name: str, a, pool) -> dict:
            "errors": errs[:5]}
     for col in ("full", "modes", "role", "real"):
         out[col] = _agg(rows, col, keys)
-    out["full_beats_modes"] = _wins(rows, "modes", main)
-    out["full_beats_role"] = _wins(rows, "role", main)
-    out["full_beats_modes_feat"] = _wins(rows, "modes", "feat")
-    out["full_beats_role_feat"] = _wins(rows, "role", "feat")
+    out["beats_modes"] = {k: _wins(rows, "modes", k) for k in keys}
+    out["beats_role"] = {k: _wins(rows, "role", k) for k in keys}
+    ch = [r["check"] for r in rows if "check" in r]
+    if kind == "event" and ch:
+        tails = np.array([c["tail_db"] for c in ch])
+        out["check"] = {"tail_max_db": float(tails.max()), "tail_fail": float(np.mean(tails > -90.0)),
+                        "hiss": float(np.mean([c["hiss"] for c in ch])),
+                        "snr_p10": float(np.percentile([r["snr"] for r in rows], 10))}
+    elif ch:
+        out["check"] = {"floor_max_db": float(max(c["floor"] for c in ch)),
+                        "floor_fail": float(np.mean([c["floor"] > 3.0 for c in ch])),
+                        "cliff_max_db": float(max(c.get("cliff", 0.0) for c in ch)),
+                        "peak_max": float(max(c["peak"] for c in ch)),
+                        "rms_med": float(np.median([c["rms"] for c in ch])),
+                        "crest_real": float(np.median([c["crest_real"] for c in ch])),
+                        "crest_fit": float(np.median([c["crest_fit"] for c in ch]))}
+        picks: dict = {}
+        for r in rows:
+            picks[r.get("picked") or "+".join(["noise"] + list(r.get("layers", [])))] = picks.get(
+                r.get("picked") or "+".join(["noise"] + list(r.get("layers", []))), 0) + 1
+        out["picked"] = picks
     out["variation"] = variation_check(name, kind, feats, lens)
+    try:
+        from orb.render.fits import PRESETS
+
+        p = PRESETS.get(name) if hasattr(PRESETS, "get") else (PRESETS[name] if name in PRESETS else None)
+        if p is not None and kind == "event":  # the shipped prototypes themselves must end in silence
+            cs = [tail_check(q) for q in p.get("protos", [p])]
+            out["shipped"] = {"tail_max_db": float(max(c["tail_db"] for c in cs)), "hiss": int(sum(c["hiss"] for c in cs))}
+        elif p is not None:
+            pk, ly = [], []
+            for i, q in enumerate(p.get("protos", [p])):
+                y = core.render(p, 8 * SR, SR, np.random.default_rng(i), vary=0.0, proto=i) if "protos" in p else \
+                    core.render(p, 8 * SR, SR, np.random.default_rng(i))
+                pk.append(float(np.abs(y).max()))
+                ly.append("+".join(["noise"] + [k for k in ("ev", "har") if k in q]))
+            out["shipped"] = {"peak_max": float(max(pk)), "layers": ly, "rms": [float(q.get("rms", 0.1)) for q in p.get("protos", [p])]}
+    except Exception as exc:
+        out["shipped_error"] = repr(exc)[:160]
     return out
 
 
@@ -239,9 +330,29 @@ def table(results: list[dict]) -> str:
             for r in rs:
                 L.append(f"| {r['family']} | {r['events']} | {f(r['full'][k])} | {f(r['modes'][k])} | "
                          f"{f(r['role'][k])} ({r['role_name']}) | {f(r['real'][k])} | "
-                         f"{f(100 * r['full_beats_modes' + ('_feat' if k == 'feat' else '')], 0) if k in (keys[0], 'feat') else '-'} | "
-                         f"{f(100 * r['full_beats_role' + ('_feat' if k == 'feat' else '')], 0) if k in (keys[0], 'feat') else '-'} |")
+                         f"{f(100 * r['beats_modes'][k], 0)} | {f(100 * r['beats_role'][k], 0)} |")
             L.append("")
+        if kind == "event":
+            L += ["**tail and hiss** (each held-out fit rendered 12 s; shipped = the preset's prototypes)", "",
+                  "| family | worst tail dBFS | tails over -90 % | with stationary hiss % | SNR p10 dB | shipped worst tail | "
+                  "shipped hiss |", "|---|---|---|---|---|---|---|"]
+            for r in rs:
+                c, s = r.get("check") or {}, r.get("shipped") or {}
+                L.append(f"| {r['family']} | {f(c.get('tail_max_db'), 0)} | {f(100 * c.get('tail_fail', np.nan), 0)} | "
+                         f"{f(100 * c.get('hiss', np.nan), 0)} | {f(c.get('snr_p10'), 0)} | {f(s.get('tail_max_db'), 0)} | "
+                         f"{s.get('hiss', '-')} |")
+        else:
+            L += ["**layers, floor and peaks**", "",
+                  "| family | layers picked (held-out fits) | shipped layers | floor over source dB (worst) | fits with "
+                  "a floor % | at a spectral cliff dB (worst) | crest real | "
+                  "crest fit | rms | peak (worst) | shipped peak |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+            for r in rs:
+                c, s = r.get("check") or {}, r.get("shipped") or {}
+                L.append(f"| {r['family']} | {r.get('picked', {})} | {s.get('layers', '-')} | {f(c.get('floor_max_db'), 1)} | "
+                         f"{f(100 * c.get('floor_fail', np.nan), 0)} | {f(c.get('cliff_max_db'), 1)} | "
+                         f"{f(c.get('crest_real'), 1)} | {f(c.get('crest_fit'), 1)} | {f(c.get('rms_med'), 3)} | "
+                         f"{f(c.get('peak_max'))} | {f(s.get('peak_max'))} |")
+        L.append("")
     L += ["### Variation: draws from the shipped preset vs held-out recordings (feature distance)", "",
           "| family | real-real p10 / p50 / p90 | synth-real p10 / p50 / p90 | synth-synth p50 | nearest real-real | "
           "nearest synth-real | draws inside |", "|---|---|---|---|---|---|---|"]

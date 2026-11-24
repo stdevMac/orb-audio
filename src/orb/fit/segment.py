@@ -74,6 +74,8 @@ def events(x: np.ndarray, sr: int, max_len: float = 4.0, min_len: float = 0.03, 
     for i, s in enumerate(on):
         stop = min(len(x), s + int(max_len * sr), on[i + 1] - int(guard * sr) if i + 1 < len(on) else len(x))
         f0 = s // h + 10
+        if stop // h - f0 < 30:  # an onset in the last frames of the file: no room for an event
+            continue
         quiet = np.nonzero(np.convolve((e[f0 : stop // h] < floor).astype(float), np.ones(30), mode="valid") >= 30)[0]
         if len(quiet):
             stop = min(stop, (f0 + int(quiet[0]) + 30) * h)
