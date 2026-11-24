@@ -57,11 +57,13 @@ from .render.foley import VARIANTS as _FOLEY_VARIANTS
 from .render.natural import VARIANTS as _NATURAL_VARIANTS
 from .render.kit_kitchen import VARIANTS as _KITCHEN_VARIANTS
 from .render.kit_street import VARIANTS as _STREET_VARIANTS
+from .render.kit_pocket import VARIANTS as _POCKET_VARIANTS
 from .score import AMBIENCE_TEXTURES, EVENT_ROLES, TEXTURES
 
 FOLEY_VARIANTS = {**_FOLEY_VARIANTS, **_NATURAL_VARIANTS}
 FOLEY_VARIANTS.update(_KITCHEN_VARIANTS)
 FOLEY_VARIANTS.update(_STREET_VARIANTS)
+FOLEY_VARIANTS.update(_POCKET_VARIANTS)
 
 SAMPLE_RATE = 48000
 

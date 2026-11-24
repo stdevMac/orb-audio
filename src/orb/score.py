@@ -126,6 +126,12 @@ EVENT_ROLES = (
     "hammer_nail",
     "lawn_mower",
     "traffic_light_beep",
+    # pocket (v0.2): kit_pocket
+    "velcro_rip",
+    "paper_tear",
+    "match_strike",
+    "lighter_flick",
+    "coins_jingle",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
