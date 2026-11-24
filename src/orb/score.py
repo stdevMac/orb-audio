@@ -127,7 +127,6 @@ EVENT_ROLES = (
     "lawn_mower",
     "traffic_light_beep",
     # pocket (v0.2): kit_pocket
-    "zipper",
     "velcro_rip",
     "keys_jingle",
     "paper_tear",

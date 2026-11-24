@@ -1,24 +1,22 @@
-"""Pocket and desk sounds: a zip, a velcro strap, a bunch of keys, paper
-torn, a match struck, a lighter flicked, coins jingled in a hand.
+"""Pocket and desk sounds: a velcro strap, a bunch of keys, paper torn, a
+match struck, a lighter flicked, coins jingled in a hand.
 
 Built like the other kits and rendered through the same `foley.render_foley`
 path (high-pass, smooth low-pass, peak normalisation, a small room reverb,
 fades to exactly zero, constant-power pan). Every model is a physical
-description of the source: a zip is its teeth meeting the slider one by one,
-at a rate the hand's pull sets; velcro and paper are populations of hooks and
+description of the source: velcro and paper are populations of hooks and
 fibres letting go, in stick-slip bursts; keys and coins are small steel and
 brass bodies (banks of damped modes) knocking into each other; a match and a
 lighter are friction (head on the strip, wheel on the flint), a flare of
 burning chemistry or gas, and a flame. No samples, no voices.
 
 The numbers were measured on small CC0 sets from the FSD50K eval split
-(Zipper (clothing), Keys jangling, Tearing with a paper/cardboard tag, and
-the clips tagged velcro, match, lighter and pocket change): octave-band
-balance of the active frames, 95 % roll-off, centroid, onset rate, the
-per-onset decay to -20 dB, the 10-90 % rise at the onsets and, for the zip,
-the periodicity of the >1.5 kHz envelope (its teeth rate). They are quoted
+(Keys jangling, Tearing with a paper/cardboard tag, and the clips tagged
+velcro, match, lighter and pocket change): octave-band balance of the
+active frames, 95 % roll-off, centroid, onset rate, the per-onset decay to
+-20 dB and the 10-90 % rise at the onsets. They are quoted
 next to the code that uses them ("ref:"). Every reference also passes the
-foley tests' buzz and whistle-line metrics (zip buzz 0.14, match 0.29).
+foley tests' buzz and whistle-line metrics (match buzz 0.29).
 
 The seed picks a documented variant (`VARIANTS`) and seeds the noise. Every
 model is deterministic.
@@ -28,11 +26,11 @@ from __future__ import annotations
 
 import numpy as np
 
+from .dsp import bandlimit
 from .foley import _fade_out, _fftconv, _modes_ir, _norm, _smooth
 from .natural import _decorrelate, _fast_attack, _grains, _n, _water_band, _water_crackle, _water_noise, _water_times
 
 ROLES = (
-    "zipper",
     "velcro_rip",
     "keys_jingle",
     "paper_tear",
@@ -42,8 +40,6 @@ ROLES = (
 )
 
 VARIANTS = {
-    "zipper": "seed % 4 = 0 jacket zipped up in one pull, 1 a bag zipped round (a tug, then the long pull), "
-              "2 a small pouch zipped back and forth, 3 a trouser fly, one quick pull",
     "velcro_rip": "seed % 4 = 0 a shoe strap ripped open, 1 a jacket cuff peeled slowly, "
                   "2 a wallet ripped open in two goes, 3 ripped open and pressed shut again",
     "keys_jingle": "seed % 4 = 0 a bunch of keys shaken in a hand, 1 keys pulled out of a pocket, "
@@ -59,7 +55,6 @@ VARIANTS = {
 }
 
 PARAMS: dict[str, dict[str, float]] = {
-    "zipper": dict(width=0.15, reverb=0.06, reverb_decay=0.35),
     "velcro_rip": dict(width=0.2, reverb=0.06, reverb_decay=0.35),
     "keys_jingle": dict(width=0.3, reverb=0.1, reverb_decay=0.45),
     "paper_tear": dict(width=0.2, reverb=0.07, reverb_decay=0.4),
@@ -71,7 +66,7 @@ PARAMS: dict[str, dict[str, float]] = {
 # Keys and coins are small ringing bodies: lines by nature (the real keys
 # measure 16.6 dB on the whistle-line metric), so that check does not apply.
 TONAL = ("keys_jingle", "coins_jingle")
-HI_DAMP = 0.3  # keys and coins: modes above HI_FREQ ring this much shorter
+HI_DAMP = 0.2  # keys and coins: modes above HI_FREQ ring this much shorter
 HI_FREQ = 4500.0
 
 
@@ -179,96 +174,12 @@ def _lead(n, sr, lo, hi):
 
 
 def _stereo(mono, sr, crng, taps=3):
+    """Mono source, a little width. The echoes of the second ear are kept
+    below 5 kHz: a few ms copy of a sparse rasp in the top octaves would comb
+    the mono sum and read as a buzz at the echo delay."""
     mono = mono * _fast_attack(np.ones(len(mono)), sr)
-    return mono, _decorrelate(mono, sr, crng, taps=taps)
-
-
-# =============================================================================
-# Zip
-# =============================================================================
-
-
-def _zipper(ev, sr, rng, crng, p, seed):
-    """A zip: the slider forces each pair of teeth to mesh (or part), one
-    pair after another, a small click each. The teeth sit ~2-3 mm apart, so
-    a pull at 0.3-1.5 m/s clicks at 150-500 Hz and the rate follows the
-    hand: it picks up, holds, slows, and wavers. Each click drives the tape
-    and the garment (soft, heavily damped resonances from a few hundred Hz
-    to a few kHz: the zip's low, rasping colour); the slider rubs the teeth
-    (a little friction noise riding the clicks). At the top the slider hits
-    the stop and its pull-tab rattles.
-    ref (Zipper): bands 125/250/500/1k/2k/4k/8k = -9/-5/-3/-3/-7/-8/-13 dB,
-    roll-off ~4.3 kHz, centroid ~0.9 kHz, teeth rate 150-490 Hz (median
-    ~250), ~9 onsets/s, rise ~12 ms, buzz 0.14."""
-    n = _n(ev, sr)
-    dur = n / sr
-    t = np.arange(n) / sr
-    kind = seed % 4
-    if kind == 0:  # jacket: one long pull up, ends on the stop
-        segs = [(0.0, crng.uniform(0.55, 0.9), crng.uniform(210.0, 300.0))]
-        size, stop = crng.uniform(0.9, 1.1), True
-    elif kind == 1:  # bag: a tug to free it, then the long pull round, chunky teeth
-        a = crng.uniform(0.18, 0.3)
-        segs = [(0.0, a, crng.uniform(130.0, 180.0)),
-                (a + crng.uniform(0.15, 0.3), crng.uniform(0.6, 0.9), crng.uniform(160.0, 220.0))]
-        size, stop = crng.uniform(0.62, 0.75), True
-    elif kind == 2:  # pouch: quick strokes back and forth, fine teeth
-        segs, tm = [], 0.0
-        for _ in range(int(crng.integers(3, 5))):
-            ln = crng.uniform(0.1, 0.2)
-            segs.append((tm, ln, crng.uniform(280.0, 380.0)))
-            tm += ln + crng.uniform(0.08, 0.2)
-        size, stop = crng.uniform(1.2, 1.4), False
-    else:  # trouser fly: one short quick pull
-        segs = [(0.0, crng.uniform(0.16, 0.26), crng.uniform(320.0, 440.0))]
-        size, stop = crng.uniform(1.0, 1.15), True
-    segs = _fit(segs, dur, 0.15)
-    times, amps = [], []
-    rub = np.zeros(n)
-    stops = []
-    for j, (s, ln, r) in enumerate(segs):
-        i0, i1 = int(s * sr), min(n, int((s + ln) * sr))
-        if i1 - i0 < 8:
-            continue
-        u = np.arange(i1 - i0) / (i1 - i0)
-        # the hand's pull: under way at once, a peak, a slowing at the end
-        v = 0.45 + 0.55 * np.sin(np.pi * np.minimum(u * 1.15, 1.0)) ** 0.8
-        v *= 1.0 + 0.16 * (2.0 * _smooth(crng, i1 - i0, sr, crng.uniform(6.0, 12.0)) - 1.0)
-        if kind == 2 and j % 2:  # back the other way: a shade slower
-            v *= 0.85
-        tt = _rate_times(r * v, sr, i0, crng, 0.35)
-        vv = np.interp(tt, t[i0:i1], v)
-        aa = vv**0.8 * np.minimum(0.35 + 0.4 * crng.pareto(3.0, len(tt)), 1.6)
-        aa[0] = max(aa[0], 0.8)
-        times.append(tt)
-        amps.append(aa)
-        rub[i0:i1] += v
-        if stop and j == len(segs) - 1:
-            stops.append(t[i1 - 1])
-    times, amps = np.concatenate(times), np.concatenate(amps)
-    sp = _spikes(n, sr, times, amps * crng.choice((-1.0, 1.0), len(amps)))
-    exc = _force(sp, sr, crng.uniform(0.00022, 0.0003) / size)
-    # tape and garment: soft, broad, heavily damped resonances
-    fr = np.array((520.0, 900.0, 1400.0, 2100.0, 3100.0, 4500.0, 6500.0)) * size * crng.uniform(0.92, 1.08, 7)
-    t60 = np.array((0.007, 0.006, 0.0055, 0.005, 0.0045, 0.004, 0.0035))
-    g = np.array((0.6, 0.9, 1.0, 0.9, 0.75, 0.6, 0.45))
-    teeth = _ring(exc, sr, fr, t60, g)
-    snap = _water_band(exc, sr, 1500.0, 10000.0, order=2)  # the click itself
-    # slider on teeth: friction noise that rides the clicks
-    busy = _activity(sp, sr, 0.0012)
-    fric = _water_noise(rng, n, sr, 800.0, 8000.0) * busy / max(busy.max(), 1e-12)
-    # the garment moving under the hand
-    cloth = _water_noise(rng, n, sr, 120.0, 1500.0) * np.convolve(rub, np.ones(int(0.03 * sr)) / int(0.03 * sr), "same")
-    mono = 0.7 * _norm(teeth) + 0.8 * _norm(snap) + 0.5 * fric + 0.02 * cloth
-    for st in stops:  # the slider meets the stop, the pull-tab rattles
-        tk = np.array((st, st + crng.uniform(0.03, 0.06), st + crng.uniform(0.08, 0.13)))
-        ta = np.array((1.0, 0.35, 0.15)) * crng.uniform(0.8, 1.0, 3)
-        e = _force(_spikes(n, sr, tk, ta), sr, 0.00015)
-        metal = _ring(e, sr, np.array((2300.0, 3700.0, 5600.0)) * crng.uniform(0.93, 1.07, 3), (0.025, 0.02, 0.015),
-                      (0.6, 1.0, 0.5))
-        mono += 0.6 * _norm(metal) + 0.3 * _norm(_ring(e, sr, fr[:4], t60[:4], g[:4]))
-    mono *= _fade_out(n, sr, min(0.1, 0.1 * dur))
-    return _stereo(mono, sr, crng)
+    echoes = _decorrelate(mono, sr, crng, taps=taps) - mono
+    return mono, mono + bandlimit(echoes, sr, None, 5000.0, order=4)
 
 
 # =============================================================================
@@ -304,7 +215,7 @@ def _velcro_rip(ev, sr, rng, crng, p, seed):
     level = np.zeros(n)
     crack_t, crack_a = [], []
     for s, ln, a, speed in segs:
-        env = _bursts(t, crng, s, ln, 18.0 + 14.0 * speed, 0.01, 0.25, rise=0.005)
+        env = _bursts(t, crng, s, ln, 18.0 + 14.0 * speed, 0.008, 0.6, rise=0.003)
         ramp = 0.75 + 0.35 * np.clip((t - s) / ln, 0.0, 1.0)  # it speeds up as it goes
         rate += (5000.0 + 12000.0 * speed) * env * ramp
         level += a * env * ramp
@@ -371,7 +282,7 @@ def _paper_tear(ev, sr, rng, crng, p, seed):
     level = np.zeros(n)
     tail = np.zeros(n)
     for s, ln, a in segs:
-        env = _bursts(t, crng, s, ln, crng.uniform(10.0, 16.0), crng.uniform(0.04, 0.06), 0.35, rise=0.009)
+        env = _bursts(t, crng, s, ln, crng.uniform(10.0, 16.0), crng.uniform(0.04, 0.06), 0.6, rise=0.005)
         ramp = 0.6 + 0.6 * np.clip((t - s) / ln, 0.0, 1.0) if kind == 0 else 1.0
         rate += 7000.0 * dens * env * ramp
         level += a * env * ramp
@@ -668,7 +579,7 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
         rat = _ring(e, sr, np.array((2100.0, 3600.0, 5800.0)) / heavy * crng.uniform(0.95, 1.05, 3),
                     (0.008, 0.006, 0.005), (0.5, 1.0, 0.7))
         g = _gate(t, s, ln + 0.03, 0.001, 0.02)
-        sparks = _water_crackle(rng, crng, n, sr, 3000.0 * g, 3500.0, 11500.0, alpha=1.4, order=2) * g
+        sparks = _rasp(rng, crng, n, sr, 3000.0 * g, 3500.0, 11500.0, alpha=1.4, cap=6.0) * g
         thumb = _water_noise(rng, n, sr, 35.0, 220.0, order=1) * _bump(t, s, 0.003, 0.03)  # the thumb on the wheel
         return a * (_norm(rat) + 0.5 * _norm(sparks) + 0.25 * _norm(_water_band(e, sr, 1500.0, 9000.0)) + 1.0 * thumb)
 
@@ -701,14 +612,14 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
         mono += click(g0 + hold, 0.3, (1700.0, 2900.0, 4300.0))
     elif kind == 1:  # Zippo
         lid = (2600.0, 4300.0, 6800.0)
-        mono += click(0.0, 0.8, lid, t60=0.03, contact=0.0001) + 0.4 * click(0.0, 1.0, (700.0, 1500.0), 0.02)
+        mono += click(0.0, 0.8, lid, t60=0.012, contact=0.0001) + 0.4 * click(0.0, 1.0, (700.0, 1500.0), 0.02)
         s = crng.uniform(0.25, 0.4)
         mono += wheel(s, crng.uniform(0.05, 0.08), 1.0, heavy=1.35)
         mono += puff(s + 0.04, 0.6, 0.05)
         close = min(s + 0.06 + hold, dur - 0.25)
         mono += _flame(n, sr, rng, crng, t, s + 0.05, max(0.1, close - s - 0.1), 0.18, lo=40.0, hi=400.0, pops=8.0)
         mono += click(close, 0.9, (1100.0, 2400.0, 3900.0), t60=0.03, contact=0.00025)
-        mono += 0.4 * click(close + 0.004, 1.0, lid, t60=0.025, contact=0.0001)
+        mono += 0.4 * click(close + 0.004, 1.0, lid, t60=0.012, contact=0.0001)
     else:  # piezo jet lighter: snap, roar of a narrow jet
         mono += click(0.0, 1.0, (2800.0, 4500.0, 7200.0), t60=0.006, contact=0.00006)
         hold = min(hold, dur - 0.25)
@@ -720,7 +631,6 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
 
 
 FNS = {
-    "zipper": _zipper,
     "velcro_rip": _velcro_rip,
     "keys_jingle": _keys_jingle,
     "paper_tear": _paper_tear,
