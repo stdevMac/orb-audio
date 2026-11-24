@@ -2,7 +2,7 @@
 """Build the FSD50K half of the reference corpus (the other half is ESC-50).
 
     python -I scripts/build_refcorpus.py select   --root ~/orb-work/refs/fsd50k
-    python -I scripts/build_refcorpus.py download --root ~/orb-work/refs/fsd50k --jobs 8 --max-gb 7.5
+    python -I scripts/build_refcorpus.py download --root ~/orb-work/refs/fsd50k --jobs 4 --max-gb 10.0
 
 ``select`` reads the FSD50K metadata and ground truth (unpacked under ROOT as
 ``FSD50K.metadata/`` and ``FSD50K.ground_truth/``) and writes
@@ -72,7 +72,21 @@ def read_fsd(root: Path):
     return info, rows, pp
 
 
-def select(root: Path, cap: int) -> list[dict]:
+def read_ids(path: Path | None) -> set[str]:
+    """Clip ids from a text file (any line holding ``clip <id>`` or a bare id)."""
+    if path is None:
+        return set()
+    import re
+
+    out = set()
+    for line in path.expanduser().read_text().splitlines():
+        m = re.search(r"(?:clip\s+)?(\d+)", line)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def select(root: Path, cap: int, protect: set[str] = frozenset()) -> list[dict]:
     R = _refmap()
     info, rows, pp = read_fsd(root)
     ranked: dict[str, list[str]] = {}
@@ -81,15 +95,20 @@ def select(root: Path, cap: int) -> list[dict]:
     for name, rc in R.REF_CLASSES.items():
         hits = [fid for fid, _, labels in rows if R.fsd_match(rc, labels, info[fid])]
         hits.sort(key=lambda f: R.fsd_rank(rc, f, meta[f][1], pp.get(f, False)))
-        ranked[name] = hits[:cap]
+        ranked[name] = hits[: R.cap_of(name, cap)]
     # class by class in turn: every class's best clip, then every second best...
     order: list[str] = []
     seen = set()
-    for i in range(cap):
+    for i in range(max(cap, R.CAP_WIDE)):
         for name in ranked:
             if i < len(ranked[name]) and ranked[name][i] not in seen:
                 seen.add(ranked[name][i])
                 order.append(ranked[name][i])
+    # clips a committed preset credits stay listed whatever the caps say
+    for fid in sorted(protect):
+        if fid in meta and fid not in seen and R.OPEN_LICENSES.get(info[fid].get("license", "")):
+            seen.add(fid)
+            order.append(fid)
     for name, rc in R.REF_CLASSES.items():
         for fid in order:
             if R.fsd_match(rc, meta[fid][1], info[fid]):
@@ -108,13 +127,36 @@ def select(root: Path, cap: int) -> list[dict]:
                 "uploader": m.get("uploader", ""),
                 "title": m.get("title", ""),
                 "url": f"https://freesound.org/s/{fid}/",
-                "classes": member[fid],
+                "classes": member.get(fid, []),
                 "selected_for": [n for n in ranked if fid in set(ranked[n])],
+                "protected": fid in protect,
                 "duration": None,
                 "bytes": None,
             }
         )
+    # what is already on disk keeps its size and duration
+    for it in out:
+        wi = wav_info(root / "clips" / f"{it['id']}.wav")
+        if wi:
+            it["duration"], it["bytes"] = round(wi[0], 3), wi[1]
     return out
+
+
+def prune(root: Path, protect: set[str], dry: bool) -> None:
+    """Delete clips on disk that the manifest no longer lists (never a protected one)."""
+    listed = {it["id"] for it in read_manifest(root)}
+    n = size = kept = 0
+    for p in sorted((root / "clips").glob("*.wav")):
+        if p.stem in listed:
+            continue
+        if p.stem in protect:
+            kept += 1
+            continue
+        n += 1
+        size += p.stat().st_size
+        if not dry:
+            p.unlink()
+    print(f"{'would delete' if dry else 'deleted'} {n} unlisted clips, {size / 1e9:.2f} GB; {kept} protected clips kept")
 
 
 def write_manifest(root: Path, items: list[dict]) -> None:
@@ -237,17 +279,38 @@ def attribution(root: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["select", "download", "summary", "attribution"])
+    ap.add_argument("cmd", choices=["select", "prune", "download", "summary", "attribution"])
     ap.add_argument("--root", required=True, type=Path)
-    ap.add_argument("--cap", type=int, default=150, help="clips per reference class")
+    ap.add_argument("--cap", type=int, default=150, help="clips per reference class (refmap.CLASS_CAP lowers it per class, refmap.WIDE_CELLS take up to CAP_WIDE)")
     ap.add_argument("--jobs", type=int, default=8)
-    ap.add_argument("--max-gb", type=float, default=7.5)
+    ap.add_argument("--max-gb", type=float, default=10.0, help="stop when the listed clips on disk reach this size")
+    ap.add_argument("--protect", type=Path, help="text file of clip ids that presets credit: always listed, never pruned")
+    ap.add_argument("--dry-run", action="store_true", help="prune: only say what would go")
     a = ap.parse_args()
     root = a.root.expanduser()
     if a.cmd == "select":
-        items = select(root, a.cap)
+        items = select(root, a.cap, read_ids(a.protect))
+        if a.dry_run:
+            have = [it for it in items if it["bytes"]]
+            print(f"{len(items)} clips would be listed; {len(have)} of them on disk, {sum(it['bytes'] for it in have) / 1e9:.2f} GB")
+            per: dict[str, list[int]] = {}
+            for it in items:
+                for c in it["classes"]:
+                    n = per.setdefault(c, [0, 0])
+                    n[0] += 1
+                    n[1] += bool(it["bytes"])
+            for c, (n, h) in sorted(per.items()):
+                print(f"  {c:26s} listed {n:4d}  on disk {h:4d}  to fetch {n - h:4d}")
+            for it in items:  # for a look at what the keyword rules would bring in
+                if not it["bytes"]:
+                    print(f"  new {it['id']} [{', '.join(it['selected_for'])}] {it['title'][:60]} | {','.join(it['labels'])[:60]}")
+            return
+        if (root / "manifest.jsonl").exists():
+            os.replace(root / "manifest.jsonl", root / f"manifest.{time.strftime('%Y%m%d-%H%M%S')}.bak.jsonl")
         write_manifest(root, items)
         print(f"{len(items)} clips listed in {root / 'manifest.jsonl'}")
+    elif a.cmd == "prune":
+        prune(root, read_ids(a.protect), a.dry_run)
     elif a.cmd == "download":
         download(root, a.jobs, a.max_gb)
     elif a.cmd == "summary":
