@@ -4,7 +4,8 @@
 
 | File | License | Size | Notes |
 |---|---|---|---|
-| `planner.pt` | **Apache-2.0** | 20 MB | caption or plain text → Spec, 5.10M params, 395-token vocab (adds `NOBED`), 47 roles and 13 textures (v8, step 39000; warm-started from v7, trained on grammar captions plus 150k synthetic free-text prompts) |
+| `planner.pt` | **Apache-2.0** | 20 MB | caption or plain text → Spec, 5.11M params, 468-token vocab, 120 roles and 13 textures (v9, step 59000; warm-started from v8 with `scripts/remap_planner_vocab.py`, trained on 150k grammar captions plus 300k synthetic free-text prompts) |
+| `planner_v8.pt` | **Apache-2.0** | 20 MB | previous planner (395 tokens, 47 roles), kept for comparison and as a backup; it cannot decode the v2 roles |
 | `planner_v7.pt` | **Apache-2.0** | 20 MB | previous planner (394 tokens, grammar captions only), kept for comparison and as a backup |
 | `planner_v6.pt` | **Apache-2.0** | 20 MB | previous planner (358 tokens, 16 roles), kept for comparison; it cannot decode the everyday roles or scene beds |
 | `planner_v5.pt` | **Apache-2.0** | 20 MB | previous planner (352 tokens, 10 roles), kept for comparison; it cannot decode the natural/foley roles |

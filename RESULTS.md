@@ -43,6 +43,19 @@ Unchanged (not reworked): door_slam, knock, explosion, metal_clang, wood_creak, 
 
 Still weak: wind (AST hears waves), engine, clock tick (heard as a wood block), can opening (CLAP rank worse, 2.0 → 4.2), and the frog's bullfrog and peeper variants. Tests: 406 passed, 1 skipped (`test_natural`, `test_foley`, `test_render_baseline`).
 
+## Planner v9: 120 roles (2026-11-24)
+
+Planner v9 (`configs/planner_v9.json`) plans with the 120 roles of the v2 kits, up from 47. It has the same architecture as v8. The vocabulary grows 395 → 468 tokens and the planner now has 5,114,880 params. `scripts/remap_planner_vocab.py` moves v8's extended-texture and no-bed rows to their new ids and starts each new role at the mean of the old role rows; training then warm-starts from that checkpoint. The training set is 450k rows: 150k grammar pairs (`gen_scores.py --n 150000 --no-music --seed 2`) and 300k free-text pairs (`gen_freetext.py --n 300000 --seed 11`). The run was 60k steps on one H100 80GB (RunPod, deleted afterwards). The best checkpoint is step 59000, with val CE 0.017 on `data/heldout_v8.jsonl` (v8: 0.036). v8 is kept as `weights/planner_v8.pt`.
+
+| set | v8, raw text | **v9, raw text** |
+|---|---|---|
+| our set, all 209 | 58.4% | **66.0%** |
+| our set, test half (107) | 58.9% | **63.6%** |
+| blind set (40) | 70.0% | **87.5%** |
+| grammar captions, `heldout_v7.jsonl` (500) exact | **100%** | 99.6% (498/500) |
+
+On the blind set, v9 passes the "no extras" check on 87.5% of prompts (v8: 75%) and gets 95% of roles. By tag on our set, v9 scores counts 53% (v8 20%), sequences 43% (30%), typos 83% (72%), synonyms 80% (70%), scenes 68% (59%), UI/game 64% (58%), word order 85% (77%) and plain 74% (74%). Long mixed prompts stay at 15%. Two of the 500 grammar captions now decode one field wrong.
+
 ## Planner v8: plain-text prompts (2026-11-17)
 
 Planner v8 (`configs/planner_v8.json`) reads plain words as well as the caption grammar. Same architecture as v5–v7 (d256, 6 layers, 4 heads, ctx 1024). The vocabulary grows by one token, 394 → 395: `NOBED` means "no bed" (texture `none`), so a prompt like "a notification ding" can plan a dry cue. The planner now has 5,096,192 params, +256 over v7, and the total for both models is 14,160,579.
