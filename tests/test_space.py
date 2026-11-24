@@ -284,11 +284,77 @@ def test_mass_law():
 
 
 def test_coherence_of_a_diffuse_field():
-    # Lindevald & Benade (1986): sin(pi f / 550) / (pi f / 550) / sqrt(1 + (f / 2700)^4).
+    # The two ends of a diameter of the rigid sphere under plane waves from all directions: the
+    # average of p_left p_right* over the directions, with the series for the surface pressure.
+    def pressure(ka, cos_s):
+        h_prev = -1j * np.exp(1j * ka) / ka
+        h = -np.exp(1j * ka) * (ka + 1j) / ka**2
+        p_prev, p = np.ones_like(cos_s), -cos_s
+        total = 1j / (-h) * p_prev
+        for m in range(1, int(ka) + 25):
+            total = total + 1j ** (m + 1) * (2 * m + 1) * p / (h_prev - (m + 1.0) / ka * h)
+            h_prev, h = h, (2 * m + 1.0) / ka * h - h_prev
+            p_prev, p = p, ((2 * m + 1) * (-cos_s) * p - m * p_prev) / (m + 1)
+        return total / ka**2
+
+    u = (np.arange(2000) + 0.5) / 1000.0 - 1.0  # the cosine to the left ear, uniform over the sphere
+    for f in (100.0, 300.0, 600.0, 800.0, 1500.0, 4000.0, 9000.0):
+        ka = 2.0 * np.pi * f * S.HEAD_A / S.C
+        left, right = pressure(ka, u), pressure(ka, -u)
+        want = float(np.real((left * np.conj(right)).mean()) / (np.abs(left) ** 2).mean())
+        assert abs(float(S.coherence(f)) - want) < 2e-3, (f, float(S.coherence(f)), want)
     assert abs(float(S.coherence(0.0)) - 1.0) < 1e-12
-    assert abs(float(S.coherence(550.0))) < 1e-12  # the first zero
-    assert abs(float(S.coherence(275.0)) - 2.0 / np.pi / math.sqrt(1.0 + (275.0 / 2700.0) ** 4)) < 1e-12
-    assert np.all(np.abs(S.coherence(np.linspace(2000.0, 20000.0, 50))) < 0.1)
+    # Low frequencies: sin(kd) / (kd) with d = 3a, the sphere's low-frequency interaural path.
+    for f in (25.0, 50.0, 100.0):
+        assert abs(float(S.coherence(f)) - float(np.sinc(2.0 * f * 3.0 * S.HEAD_A / S.C))) < 2e-3
+    assert 590.0 < float(np.interp(0.0, -S.coherence(np.arange(500.0, 700.0)), np.arange(500.0, 700.0))) < 606.0  # first zero
+    assert np.all(np.abs(S.coherence(np.linspace(2500.0, 20000.0, 50))) < 0.1)
+
+
+def test_modal_sum_is_the_sum_of_its_modes():
+    # The modes at SR / LOW_DEC in single precision, the weak ones left out, raised to SR by
+    # zero-padding the spectrum, against every mode summed in double precision at SR.
+    st = S.room_stats("living_room")
+    lis, src, d = S._place("living_room", st["dims"], 1.4, 0.3, None, 0)
+    ears = lis[None, :] + S.HEAD_A * S._EARS
+    ml, dec = 1500, S.LOW_DEC
+    n = ml * dec
+    window = lambda m: np.sin(np.pi * (np.arange(m) + 0.5) / m) ** 2
+    md = S._modes_at(st, src, ears, np.arange(ml) * dec / S.SR + 0.004, window(ml))
+    # ... each octave of them with a trim of its own on the damping
+    octave = np.floor(np.log2(md["f"] / S.FC[0]) + 0.5).astype(int)
+    km = (0.4 + 3.6 * np.random.default_rng(1).random(16))[octave - octave.min()]
+    assert len(np.unique(km)) >= 3
+    low = S._modal_sum(md, km)
+    fast = np.fft.irfft(np.fft.rfft(low, axis=0)[: ml // 2], n, axis=0) * dec
+    # ... every mode, the trim of the kept ones carried over by frequency
+    idx, f, delta = S.room_modes(st, st["fx"] * math.sqrt(2.0))
+    kall = np.ones(len(f))
+    kall[np.searchsorted(f, md["f"])] = km
+    assert len(md["f"]) < len(f) and np.all(f[np.searchsorted(f, md["f"])] == md["f"])
+    t = np.arange(n) / S.SR + 0.004
+    lam = np.prod(np.where(idx > 0, 0.5, 1.0), axis=1)
+    psi = lambda p: np.prod(np.cos(np.pi * idx * (p / st["dims"])[None, :]), axis=1)
+    wgt = 4.0 * np.pi * S.C**2 / (st["V"] * S.SR) * psi(src) / lam * np.sqrt(1.0 - S._stat_weight(f, st["fx"])) / (2.0 * np.pi * f)
+    sc = np.clip(S._interp_bands(f, st["scatter"]), 0.0, 0.95)
+    env = np.interp(np.arange(n) / dec, np.arange(ml), window(ml))
+    exact = np.zeros((n, 2))
+    for i in range(len(f)):
+        spec = (1.0 - sc[i]) ** (S.C * t / st["mfp"]) * S._specular_taper(t, st["t_ism"])
+        course = np.exp(-kall[i] * delta[i] * t) * np.sin(2.0 * np.pi * f[i] * t) * np.sqrt(1.0 - spec) * env
+        for e in range(2):
+            exact[:, e] += wgt[i] * psi(ears[e])[i] * course
+    fr = np.fft.rfftfreq(n, 1.0 / S.SR)
+    a, b = np.abs(np.fft.rfft(fast, axis=0)) ** 2, np.abs(np.fft.rfft(exact, axis=0)) ** 2
+    worst = 0.0
+    for fc in 31.5 * 2.0 ** (np.arange(0, 10) / 3.0):  # third octaves 31.5 - 250 Hz, under the crossover
+        if fc * 2.0 ** (1.0 / 6.0) > st["fx"] * math.sqrt(2.0):
+            break
+        sel = (fr >= fc * 2.0 ** (-1.0 / 6.0)) & (fr < fc * 2.0 ** (1.0 / 6.0))
+        for e in range(2):
+            worst = max(worst, abs(10.0 * math.log10(a[sel, e].sum() / b[sel, e].sum())))
+    assert worst < 0.1, worst
+    assert np.abs(fast - exact).max() < 0.02 * np.abs(exact).max()
 
 
 # -- low frequencies, levels, beds ----------------------------------------------
