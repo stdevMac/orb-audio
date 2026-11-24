@@ -169,6 +169,10 @@ EVENT_STYLE = {
     "match_strike": ("scratching, flaring", 0.00, -10.0, 2.00),
     "lighter_flick": ("clicking, hissing", 0.00, -10.0, 2.00),
     "coins_jingle": ("jingling, clinking", 0.00, -12.0, 2.00),
+    "door_open_creak": ("creaking, squeaking", 0.00, -12.0, 3.00),
+    "chair_scrape": ("scraping, juddering", 0.00, -12.0, 1.50),
+    "sliding_door": ("rolling, rumbling", 0.00, -12.0, 2.50),
+    "bed_creak": ("creaking, squeaky", 0.00, -12.0, 2.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the

@@ -132,6 +132,11 @@ EVENT_ROLES = (
     "match_strike",
     "lighter_flick",
     "coins_jingle",
+    # furniture (v0.2): kit_furniture
+    "door_open_creak",
+    "chair_scrape",
+    "sliding_door",
+    "bed_creak",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
