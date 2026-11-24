@@ -921,10 +921,11 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
         from .kit_machines import FNS as _MACH
         from .kit_surfaces import FNS as _SURF
         from .kit_kitchen import FNS as _KK
+        from .kit_street import FNS as _KST
         from .natural import FNS as _NAT
 
         fn = (_NAT.get(ev.role) or _KIT.get(ev.role) or _HOME.get(ev.role) or _KW.get(ev.role)
-              or _MACH.get(ev.role) or _SURF.get(ev.role) or _KK[ev.role])
+              or _MACH.get(ev.role) or _SURF.get(ev.role) or _KK.get(ev.role) or _KST[ev.role])
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     cap = _stop(ev.role)
@@ -961,3 +962,5 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
 
 # home (v0.2): a doorbell's chime bars are tuned; round robin must not detune them.
 FIXED_PITCH = FIXED_PITCH | {"doorbell"}
+# street (v0.2): a bicycle bell's dome and a crossing's tone generator keep their note.
+FIXED_PITCH = FIXED_PITCH | {"bicycle_bell", "traffic_light_beep"}

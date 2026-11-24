@@ -61,6 +61,11 @@ TONAL_ROLES = frozenset(
         "cutlery_clink",
         "cup_set_down",
         "cabinet_close",
+        "bicycle_bell",
+        "drill",
+        "hammer_nail",
+        "lawn_mower",
+        "traffic_light_beep",
     }
 )
 
@@ -175,6 +180,13 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "cup_set_down": (1.0, None, ["Dishes, pots, and pans", "Knock"], "a mug set down on a table"),
     "cabinet_close": (1.5, None, ["Cupboard open or close", "Door"], "a kitchen cupboard door closing"),
     "bottle_open_fizz": (3.0, None, ["Hiss", "Liquid"], "a fizzy drink bottle being opened"),
+    "car_door": (1.2, None, ["Car", "Door", "Slam"], "a car door closing"),
+    "car_pass": (4.0, "engine", ["Car passing by", "Vehicle"], "a car driving past"),
+    "bicycle_bell": (1.2, None, ["Bicycle bell", "Bell"], "a bicycle bell ringing"),
+    "drill": (2.5, None, ["Drill", "Power tool"], "a cordless power drill"),
+    "hammer_nail": (2.5, None, ["Hammer", "Tools"], "hammering a nail into wood"),
+    "lawn_mower": (4.0, "engine", ["Lawn mower", "Engine"], "a lawn mower running"),
+    "traffic_light_beep": (3.0, None, ["Beep, bleep"], "a pedestrian crossing signal beeping"),
 }
 
 

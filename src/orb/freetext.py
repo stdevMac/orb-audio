@@ -233,6 +233,25 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "bottle_open_fizz": ["soda bottle opening", "opening a soda bottle", "fizzy drink", "bottle opening",
                          "beer bottle opening", "bottle cap", "sparkling water", "opening a bottle of soda",
                          "carbonated drink", "bottle of pop opening"],
+    # street (v0.2)
+    "car_door": ["car door|car doors", "car door closing", "car door shutting", "closing a car door",
+                 "car door opening", "opening a car door", "shutting the car door", "car door thud",
+                 "van door closing", "car door shut"],
+    "car_pass": ["car passing|cars passing", "car passing by", "passing car|passing cars", "car going past",
+                 "car driving past", "car whooshing past", "car pass-by", "traffic passing",
+                 "car zooming past", "car passing on a wet road"],
+    "bicycle_bell": ["bicycle bell|bicycle bells", "bike bell|bike bells", "bell on a bike", "ringing a bike bell",
+                     "cyclist ringing a bell", "bicycle bell ringing", "bike bell ring", "ring ring of a bike"],
+    "drill": ["drill|drills", "power drill", "cordless drill", "electric drill", "drilling", "drilling a hole",
+              "drilling into wood", "drilling into the wall", "screwdriver drill", "hammer drill", "drill whirring"],
+    "hammer_nail": ["hammering|hammering nails", "hammer and nail", "hammering a nail", "nailing a board",
+                    "hammer blows", "someone hammering", "hammer hitting a nail", "carpenter hammering",
+                    "hammer|hammers"],
+    "lawn_mower": ["lawn mower|lawn mowers", "lawnmower|lawnmowers", "mowing the lawn", "mowing the grass",
+                   "grass cutter", "mower running", "push mower", "someone mowing", "lawn mower starting"],
+    "traffic_light_beep": ["crossing signal", "pedestrian crossing", "crosswalk beeping", "crossing beeps",
+                           "traffic light beeping", "pedestrian signal", "crosswalk signal", "walk signal",
+                           "pelican crossing", "crossing button beeping"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -245,6 +264,7 @@ COUNTABLE = {
     "doorbell", "scissors_cut", "tape_pull", "light_switch", "book_close",
     "branch_snap", "rock_fall",
     "cup_set_down", "cabinet_close",
+    "car_door", "bicycle_bell",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -259,6 +279,7 @@ SPACING = {
     "doorbell": 3.0, "scissors_cut": 1.6, "tape_pull": 1.4, "light_switch": 0.5, "book_close": 0.8,
     "branch_snap": 0.9, "rock_fall": 2.5,
     "cup_set_down": 0.9, "cabinet_close": 1.2,
+    "car_door": 1.5, "bicycle_bell": 1.0,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
@@ -267,6 +288,7 @@ HOLD = {
     "door_slam": 0.7, "splash": 0.8, "car_horn": 1.0, "coin_drop": 1.0, "cork_pop": 0.6,
     "branch_snap": 0.5, "rock_fall": 2.0,
     "microwave_beep": 2.0, "bottle_open_fizz": 1.0, "cup_set_down": 0.3, "cabinet_close": 0.5,
+    "car_door": 0.6, "car_pass": 2.5, "bicycle_bell": 0.6, "hammer_nail": 2.0, "drill": 2.0,
 }
 # Long, continuous sources that layer under the rest instead of queueing.
 CONTINUOUS = {
@@ -278,6 +300,7 @@ CONTINUOUS = {
     "footsteps_gravel", "footsteps_snow", "footsteps_wood", "footsteps_leaves", "footsteps_metal", "footsteps_water",
     "fire_crackle",
     "frying_sizzle", "cutlery_clink", "chopping",
+    "lawn_mower", "traffic_light_beep",
 }
 # Things a planner should leave out: a voice, music, a vocal animal.
 UNSUPPORTED = [
@@ -372,6 +395,8 @@ HOME = {
     "branch_snap": "forest", "rock_fall": "wind", "fire_crackle": "night",
     "frying_sizzle": "room_cold", "cutlery_clink": "room_cold", "chopping": "room_cold", "microwave_beep": "room_cold",
     "cup_set_down": "room_cold", "cabinet_close": "room_cold", "bottle_open_fizz": "room_cold",
+    "car_door": "traffic", "car_pass": "traffic", "bicycle_bell": "city_hum", "drill": "room_cold",
+    "hammer_nail": "room_cold", "lawn_mower": "forest", "traffic_light_beep": "traffic",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -546,6 +571,13 @@ _VERB_FORMS = {
     "cup_set_down": ["someone sets a mug down", "a cup is put down on the table", "a mug lands on the table"],
     "cabinet_close": ["a cupboard door shuts", "someone closes the cabinet", "a drawer slides shut"],
     "bottle_open_fizz": ["someone opens a soda bottle", "a bottle of soda is opened", "a fizzy drink is opened"],
+    "car_door": ["someone shuts the car door", "a car door closes", "she gets out of the car"],
+    "car_pass": ["a car drives past", "a car goes by on the road", "cars pass on the street"],
+    "bicycle_bell": ["a cyclist rings the bell", "a bike bell rings", "someone rings a bicycle bell"],
+    "drill": ["someone drills a hole", "a drill whirs into the wall", "he drills into the wood"],
+    "hammer_nail": ["someone hammers a nail", "a carpenter hammers", "he nails a board down"],
+    "lawn_mower": ["someone mows the lawn", "a neighbour mows the grass", "a lawn mower starts up"],
+    "traffic_light_beep": ["the crossing signal beeps", "the pedestrian light beeps", "the walk signal ticks"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -750,6 +782,13 @@ for _tex, _rs in {"forest": ["footsteps_leaves", "footsteps_gravel", "branch_sna
                   "rain": ["footsteps_water"], "stream": ["footsteps_water", "footsteps_gravel"],
                   "room_cold": ["footsteps_wood"], "drone": ["footsteps_metal", "rock_fall"],
                   "sci_fi": ["footsteps_metal"], "ocean": ["footsteps_water"]}.items():
+    _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
+# The street kit: car doors, passing cars, bike bells, the crossing; DIY at home and outdoors.
+for _tex, _rs in {"traffic": ["car_door", "car_pass", "bicycle_bell", "traffic_light_beep"],
+                  "city_hum": ["car_door", "car_pass", "bicycle_bell", "traffic_light_beep", "drill",
+                               "hammer_nail"],
+                  "room_cold": ["drill", "hammer_nail"], "forest": ["lawn_mower"],
+                  "wind": ["lawn_mower", "hammer_nail"], "rain": ["car_pass", "car_door"]}.items():
     _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
 TEXTURES_ALL = list(TEXTURE_PLACES)
 
