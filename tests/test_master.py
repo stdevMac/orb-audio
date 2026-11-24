@@ -339,6 +339,28 @@ def test_master_covers_the_tail_of_a_cue_in_a_space():
         assert _fft_true_peak(out) <= -1.0 + 1e-6
         assert rep["on_target"] or rep["limited_by"] is not None
         assert rep["error_lu"] <= 0.2
+        assert abs(float(out.mean())) < 1e-3  # the audit's limit on the mean
+
+
+def test_subsonic_filter_takes_the_swell_and_nothing_else():
+    n = 2 * SR
+    t = np.arange(n) / SR
+    tone = np.zeros(n)
+    tone[SR:] = 0.5 * np.sin(2 * np.pi * 1000.0 * t[: n - SR])
+    swell = np.zeros(n)
+    swell[SR:] = 0.4 * np.exp(-t[: n - SR] / 0.2)  # one-sided, like a small room's
+    y = M.subsonic(tone + swell, SR)
+    assert y.shape == tone.shape
+    assert np.abs(y[: SR - 1]).max() < 1e-4  # causal: nothing before the sound
+    assert abs(float(y.mean())) < 1e-4 < abs(float((tone + swell).mean()))
+    # the swell (sample 0 of it is a step, which is kept) is gone, the tone is not
+    assert np.abs(y[SR + SR // 2 :] - tone[SR + SR // 2 :]).max() < 0.01 < swell[SR + SR // 2]
+    quiet = M.subsonic(tone, SR)
+    assert np.abs(quiet - tone)[SR + 4800 :].max() < 0.01  # 0.8 degrees of phase at 1 kHz, no level change
+    # it runs only when there is something under 10 Hz to take
+    assert M.subsonic_share(tone + swell, SR) > M.SUBSONIC_SHARE > M.subsonic_share(tone, SR)
+    two = np.repeat(tone[:, None], 2, axis=1)
+    assert M._desub(two, SR)[0] is two
 
 
 def test_master_is_not_part_of_the_spec():

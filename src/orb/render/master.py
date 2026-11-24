@@ -26,6 +26,16 @@ The parts
   check on its output use ideal (FFT) interpolation, not the meter's filter,
   and the true peaks in a mastering report are that 16x reading. See its
   docstring.
+* **Subsonic filter** (:func:`subsonic`): a 10 Hz second-order Butterworth
+  high-pass, causal, first in the chain of a preset, run only when more
+  than 1 % of the energy is under 10 Hz, or when the mastered clip would
+  otherwise be left with a mean over 5e-4 (:func:`master` only). Cues rendered in a small live room
+  carry most of their energy there (the bathroom cue of the noise suite:
+  73 %), a one-sided swell nobody hears that sets the peak, costs about 4 LU
+  of loudness for the same peak, and, once the limiter takes its top off,
+  leaves the file with a mean of 0.004 (the audit allows 0.001). Dry cues
+  have nothing there and are left alone: a high-pass turns the phase of a low
+  thump and can raise its peak (an impact: +0.8 dB) for no gain.
 * **Presets** (:data:`PRESETS`) and the targeting loop (:func:`master`,
   :func:`master_set`).
 * **Dither** (:func:`quantize`): TPDF or first-order noise-shaped, by seed.
@@ -683,7 +693,52 @@ def limit(
 # Most gain reduction the limiter may apply to any clip of a set (master_set).
 SET_MAX_GR_DB = 2.0
 # Extra gain on the last pass of the targeting loop; taken back by a plain trim.
-_LAST_PASS_OVER_DB = 0.4
+_LAST_PASS_OVER_DB = 1.5
+# Corner of the subsonic high-pass at the head of the mastering chain.
+SUBSONIC_HZ = 10.0
+# The filter runs when more than this fraction of the energy is under the corner.
+SUBSONIC_SHARE = 0.01
+# ... or when the mastered clip would be left with a mean over this (full
+# scale = 1; the audit's limit is 1e-3).
+SUBSONIC_MEAN = 5e-4
+
+
+def subsonic(audio: np.ndarray, sr: float = SAMPLE_RATE, fc: float = SUBSONIC_HZ) -> np.ndarray:
+    """Second-order Butterworth high-pass at ``fc`` Hz; same shape, float64.
+
+    The analogue response, applied in the frequency domain on a zero-padded
+    copy: it is causal (nothing is added before a sound starts) and the corner
+    is so far under the Nyquist frequency that no warping is involved. The
+    mean of the result is zero when the sound has ended before the file does.
+    """
+    x = np.asarray(audio, dtype=np.float64)
+    n = x.shape[0]
+    if n == 0 or fc <= 0.0:
+        return x
+    size = _fast_len(n + int(sr))  # a second of room for the filter to ring out instead of wrapping
+    s = 1j * np.fft.rfftfreq(size, 1.0 / sr) / fc
+    h = s * s / (s * s + np.sqrt(2.0) * s + 1.0)
+    spec = np.fft.rfft(x, size, axis=0)
+    return np.fft.irfft(spec * (h if x.ndim == 1 else h[:, None]), size, axis=0)[:n]
+
+
+def subsonic_share(audio: np.ndarray, sr: float = SAMPLE_RATE, fc: float = SUBSONIC_HZ) -> float:
+    """Fraction of the energy of ``audio`` that lies under ``fc`` Hz."""
+    x = _as_2d(np.asarray(audio, dtype=np.float64))
+    if x.shape[0] < 2:
+        return 0.0
+    power = (np.abs(np.fft.rfft(x, axis=0)) ** 2).sum(axis=1)
+    total = float(power.sum())
+    if total <= 0.0:
+        return 0.0
+    return float(power[np.fft.rfftfreq(x.shape[0], 1.0 / sr) < fc].sum()) / total
+
+
+def _desub(x: np.ndarray, sr: float, force: bool = False) -> tuple[np.ndarray, bool]:
+    """The head of the chain: the subsonic filter, when there is something for it to take."""
+    if force or subsonic_share(x, sr) > SUBSONIC_SHARE:
+        return subsonic(x, sr), True
+    return x, False
 
 
 def _measure_with(x: np.ndarray, sr: float, tp_lin: float) -> dict[str, float]:
@@ -760,6 +815,7 @@ def master(
     tolerance_lu: float = 0.1,
     max_passes: int = 3,
     settings: LimiterSettings = DEFAULT_LIMITER,
+    _subsonic: bool = False,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Bring ``audio`` to a delivery preset. Returns ``(audio, report)``.
 
@@ -785,7 +841,7 @@ def master(
     if p.target_lufs is None:
         return audio, {"preset": "none", "mode": "none"}
     arr = np.asarray(audio)
-    x = _as_2d(arr)
+    x, desubbed = _desub(_as_2d(arr), sr, force=_subsonic)
     on, between = _peak_envelopes_exact(x, LIMITER_OS)
     m_in = _measure_with(x, sr, float(max(on.max(), between.max())) if x.shape[0] else 0.0)
     mode = _mode(m_in)
@@ -810,7 +866,10 @@ def master(
             limited_by = None
         y, gr = _limit_from_env(x, on, between, 10.0 ** (gain_db / 20.0), p.ceiling_dbtp, sr, settings)
         err = _programme(_loudness_only(y, sr), mode) - target
-        if abs(err) <= tolerance_lu or (limited_by is not None and err < 0.0) or passes == max_passes:
+        # Over the target is as good as on it: the trim below takes the
+        # excess off exactly, where another pass through the limiter may not
+        # (its loudness is not monotonic in the gain when it works hard).
+        if err >= -tolerance_lu or (limited_by is not None and err < 0.0) or passes == max_passes:
             break
         step = _next_step(err, gr, gain_db, prev)
         prev = (gain_db, err)
@@ -819,20 +878,32 @@ def master(
             # The last pass cannot be corrected upwards (that would need
             # another pass through the limiter), but it can be turned down
             # exactly. So it aims a little over.
-            gain_db += _LAST_PASS_OVER_DB
+            # Deep in the limiter a dB of gain buys a fraction of an LU, so
+            # the margin grows with the step that was just taken.
+            gain_db += max(_LAST_PASS_OVER_DB, abs(step))
     down = 0.0
     if err > 1e-3:
         # Over the target: a plain gain change, exact, and it only moves the
         # peaks further under the ceiling.
         down = -err
         y = y * 10.0 ** (down / 20.0)
+        limited_by = None
     y, tp, trim = _enforce_ceiling(y, p.ceiling_dbtp)
     trim += down
     out = y.reshape(arr.shape).astype(arr.dtype if arr.dtype.kind == "f" else np.float64)
+    if not desubbed and out.size and abs(float(out.mean())) > SUBSONIC_MEAN:
+        # The gain (up to 24 dB) and the limiter working on a one-sided thump
+        # have left the file with a mean: do it again behind the filter.
+        return master(audio, preset, sr, max_gr_db=max_gr_db, max_gain_db=max_gain_db, short_offset_lu=short_offset_lu,
+                      tolerance_lu=tolerance_lu, max_passes=max_passes, settings=settings, _subsonic=True)
     m_out = _measure_with(_as_2d(out), sr, 10.0 ** (tp / 20.0))
     err = _programme(m_out, mode) - target
     if limited_by is None and abs(err) > 0.2:
         limited_by = "passes"
+        if err < 0.0 and cap - gain_db < -err:
+            # A dB of gain buys at most an LU, so what is left under the cap
+            # could not have covered the shortfall: the cap is what stopped it.
+            limited_by = "max_gain" if cap == max_gain_db else "gain_reduction_cap"
     return out, {
         "preset": p.name,
         "target_lufs": p.target_lufs,
@@ -848,6 +919,7 @@ def master(
         "on_target": bool(abs(err) <= 0.2),
         "limited_by": limited_by,
         "passes": passes,
+        "subsonic_filter": desubbed,  # when True, "input" is measured after it
         "input": _round(m_in),
         "output": _round(m_out),
     }
@@ -898,7 +970,7 @@ def master_set(
     if p.target_lufs is None:
         return clips, {"preset": "none", "mode": "none", "clips": [{"preset": "none", "mode": "none"} for _ in clips]}
     arrs = [np.asarray(c) for c in clips]
-    xs = [_as_2d(a) for a in arrs]
+    xs = [_desub(_as_2d(a), sr)[0] for a in arrs]
     all_envs = [_peak_envelopes_exact(x, LIMITER_OS) for x in xs]
     m_in = [
         _measure_with(x, sr, float(max(e[0].max(), e[1].max())) if x.shape[0] else 0.0)

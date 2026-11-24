@@ -300,7 +300,9 @@ def clicks_added(x: np.ndarray, y: np.ndarray) -> int:
     _, rx, _ = _jumps(x)
     if dy.size < 3:
         return 0
-    return int(np.sum((ry > 10.0) & (dy > 0.01 * py) & ~(rx > 10.0)))
+    # 8, not 10: a jump that sits at the rule's edge in the input is not new
+    # because the subsonic filter moved it across by a hair.
+    return int(np.sum((ry > 10.0) & (dy > 0.01 * py) & ~(rx > 8.0)))
 
 
 def run_presets(clips: dict[str, tuple[np.ndarray, dict | None]]) -> dict:
