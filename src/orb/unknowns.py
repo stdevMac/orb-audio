@@ -61,8 +61,9 @@ _UNKNOWN: list[tuple[str, str, str]] = [
               r"pianos?|guitars?|violins?|cellos?|trumpets?|saxophones?|flutes?|drums?(?:\s+beat)?|drum\s*kit|"
               r"strum(?:s|ming)?|orchestras?|soundtrack|jingle\s+tune", ""),
     # machines ORB has no model for
-    # (helicopter, airplane, train, chainsaw: kit_machines makes them since v2)
-    ("power tool", r"drills?|power\s+tools?|lawn\s*mowers?|leaf\s+blowers?", "engine"),
+    # (helicopter, airplane, train, chainsaw: kit_machines makes them since v2;
+    # drill, lawn mower: kit_street)
+    ("power tool", r"power\s+tools?|leaf\s+blowers?", "engine"),
 ]
 
 # Words a noun may carry in front ("a big dog", "two dogs", "distant cows").

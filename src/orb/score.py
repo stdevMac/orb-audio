@@ -118,6 +118,14 @@ EVENT_ROLES = (
     "cup_set_down",
     "cabinet_close",
     "bottle_open_fizz",
+    # street (v0.2): kit_street
+    "car_door",
+    "car_pass",
+    "bicycle_bell",
+    "drill",
+    "hammer_nail",
+    "lawn_mower",
+    "traffic_light_beep",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

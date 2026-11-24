@@ -157,6 +157,13 @@ EVENT_STYLE = {
     "cup_set_down": ("knocking, ceramic", 0.00, -10.0, 1.00),
     "cabinet_close": ("thudding, wooden", 0.00, -10.0, 1.50),
     "bottle_open_fizz": ("hissing, fizzing", 0.00, -12.0, 3.00),
+    "car_door": ("thudding, solid", 0.00, -10.0, 1.20),
+    "car_pass": ("rushing, passing", 0.00, -12.0, 4.00),
+    "bicycle_bell": ("ringing, bright", 0.00, -14.0, 1.20),
+    "drill": ("whirring, whining", 0.00, -14.0, 2.50),
+    "hammer_nail": ("knocking, ringing", 0.00, -10.0, 2.50),
+    "lawn_mower": ("droning, chugging", 0.00, -14.0, 4.00),
+    "traffic_light_beep": ("beeping, ticking", 0.00, -14.0, 3.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
