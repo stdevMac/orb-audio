@@ -264,6 +264,14 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "coins_jingle": ["coins in a pocket", "change in a pocket", "jingling change", "change jingling",
                      "shaking coins", "coins rattling in a hand", "pocket change", "jingling coins in a pocket",
                      "coins jingling in a hand"],
+    # sports (v0.2)
+    "basketball_bounce": ["basketball|basketballs", "basketball bouncing", "dribbling a basketball", "dribbling", "bouncing a basketball", "basketball dribble", "basketball on a court", "shooting hoops"],
+    "tennis_hit": ["tennis|tennis match", "tennis racket", "tennis ball being hit", "hitting a tennis ball", "tennis serve", "tennis rally", "tennis shot", "racket hitting a ball"],
+    "ping_pong": ["ping pong|ping-pong", "table tennis", "ping pong ball", "ping pong rally", "ping pong paddle", "table tennis ball", "ping pong table"],
+    "bowling_strike": ["bowling|bowling alley", "bowling strike", "bowling ball", "bowling pins", "ten pin bowling", "a strike at the bowling alley", "knocking down pins", "bowling ball rolling"],
+    "whistle_blow": ["referee whistle", "referee"s whistle", "whistle blow", "whistle blowing", "blowing a whistle", "sports whistle", "coach"s whistle", "pea whistle", "police whistle", "final whistle", "a whistle blast"],
+    "skateboard_roll": ["skateboard|skateboards", "skateboarding", "skateboard rolling", "skater rolling", "skateboard wheels", "skating on a skateboard", "a skater rolls past", "skateboard on concrete"],
+    "bouncing_ball": ["bouncing ball", "ball bouncing", "rubber ball", "a ball bounces", "superball", "ball dropped on the floor", "ball bouncing on the floor", "dropping a ball"],
 }
 
 # Impulsive roles: a count means that many events in a row ("three gunshots").
@@ -278,6 +286,7 @@ COUNTABLE = {
     "cup_set_down", "cabinet_close",
     "car_door", "bicycle_bell",
     "match_strike", "lighter_flick", "velcro_rip", "paper_tear",
+    "basketball_bounce", "tennis_hit", "whistle_blow", "bowling_strike",
 }
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
@@ -294,6 +303,8 @@ SPACING = {
     "cup_set_down": 0.9, "cabinet_close": 1.2,
     "car_door": 1.5, "bicycle_bell": 1.0,
     "match_strike": 2.4, "lighter_flick": 2.4, "velcro_rip": 1.4, "paper_tear": 1.7,
+    "basketball_bounce": 2.2, "tennis_hit": 1.6, "whistle_blow": 2.2,
+    "bowling_strike": 4.5,
 }
 # How long after an event starts the next thing in a sequence may begin.
 HOLD = {
@@ -305,6 +316,8 @@ HOLD = {
     "car_door": 0.6, "car_pass": 2.5, "bicycle_bell": 0.6, "hammer_nail": 2.0, "drill": 2.0,
     "velcro_rip": 0.6, "paper_tear": 1.0, "match_strike": 1.2, "lighter_flick": 1.2,
     "coins_jingle": 1.2,
+    "basketball_bounce": 1.0, "tennis_hit": 0.8, "ping_pong": 1.5,
+    "bowling_strike": 3.0, "whistle_blow": 0.6, "bouncing_ball": 2.0,
 }
 # Long, continuous sources that layer under the rest instead of queueing.
 CONTINUOUS = {
@@ -415,6 +428,9 @@ HOME = {
     "hammer_nail": "room_cold", "lawn_mower": "forest", "traffic_light_beep": "traffic",
     "velcro_rip": "room_cold", "paper_tear": "room_cold",
     "match_strike": "room_cold", "lighter_flick": "room_cold", "coins_jingle": "room_cold",
+    "basketball_bounce": "room_cold", "tennis_hit": "wind", "ping_pong": "room_cold",
+    "bowling_strike": "room_cold", "whistle_blow": "wind", "skateboard_roll": "city_hum",
+    "bouncing_ball": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
        "camera_shutter", "mouse_click", "coin_drop"}
@@ -602,6 +618,13 @@ _VERB_FORMS = {
     "lighter_flick": ["someone flicks a lighter", "he lights a cigarette", "she sparks a lighter"],
     "coins_jingle": ["coins jingle in his pocket", "someone jingles the change in a pocket",
                      "she shakes coins in her hand"],
+    "basketball_bounce": ["someone dribbles a basketball", "he bounces the basketball", "the ball bounces on the court"],
+    "tennis_hit": ["she hits the tennis ball", "a player serves", "he returns the ball with his racket"],
+    "ping_pong": ["they play ping pong", "a ping pong ball bounces on the table", "he serves at table tennis"],
+    "bowling_strike": ["someone bowls a strike", "the bowling ball knocks the pins down", "she rolls a bowling ball"],
+    "whistle_blow": ["the referee blows the whistle", "a coach blows a whistle", "the whistle blows for full time"],
+    "skateboard_roll": ["a skater rolls past", "someone rides a skateboard", "he skates down the street"],
+    "bouncing_ball": ["a ball bounces across the floor", "someone drops a rubber ball", "the ball bounces away"],
 }
 for _r, _v in _VERB_FORMS.items():
     ROLE_PHRASES[_r] = ROLE_PHRASES[_r] + _v
@@ -840,6 +863,12 @@ for _tex, _rs in {"traffic": ["car_door", "car_pass", "bicycle_bell", "traffic_l
                                "hammer_nail"],
                   "room_cold": ["drill", "hammer_nail"], "forest": ["lawn_mower"],
                   "wind": ["lawn_mower", "hammer_nail"], "rain": ["car_pass", "car_door"]}.items():
+    _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
+# The sports kit: courts, pitches, the alley, a skate park, a ball at home.
+for _tex, _rs in {"room_cold": ["basketball_bounce", "ping_pong", "bowling_strike", "bouncing_ball"],
+                  "wind": ["tennis_hit", "whistle_blow"],
+                  "city_hum": ["skateboard_roll", "basketball_bounce"],
+                  "traffic": ["skateboard_roll"]}.items():
     _AFFINITY[_tex] = _AFFINITY[_tex] + _rs
 TEXTURES_ALL = list(TEXTURE_PLACES)
 

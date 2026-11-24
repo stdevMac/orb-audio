@@ -137,6 +137,14 @@ EVENT_ROLES = (
     "chair_scrape",
     "sliding_door",
     "bed_creak",
+    # sports (v0.2): kit_sports
+    "basketball_bounce",
+    "tennis_hit",
+    "ping_pong",
+    "bowling_strike",
+    "whistle_blow",
+    "skateboard_roll",
+    "bouncing_ball",
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (

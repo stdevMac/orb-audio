@@ -70,6 +70,7 @@ TONAL_ROLES = frozenset(
         "door_open_creak",
         "chair_scrape",
         "bed_creak",
+        "whistle_blow",
     }
 )
 
@@ -200,6 +201,13 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "chair_scrape": (1.5, None, ["Scrape", "Squeak"], "a chair scraping on the floor"),
     "sliding_door": (2.5, None, ["Sliding door", "Door"], "a sliding door rolling open"),
     "bed_creak": (2.0, None, ["Squeak", "Creak"], "squeaky bed springs"),
+    "basketball_bounce": (2.0, None, ["Basketball bounce", "Bouncing"], "a basketball bouncing on a court"),
+    "tennis_hit": (1.5, None, ["Whack, thwack", "Tennis"], "a tennis racket hitting a ball"),
+    "ping_pong": (2.0, None, ["Bouncing", "Tap", "Ping"], "a ping pong ball bouncing on a table"),
+    "bowling_strike": (4.0, None, ["Bowling", "Rumble", "Clatter"], "a bowling ball rolling and knocking down pins"),
+    "whistle_blow": (2.0, None, ["Whistle"], "a referee blowing a whistle"),
+    "skateboard_roll": (4.0, None, ["Skateboard"], "a skateboard rolling on concrete"),
+    "bouncing_ball": (3.0, None, ["Bouncing", "Boing"], "a rubber ball bouncing on the floor"),
 }
 
 

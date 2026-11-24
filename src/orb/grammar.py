@@ -173,6 +173,13 @@ EVENT_STYLE = {
     "chair_scrape": ("scraping, juddering", 0.00, -12.0, 1.50),
     "sliding_door": ("rolling, rumbling", 0.00, -12.0, 2.50),
     "bed_creak": ("creaking, squeaky", 0.00, -12.0, 2.00),
+    "basketball_bounce": ("bouncing, booming", 0.00, -10.0, 2.00),
+    "tennis_hit": ("thwocking, crisp", 0.00, -10.0, 1.50),
+    "ping_pong": ("ticking, bouncy", 0.00, -12.0, 2.00),
+    "bowling_strike": ("rumbling, crashing", 0.00, -10.0, 4.00),
+    "whistle_blow": ("shrill, trilling", 0.00, -16.0, 2.00),
+    "skateboard_roll": ("rolling, clacking", 0.00, -12.0, 4.00),
+    "bouncing_ball": ("bouncing, boingy", 0.00, -10.0, 3.00),
 }
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
