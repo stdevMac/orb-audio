@@ -165,7 +165,6 @@ EVENT_STYLE = {
     "lawn_mower": ("droning, chugging", 0.00, -14.0, 4.00),
     "traffic_light_beep": ("beeping, ticking", 0.00, -14.0, 3.00),
     "velcro_rip": ("ripping, crackly", 0.00, -10.0, 1.20),
-    "keys_jingle": ("jingling, metallic", 0.00, -12.0, 2.00),
     "paper_tear": ("tearing, crisp", 0.00, -10.0, 1.50),
     "match_strike": ("scratching, flaring", 0.00, -10.0, 2.00),
     "lighter_flick": ("clicking, hissing", 0.00, -10.0, 2.00),

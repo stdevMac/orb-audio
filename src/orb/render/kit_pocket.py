@@ -1,17 +1,17 @@
-"""Pocket and desk sounds: a velcro strap, a bunch of keys, paper torn, a
-match struck, a lighter flicked, coins jingled in a hand.
+"""Pocket and desk sounds: a velcro strap, paper torn, a match struck, a
+lighter flicked, coins jingled in a hand.
 
 Built like the other kits and rendered through the same `foley.render_foley`
 path (high-pass, smooth low-pass, peak normalisation, a small room reverb,
 fades to exactly zero, constant-power pan). Every model is a physical
 description of the source: velcro and paper are populations of hooks and
-fibres letting go, in stick-slip bursts; keys and coins are small steel and
-brass bodies (banks of damped modes) knocking into each other; a match and a
+fibres letting go, in stick-slip bursts; coins are small brass and steel
+bodies (banks of damped modes) knocking into each other; a match and a
 lighter are friction (head on the strip, wheel on the flint), a flare of
 burning chemistry or gas, and a flame. No samples, no voices.
 
 The numbers were measured on small CC0 sets from the FSD50K eval split
-(Keys jangling, Tearing with a paper/cardboard tag, and the clips tagged
+(Tearing with a paper/cardboard tag, and the clips tagged
 velcro, match, lighter and pocket change): octave-band balance of the
 active frames, 95 % roll-off, centroid, onset rate, the per-onset decay to
 -20 dB and the 10-90 % rise at the onsets. They are quoted
@@ -32,7 +32,6 @@ from .natural import _decorrelate, _fast_attack, _grains, _n, _water_band, _wate
 
 ROLES = (
     "velcro_rip",
-    "keys_jingle",
     "paper_tear",
     "match_strike",
     "lighter_flick",
@@ -42,8 +41,6 @@ ROLES = (
 VARIANTS = {
     "velcro_rip": "seed % 4 = 0 a shoe strap ripped open, 1 a jacket cuff peeled slowly, "
                   "2 a wallet ripped open in two goes, 3 ripped open and pressed shut again",
-    "keys_jingle": "seed % 4 = 0 a bunch of keys shaken in a hand, 1 keys pulled out of a pocket, "
-                   "2 keys on a belt swinging at a walk, 3 keys tossed onto a table",
     "paper_tear": "seed % 4 = 0 a sheet torn in half, 1 a page ripped off a notepad, "
                   "2 cardboard torn, 3 a sheet torn into strips",
     "match_strike": "seed % 4 = 0 a match struck and lit, 1 a first strike that fails, then it lights, "
@@ -56,17 +53,16 @@ VARIANTS = {
 
 PARAMS: dict[str, dict[str, float]] = {
     "velcro_rip": dict(width=0.2, reverb=0.06, reverb_decay=0.35),
-    "keys_jingle": dict(width=0.3, reverb=0.1, reverb_decay=0.45),
     "paper_tear": dict(width=0.2, reverb=0.07, reverb_decay=0.4),
     "match_strike": dict(width=0.15, reverb=0.07, reverb_decay=0.4),
     "lighter_flick": dict(width=0.15, reverb=0.06, reverb_decay=0.35),
     "coins_jingle": dict(width=0.25, reverb=0.08, reverb_decay=0.4),
 }
 
-# Keys and coins are small ringing bodies: lines by nature (the real keys
-# measure 16.6 dB on the whistle-line metric), so that check does not apply.
-TONAL = ("keys_jingle", "coins_jingle")
-HI_DAMP = 0.2  # keys and coins: modes above HI_FREQ ring this much shorter
+# Coins are small ringing bodies: lines by nature (real ringing keys and
+# coins measure ~16 dB on the whistle-line metric), so that check does not apply.
+TONAL = ("coins_jingle",)
+HI_DAMP = 0.2  # coins: modes above HI_FREQ ring this much shorter
 HI_FREQ = 4500.0
 
 
@@ -300,26 +296,8 @@ def _paper_tear(ev, sr, rng, crng, p, seed):
 
 
 # =============================================================================
-# Keys and coins: small bodies knocking together
+# Coins: small bodies knocking together
 # =============================================================================
-
-
-def _key_modes(crng, k):
-    """`k` keys and their split ring: each key a small stamped steel plate
-    (modes ~3-11 kHz, rising faster than a bar's), the ring a thin hoop
-    (lower, ~2-5 kHz)."""
-    bodies = []
-    for _ in range(k):
-        # a key is an irregular plate (blade, bow, cuts): a dense, uneven set
-        # of modes, so no two keys share a line and nothing beats steadily
-        f1 = crng.uniform(3800.0, 5600.0)
-        fr = f1 * np.cumprod(np.r_[1.0, crng.uniform(1.18, 1.5, 6)])
-        t60 = np.array((0.09, 0.075, 0.06, 0.05, 0.04, 0.032, 0.026)) * crng.uniform(0.5, 1.0)
-        t60 = np.where(fr > HI_FREQ, HI_DAMP * t60, t60)  # the high modes die in the hand at once
-        bodies.append((fr, t60, crng.uniform(0.4, 1.0, 7)))
-    f1 = crng.uniform(1700.0, 2400.0)
-    bodies.append((f1 * np.array((1.0, 2.6, 4.9)), np.array((0.06, 0.045, 0.035)), np.array((0.5, 1.0, 0.6))))
-    return bodies
 
 
 def _coin_modes(crng, k):
@@ -365,65 +343,6 @@ def _knock(n, sr, rng, crng, times, amps, bodies, contact, damp=1.0, tick=0.5):
     sp = _spikes(n, sr, times, amps * crng.choice((-1.0, 1.0), len(times)))
     ticks = _water_band(_force(sp, sr, contact * 0.6), sr, 4500.0, 11500.0, order=2)
     return _norm(out) + tick * _norm(ticks)
-
-
-def _keys_jingle(ev, sr, rng, crng, p, seed):
-    """A bunch of keys: three to six steel keys on a split ring. Shaken, the
-    bunch flies and lands in quick clusters of contacts (steel on steel: a
-    very short contact, a bright 'chink'), each key ringing briefly before a
-    finger or its neighbour damps it. Out of a pocket the first knocks are
-    muffled in the cloth; at a walk the bunch swings once a step; tossed on a
-    table it crashes, the table knocks under it, and it settles.
-    ref (Keys jangling): bands 2k/4k/8k/16k = -18/-13/-2/0 dB, roll-off
-    ~17 kHz (we stop at 12), centroid ~10 kHz, ~16 onsets/s, decay to -20 dB
-    ~37 ms, modes 7-17 kHz, whistle-line 16.6 dB (TONAL)."""
-    n = _n(ev, sr)
-    dur = n / sr
-    t = np.arange(n) / sr
-    kind = seed % 4
-    bodies = _key_modes(crng, int(crng.integers(3, 7)))
-    end = max(0.1, dur - 0.25)
-    extra = np.zeros(n)
-    if kind == 0:  # shaken in a hand
-        per = 1.0 / crng.uniform(4.5, 6.5)
-        st = np.arange(0.0, end, per) + crng.uniform(-0.015, 0.015, len(np.arange(0.0, end, per)))
-        st[0] = 0.0
-        times, amps = _clusters(crng, st, (5, 12), 0.09, crng.uniform(0.6, 1.0, len(st)))
-        damp = 1.0
-    elif kind == 1:  # out of a pocket: muffled rattle, then a clear jingle or two
-        out_at = min(end, crng.uniform(0.45, 0.7))
-        tm = np.sort(np.r_[0.0, crng.uniform(0.0, out_at, int(out_at * crng.uniform(14.0, 22.0)))])
-        ta = 0.25 * crng.uniform(0.3, 1.0, len(tm))
-        st = out_at + np.array((0.0, crng.uniform(0.18, 0.26), crng.uniform(0.4, 0.5)))
-        st = st[st < end]
-        t2, a2 = _clusters(crng, st, (4, 9), 0.06, np.array((1.0, 0.8, 0.6))[: len(st)])
-        times, amps = np.r_[tm, t2], np.r_[ta, a2]
-        cloth = _water_noise(rng, n, sr, 300.0, 3500.0) * _gate(t, 0.0, out_at + 0.05, 0.003, 0.08)
-        cloth *= 0.4 + 0.6 * _smooth(crng, n, sr, 12.0)
-        extra += 0.12 * cloth
-        damp = 1.0
-        muf = times < out_at  # in the cloth: damped and dull
-        amps = np.where(muf, amps * 0.6, amps)
-    elif kind == 2:  # on a belt loop, swinging at a walk
-        per = 1.0 / crng.uniform(1.7, 2.1)
-        st = np.arange(0.0, end, per)
-        times, amps = _clusters(crng, st, (2, 6), 0.09, crng.uniform(0.5, 0.9, len(st)))
-        damp = 1.3
-    else:  # tossed onto a table
-        m = int(crng.integers(14, 24))
-        times = np.sort(np.r_[0.0, crng.uniform(0.15, 0.22) * crng.beta(1.0, 2.6, m - 1)])
-        amps = np.r_[1.0, np.minimum(crng.pareto(1.8, m - 1) * 0.25 + 0.2, 1.0)]
-        st = times[-1] + np.cumsum(crng.uniform(0.04, 0.12, int(crng.integers(2, 5))))
-        times, amps = np.r_[times, st[st < end]], np.r_[amps, 0.2 * crng.uniform(0.3, 1.0, int((st < end).sum()))]
-        table = _ring(_force(_spikes(n, sr, (0.0, 0.004), (1.0, 0.6)), sr, 0.0008), sr,
-                      np.array((190.0, 420.0, 760.0, 1300.0)) * crng.uniform(0.9, 1.1, 4), (0.05, 0.04, 0.03, 0.02),
-                      (0.6, 1.0, 0.7, 0.4))
-        extra += 0.35 * _norm(table)
-        damp = 1.2
-    keys = _knock(n, sr, rng, crng, times, amps, bodies, 0.00006, damp, tick=0.6)
-    mono = keys + extra
-    mono *= _fade_out(n, sr, min(0.15, 0.1 * dur))
-    return _stereo(mono, sr, crng, taps=4)
 
 
 def _coins_jingle(ev, sr, rng, crng, p, seed):
@@ -632,7 +551,6 @@ def _lighter_flick(ev, sr, rng, crng, p, seed):
 
 FNS = {
     "velcro_rip": _velcro_rip,
-    "keys_jingle": _keys_jingle,
     "paper_tear": _paper_tear,
     "match_strike": _match_strike,
     "lighter_flick": _lighter_flick,

@@ -19,7 +19,7 @@ HUMAN += ["helicopter", "airplane", "train", "chainsaw", "hand_saw", "insects_bu
 HUMAN += ["footsteps_gravel", "footsteps_snow", "footsteps_wood", "footsteps_leaves", "footsteps_metal",
           "footsteps_water", "branch_snap", "rock_fall", "fire_crackle"]
 HUMAN += ["car_door", "car_pass", "drill", "hammer_nail", "lawn_mower"]
-HUMAN += ["velcro_rip", "keys_jingle", "paper_tear", "match_strike", "lighter_flick", "coins_jingle"]
+HUMAN += ["velcro_rip", "paper_tear", "match_strike", "lighter_flick", "coins_jingle"]
 
 
 def _ev(role, t=0.5):

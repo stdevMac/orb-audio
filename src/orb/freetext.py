@@ -255,8 +255,6 @@ ROLE_PHRASES: dict[str, list[str]] = {
     # pocket (v0.2)
     "velcro_rip": ["velcro|velcro strap", "velcro ripping", "ripping velcro", "velcro tearing", "velcro being opened",
                    "hook and loop", "velcro shoes", "velcro wallet", "opening a velcro strap"],
-    "keys_jingle": ["keys jingling", "jingling keys", "jangling keys", "keys jangling", "bunch of keys",
-                    "keychain", "key ring", "rattling keys", "shaking keys", "keys in a pocket"],
     "paper_tear": ["paper tearing", "tearing paper", "ripping paper", "paper ripping", "torn paper",
                    "tearing a page", "ripping out a page", "tearing cardboard", "paper being torn", "ripping up a letter"],
     "match_strike": ["match strike", "striking a match", "match being struck", "lighting a match", "matchstick",
@@ -306,7 +304,7 @@ HOLD = {
     "microwave_beep": 2.0, "bottle_open_fizz": 1.0, "cup_set_down": 0.3, "cabinet_close": 0.5,
     "car_door": 0.6, "car_pass": 2.5, "bicycle_bell": 0.6, "hammer_nail": 2.0, "drill": 2.0,
     "velcro_rip": 0.6, "paper_tear": 1.0, "match_strike": 1.2, "lighter_flick": 1.2,
-    "keys_jingle": 1.2, "coins_jingle": 1.2,
+    "coins_jingle": 1.2,
 }
 # Long, continuous sources that layer under the rest instead of queueing.
 CONTINUOUS = {
@@ -415,7 +413,7 @@ HOME = {
     "cup_set_down": "room_cold", "cabinet_close": "room_cold", "bottle_open_fizz": "room_cold",
     "car_door": "traffic", "car_pass": "traffic", "bicycle_bell": "city_hum", "drill": "room_cold",
     "hammer_nail": "room_cold", "lawn_mower": "forest", "traffic_light_beep": "traffic",
-    "velcro_rip": "room_cold", "keys_jingle": "room_cold", "paper_tear": "room_cold",
+    "velcro_rip": "room_cold", "paper_tear": "room_cold",
     "match_strike": "room_cold", "lighter_flick": "room_cold", "coins_jingle": "room_cold",
 }
 DRY = {"whoosh", "impact", "ui_pop", "riser", "swell", "click", "bell", "sub_drop", "glitch", "noise_sweep",
@@ -599,7 +597,6 @@ _VERB_FORMS = {
     "lawn_mower": ["someone mows the lawn", "a neighbour mows the grass", "a lawn mower starts up"],
     "traffic_light_beep": ["the crossing signal beeps", "the pedestrian light beeps", "the walk signal ticks"],
     "velcro_rip": ["someone rips open a velcro strap", "he undoes the velcro", "she rips the velcro open"],
-    "keys_jingle": ["someone jingles their keys", "keys jingle in his hand", "she fishes out her keys"],
     "paper_tear": ["someone tears a sheet of paper", "she rips up the letter", "he tears out a page"],
     "match_strike": ["someone strikes a match", "a match is struck", "she lights a match"],
     "lighter_flick": ["someone flicks a lighter", "he lights a cigarette", "she sparks a lighter"],
@@ -782,7 +779,7 @@ _AFFINITY = {
                   "light_switch", "book_close",
                   "frying_sizzle", "cutlery_clink", "chopping",
                   "microwave_beep", "cup_set_down", "cabinet_close", "bottle_open_fizz",
-                  "velcro_rip", "keys_jingle", "paper_tear", "match_strike", "lighter_flick",
+                  "velcro_rip", "paper_tear", "match_strike", "lighter_flick",
                   "coins_jingle"],
     "rain": ["thunder", "footsteps", "door_slam", "car_horn", "water_drop", "wind_gust"],
     "wind": ["wind_gust", "wood_creak", "door_slam", "footsteps", "sword_clash", "metal_clang"],

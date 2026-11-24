@@ -128,7 +128,6 @@ EVENT_ROLES = (
     "traffic_light_beep",
     # pocket (v0.2): kit_pocket
     "velcro_rip",
-    "keys_jingle",
     "paper_tear",
     "match_strike",
     "lighter_flick",
