@@ -16,6 +16,14 @@ from ..render.engines.core import LN1000, TRANS_T60
 from . import modes as M
 
 
+GATE_DB = 8.0  # a residual band is followed down to this far above the recording's background
+PEAK_DB = 12.0  # and is kept only when its onset stands this far above it
+T60_MAX = 5.0  # s, the longest decay a noise band of an event may have
+MODE_T60_MAX = 6.0  # s, the longest ring of a partial (ten seconds on, an event is under -90 dB)
+SNR_PROTO = 35.0  # dB: an event must stand this far over its recording's background to be a prototype
+SNR_STATS = 20.0  # dB: ... and this far to count in a spread
+
+
 def contact_time(x: np.ndarray, sr: int) -> float:
     """Length (s) of the contact from the rise of the hit: the 10-90 % rise
     of the envelope (0.25 ms smoothing) up to its first maximum in the first
@@ -62,15 +70,28 @@ def fit_decay(t: np.ndarray, e: np.ndarray, noise: float = 0.0):
     Fitted to the backward-integrated energy (Schroeder), which is smooth
     where the envelope of a noise band is not. `noise` is the background
     power in the band; the fit stops where the envelope reaches it."""
+    dead = (-140.0, 0.05, 60.0, 0.05)
     if len(t) < 8:
-        return -140.0, 0.05, 30.0, 0.05
+        return dead
     dt = float(t[1] - t[0])
     w = max(1, int(0.004 / dt))
     sm = np.convolve(e, np.ones(w) / w, mode="same")
     pk = int(np.argmax(sm[: max(2, int(0.05 / dt))]))
-    under = np.nonzero(sm[pk:] < max(2.0 * noise, sm[pk] * 1e-7))[0]
+    # nothing of the recording's own background goes into a preset: a band counts only where it
+    # stands PEAK_DB over the background, and it is followed only down to GATE_DB over it
+    gate = max(noise * 10.0 ** (GATE_DB / 10.0), sm[pk] * 1e-7)
+    if noise > 0.0 and sm[pk] < noise * 10.0 ** (PEAK_DB / 10.0):
+        return dead
+    under = np.nonzero(sm[pk:] < gate)[0]
     end = pk + (int(under[0]) if len(under) else len(e) - pk)
+    if noise > 0.0 and not len(under) and (len(sm) - pk) * dt > 0.25:
+        # it never came down to the gate: a band that has not fallen 6 dB by the end of the
+        # event is not decaying at all (a hum, a hiss), and is left out
+        last = float(np.mean(sm[-2 * w :]))
+        if last > 0.25 * sm[pk]:
+            return dead
     end = max(end, min(len(e), pk + 6))
+    span_db = 10.0 * np.log10(max(sm[pk], 1e-300) / max(gate, 1e-300))  # what can be seen of the decay
     ee = np.maximum(e[:end] - noise, 0.0)
     edc = np.cumsum(ee[::-1])[::-1] * dt
     if edc[0] <= 0:
@@ -114,14 +135,18 @@ def fit_decay(t: np.ndarray, e: np.ndarray, noise: float = 0.0):
             ka, kb = float(np.exp(lk1)), float(np.exp(lk2))
             # in dB of energy: 0.23 nepers = 1 dB
             # (a tail more than 30 dB down is the leftover of the modal subtraction, not residual)
-            if rms2 < 0.5 * rms1 and rms1 - rms2 > 0.08 and ka > 1.5 * kb and xb <= 30.0:
+            # ... and a second stage must be seen for 8 dB of its own above the gate
+            if rms2 < 0.5 * rms1 and rms1 - rms2 > 0.08 and ka > 1.5 * kb and xb <= min(30.0, span_db - 8.0):
                 out = (float(10 * np.log10(max(np.exp(lp), 1e-14))), float(2 * LN1000 / ka), float(xb), float(2 * LN1000 / kb))
     # the shape is the fit's; the level is set so that the band holds exactly the measured energy
     lv, ta, xb, tb = out
     model = float(_edc_model([0.0, np.log(2 * LN1000 / ta), xb, np.log(2 * LN1000 / tb)], 0.0, T))
     if model > 0:
         lv = float(10 * np.log10(max(edc[0] / model, 1e-14)))
-    return lv, ta, xb, tb
+    # no decay is drawn out further than it was seen: what was followed over `span_db` in
+    # T seconds does not get a T60 beyond that slope (with a quarter to spare), nor beyond T60_MAX
+    cap = min(T60_MAX, 1.25 * 60.0 * T / max(min(span_db, 60.0), 6.0)) if noise > 0.0 else T60_MAX
+    return lv, min(ta, cap), xb, min(tb, cap)
 
 
 def fit_residual(r: np.ndarray, sr: int, noise: np.ndarray | None = None, bands: int = core.N_BANDS) -> dict:
@@ -143,6 +168,7 @@ def fit_residual(r: np.ndarray, sr: int, noise: np.ndarray | None = None, bands:
         t1s = np.exp(med3(np.log(t1)))
         t1 = np.where(single, t1s, t1).tolist()
         t2 = np.where(single, t1s, t2).tolist()
+    lv, t1, xb, t2 = cap_resid(lv, t1, xb, t2, noise, len(r) / sr)
     # attack: 10-90 % rise of the wide-band residual above 1 kHz
     hf, rate, _ = M.subband(r[: int(0.05 * sr)], sr, 1000.0, min(16000.0, 0.45 * sr), os=1.5)
     p = np.abs(hf) ** 2
@@ -226,7 +252,7 @@ def main_onset(x: np.ndarray, sr: int, search: float = 0.08, early: float = 0.00
 
 def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes: int = 40, max_trans: int = 8,
               bands: int = core.N_BANDS, pmax: int = 14, refine: bool = True, min_db: float = -60.0,
-              snr_db: float = 12.0):
+              snr_db: float = 12.0, attack: bool = True, _sub: bool = False):
     """Fit one event. `x` starts at the onset (sample 0) and runs to the end
     of the event; `noise` is the recording's background band power
     (`segment.noise_floor`). Returns (instance, diagnostics).
@@ -238,11 +264,13 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
     if peak <= 0:
         raise ValueError("silent event")
     x = x / peak
+    noise_in = noise  # (as given: at the recording's scale)
     noise = None if noise is None else np.asarray(noise, dtype=float) / peak**2
+    x_all = x
     # one event is one contact: when the loudest contact comes after a lighter touch (a knuckle
     # that brushes before it knocks, a latch before the door), the fit starts at the loud one and
     # `diag["offset"]` says how many samples before it were left out
-    offset = main_onset(x, sr)
+    offset = 0 if _sub else main_onset(x, sr)
     pre_db = -140.0
     if offset:
         w = max(2, int(0.002 * sr))
@@ -280,6 +308,12 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
             break
         en = a**2 * t60
         keep = (en > en.max() * 10 ** (min_db / 10)) & significant(x - _resynth(f, t60, a, ph, sr, n, ramp), sr, f, t60, a, snr_db)
+        if noise is not None and np.any(noise > 0):
+            # a partial that does not start PEAK_DB over the background of its band is the room's
+            # hum, not the object
+            fcs = core.band_centers(len(noise))
+            nb = np.argmin(np.abs(core.hz_to_erb(np.asarray(f))[:, None] - core.hz_to_erb(fcs)[None, :]), axis=1)
+            keep &= 0.5 * a**2 > noise[nb] * 10.0 ** (PEAK_DB / 10.0)
         if keep.all():
             break
         f, t60 = f[keep], t60[keep]
@@ -303,7 +337,8 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
             md["a"] = md["a"] / (1.0 + 10.0 ** (-xb / 20.0))
         if np.any(gc != 0.0):
             md["gc"], md["gt"] = gc, gt
-    inst = {"kind": "event", "contact": contact, "dur": n / sr,
+    cap_modes(md, noise, n / sr)
+    inst ={"kind": "event", "contact": contact, "dur": n / sr,
             "modes": {k: np.asarray(v, dtype=float).tolist() for k, v in md.items()},
             "trans": {k: np.asarray(v, dtype=float).tolist() for k, v in tr.items()}}
     det = core.render_event(inst, n, sr, np.random.default_rng(0), vary=0.0, channels=1, parts=("modes", "trans"))
@@ -314,14 +349,155 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
             inst[part] = {"f": [], "t60": [], "a": [], "ph": []}
         md, tr, r, er, det = inst["modes"], inst["trans"], x, ex, np.zeros(n)
     inst["resid"] = fit_residual(r, sr, noise, bands)
-    if offset and pre_db > -30.0:
+    if attack:
+        fit_attack(x, inst, sr)
+    if offset and pre_db > -30.0 and not _sub:
+        # the lighter contact before the main one is an event of its own: fitted on its own
+        # stretch, kept at its own level (a contact too short to fit is the main one again, softer)
         inst["lead"] = offset / sr
         inst["hits"] = [[0.0, float(min(pre_db, 0.0))]]
+        pre = x_all[:offset]
+        try:
+            sub, sd = fit_event(pre, sr, noise_in, max_modes=12, max_trans=4, bands=bands, pmax=pmax, refine=False,
+                                attack=attack, _sub=True)
+            g = sd["peak"]  # (x_all is at the main contact's scale)
+            for part in ("modes", "trans"):
+                sub[part]["a"] = (np.asarray(sub[part]["a"], dtype=float) * g).tolist()
+            sub["resid"]["lv"] = (np.asarray(sub["resid"]["lv"], dtype=float) + 20.0 * np.log10(max(g, 1e-9))).tolist()
+            # its ring stops being followed where the main contact begins: it is damped there
+            sub["dur"] = offset / sr
+            inst["hits"] = [[0.0, sub]]
+        except (ValueError, IndexError, np.linalg.LinAlgError):
+            pass
     inst["dur"] = (n + offset) / sr
+    snr = float("inf")
+    if noise is not None and float(np.sum(noise)) > 0:
+        k = min(n, int(0.05 * sr))
+        snr = 10 * np.log10(max(float(np.mean(x[:k] ** 2)), 1e-20) / float(np.sum(noise)))
     diag = {"peak": peak, "offset": int(offset), "modes": int(len(md["f"])), "trans": int(len(tr["f"])),
             "resid_db": 10 * np.log10(max(er, 1e-20) / max(ex, 1e-20)),
-            "modal_db": 10 * np.log10(max(float(np.sum(det**2)), 1e-20) / max(ex, 1e-20))}
+            "modal_db": 10 * np.log10(max(float(np.sum(det**2)), 1e-20) / max(ex, 1e-20)),
+            "snr": float(min(snr, 120.0))}
     return inst, diag
+
+
+RESID_T60_MAX = 4.0  # s: no band of noise rings longer than this (what does is the room or the floor)
+
+
+def cap_resid(lv, t1, xb, t2, noise, T: float):
+    """Keep the recording's background out of the residual's decays, as
+    `cap_modes` does for the partials: a band is not slower than what `T`
+    seconds above its floor can show (a quarter to spare), a late stage that
+    would begin less than GATE_DB over the floor is the floor and is dropped,
+    and nothing is slower than RESID_T60_MAX. Returns lists (lv, t1, xb, t2)."""
+    lv, t1, xb, t2 = (np.asarray(v, dtype=float).copy() for v in (lv, t1, xb, t2))
+    t1 = np.minimum(t1, RESID_T60_MAX)
+    t2 = np.minimum(t2, RESID_T60_MAX)
+    if noise is not None and np.any(np.asarray(noise) > 0):
+        nz = 10.0 * np.log10(np.maximum(np.asarray(noise, dtype=float), 1e-20))
+        span = np.clip(lv - nz, 6.0, 60.0)
+        t1 = np.minimum(t1, 1.25 * 60.0 * T / span)
+        left = span - xb
+        gone = (xb < 59.0) & (left < GATE_DB)
+        xb = np.where(gone, 60.0, xb)
+        t2 = np.where(gone, t1, np.minimum(t2, 1.25 * 60.0 * T / np.maximum(left, 6.0)))
+    t2 = np.maximum(t2, t1)
+    return lv.tolist(), t1.tolist(), xb.tolist(), t2.tolist()
+
+
+def tail_check(inst: dict, sr: int, seed: int = 0) -> dict:
+    """Does a fitted event end in silence? Rendered for 12 s at a peak of 1:
+    `tail_db` is the peak level from 9.75 to 10 s (dBFS; must be under -90),
+    `hiss` is True when the residual alone holds, for a second anywhere
+    after the onset, a level above -85 dBFS that falls by less than 6 dB / s
+    (a stationary floor taken over from the recording)."""
+    n = 12 * sr
+    y = core.render_event(inst, n, sr, np.random.default_rng(seed), vary=0.0, channels=1)
+    pk = max(float(np.abs(y).max()), 1e-12)
+    tail = 20 * np.log10(max(float(np.abs(y[int(9.75 * sr) : 10 * sr]).max()) / pk, 1e-10))
+    r = core.render_event(inst, n, sr, np.random.default_rng(seed), vary=0.0, channels=1, parts=("resid",)) / pk
+    k = int(0.1 * sr)
+    lv = 10 * np.log10(np.mean(r[: (len(r) // k) * k].reshape(-1, k) ** 2, axis=1) + 1e-20)
+    hiss, tt = False, 0.1 * np.arange(10)
+    for i in range(1, len(lv) - 10):  # a second that stays over -85 dBFS and falls by less than 6 dB
+        w = lv[i : i + 10]
+        if w.min() > -85.0 and np.polyfit(tt, w, 1)[0] > -6.0:
+            hiss = True
+            break
+    return {"tail_db": float(tail), "hiss": bool(hiss), "ok": bool(tail < -90.0 and not hiss)}
+
+
+def cap_modes(md: dict, noise, T: float) -> None:
+    """Keep the recording's background out of the modes' decays (in place).
+    A partial is followed only while it stands over the noise of its band: a
+    late decay stage that would begin under that is the noise floor itself
+    and is dropped, and no decay is slower than what `T` seconds above the
+    floor can show (a quarter to spare), nor than MODE_T60_MAX."""
+    if not len(md["f"]):
+        return
+    t60 = np.minimum(np.asarray(md["t60"], dtype=float), MODE_T60_MAX)
+    a = np.abs(np.asarray(md["a"], dtype=float))
+    span = np.full(len(t60), 60.0)
+    known = noise is not None and np.any(np.asarray(noise) > 0)
+    if known:
+        fcs = core.band_centers(len(noise))
+        nb = np.argmin(np.abs(core.hz_to_erb(np.asarray(md["f"], dtype=float))[:, None] - core.hz_to_erb(fcs)[None, :]), axis=1)
+        # (a partial is narrower than its band: it is followed some 10 dB into the band's noise)
+        span = np.clip(10.0 * np.log10(np.maximum(0.5 * a**2, 1e-20) / np.maximum(np.asarray(noise)[nb], 1e-20)) + 10.0,
+                       6.0, 60.0)
+        t60 = np.minimum(t60, 1.25 * 60.0 * T / span)
+    md["t60"] = t60
+    if "t60b" in md:
+        xb = np.asarray(md["xb"], dtype=float)
+        tb = np.minimum(np.asarray(md["t60b"], dtype=float), MODE_T60_MAX)
+        if known:
+            left = span - xb  # dB of the late stage that stand over the floor
+            gone = (xb < 100.0) & (left < GATE_DB)
+            md["a"] = np.where(gone, np.asarray(md["a"], dtype=float) * (1.0 + 10.0 ** (-xb / 20.0)), md["a"])
+            xb = np.where(gone, 120.0, xb)
+            tb = np.where(gone, t60, np.minimum(tb, 1.25 * 60.0 * T / np.maximum(left, 6.0)))
+        md["xb"], md["t60b"] = xb, np.maximum(tb, t60)
+
+
+def fit_attack(x: np.ndarray, inst: dict, sr: int, seeds=(0, 1, 2), span: float = 0.3) -> None:
+    """Set the onset of the residual of `inst` (in place) by analysis by
+    synthesis: `atk` (its rise) and an onset burst `pk` dB with time constant
+    `tp` are chosen so that renders of the whole event rise like the
+    recording `x` does (10-90 % rise time, median over noise draws) and have
+    its envelope over the first 30 ms."""
+    from . import metrics
+
+    rs = inst.get("resid")
+    m = min(len(x), int(span * sr))
+    if not rs or m < int(0.02 * sr) or max(rs["lv"]) <= -130.0:
+        return
+    k = max(2, int(0.0005 * sr))
+    ker = np.ones(k) / k
+    head = slice(0, min(m, int(0.03 * sr)))
+    ex = np.convolve(np.abs(x[:m]), ker, mode="same")
+    eps = 1e-3 * max(float(ex.max()), 1e-9)
+    rx = metrics.rise_time(x[:m], sr)
+    base = {"kind": "event", "contact": inst["contact"], "modes": inst.get("modes"), "trans": inst.get("trans")}
+    det = core.render_event(base, m, sr, np.random.default_rng(0), vary=0.0, channels=1, parts=("modes", "trans"))
+    best, best_c = None, np.inf
+    shapes = ((0.0, 0.002), (4.0, 0.0015), (8.0, 0.0015), (12.0, 0.0015), (4.0, 0.005), (8.0, 0.005), (12.0, 0.005))
+    for atk in np.geomspace(0.0002, 0.04, 8):
+        for pk, tp in shapes:
+            cand = {**rs, "atk": float(atk), "pk": pk, "tp": tp}
+            errs, envs = [], []
+            for s in seeds:
+                y = det + core.render_event({"kind": "event", "contact": inst["contact"], "resid": cand}, m, sr,
+                                            np.random.default_rng(s), vary=0.0, channels=1, parts=("resid",))
+                errs.append(abs(metrics.rise_time(y, sr) - rx))
+                envs.append(np.convolve(np.abs(y), ker, mode="same"))
+            ed = float(np.mean(np.abs(20 * np.log10((np.mean(envs, axis=0)[head] + eps) / (ex[head] + eps)))))
+            # ms of rise error + half the envelope error in dB; a burst has to pay for itself
+            c = 1000.0 * float(np.median(errs)) + 0.5 * ed + 0.02 * pk
+            if c < best_c:
+                best, best_c = cand, c
+    rs["atk"] = best["atk"]
+    if best["pk"] > 0.0:
+        rs["pk"], rs["tp"] = best["pk"], best["tp"]
 
 
 def significant(r: np.ndarray, sr: int, f, t60, a, snr_db: float = 12.0) -> np.ndarray:

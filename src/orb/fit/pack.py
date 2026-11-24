@@ -13,8 +13,8 @@ import re
 
 import numpy as np
 
-DECIMALS = {"f": 2, "f0": 2, "ph": 3, "lv": 1, "xb": 1, "ms": 1, "prof": 1, "cc": 2, "coh": 2, "h": 1, "cyd": 2,
-            "cyp": 2, "amp": 1}
+DECIMALS = {"eq": 1, "f": 2, "f0": 2, "ph": 3, "lv": 1, "xb": 1, "ms": 1, "prof": 1, "cc": 2, "coh": 2, "h": 1, "cyd": 2,
+            "cyp": 2, "amp": 1, "q": 1, "cs": 2, "cf": 2}
 OPEN_LICENCES = ("CC0-1.0", "CC-BY-3.0", "CC-BY-4.0", "CC0", "CC-BY")
 
 
