@@ -313,12 +313,19 @@ def render_spec(
     detail=None,
     strength: float = 1.0,
     seed: int = 0,
+    master: str | None = None,
 ) -> np.ndarray:
     """Spec -> stereo float32 audio at 48 kHz.
 
     ``detail`` is an optional model from :func:`load_detail`. Without it this
     is pure numpy and needs no torch.
+
+    ``master`` is a delivery preset (see :func:`master_audio`), applied to the
+    finished mix. It is a render option, not part of the Spec. ``None`` (the
+    default) returns the mix as rendered.
     """
+    if master not in (None, "none"):
+        return master_audio(render_spec(spec, detail=detail, strength=strength, seed=seed), master)[0]
     if isinstance(spec, dict):
         spec = dict_to_spec(spec)
     score = score_from_spec(spec, with_music=False)
@@ -334,6 +341,34 @@ def render_spec(
     return np.asarray(audio, dtype=np.float32)
 
 
+def master_audio(audio: np.ndarray, preset: str | None, sample_rate: int = SAMPLE_RATE) -> tuple[np.ndarray, dict[str, Any]]:
+    """Master rendered audio to a delivery preset. Returns ``(audio, report)``.
+
+    Presets: ``streaming`` (-14 LUFS, -1 dBTP), ``mobile`` (-16, -1), ``game``
+    (-18, -3), ``ebu`` (R128: -23, -1), ``atsc`` (A/85: -24, -2), ``none``.
+    The report says what was reached: integrated LUFS, maximum momentary
+    loudness, true peak, gain and limiter gain reduction, and whether the
+    target was met. Short sounds are matched on their loudest 400 ms rather
+    than on integrated loudness; see :mod:`orb.render.master`.
+    """
+    from .render.master import master as _master
+
+    out, report = _master(audio, preset, sample_rate)
+    return np.asarray(out, dtype=np.float32), report
+
+
+def master_set(clips: list[np.ndarray], preset: str | None, sample_rate: int = SAMPLE_RATE, anchor: str = "loudest") -> tuple[list[np.ndarray], dict[str, Any]]:
+    """Master several clips with one common gain, keeping their relative levels.
+
+    For variation packs and game sound sets. See
+    :func:`orb.render.master.master_set`.
+    """
+    from .render.master import master_set as _master_set
+
+    out, report = _master_set(clips, preset, sample_rate, anchor=anchor)
+    return [np.asarray(o, dtype=np.float32) for o in out], report
+
+
 def generate(
     caption: str,
     planner_path: str | Path | None = DEFAULT_PLANNER,
@@ -343,6 +378,7 @@ def generate(
     seed: int = 0,
     planner=None,
     detail=None,
+    master: str | None = None,
 ) -> dict[str, Any]:
     """Caption -> audio, spec, and audit metrics in one call.
 
@@ -362,6 +398,10 @@ def generate(
     is one, and listed in ``out["unknown"]`` with a message to show; the text
     the planner read is ``out["caption"]``. A prompt made only of those raises
     :class:`orb.unknowns.UnsupportedPrompt`.
+
+    ``master`` is a delivery preset (:func:`master_audio`); with one,
+    ``out["master"]`` is the mastering report and the audit is of the mastered
+    audio.
     """
     try:
         direct = parse_caption(caption)
@@ -386,9 +426,12 @@ def generate(
     else:
         spec = direct
     audio = render_spec(spec, detail=detail, strength=strength, seed=seed)
+    report = None
+    if master not in (None, "none"):
+        audio, report = master_audio(audio, master)
     audit = audit_waveform(audio, SAMPLE_RATE)
     audit["passes"] = passes(audit)
-    return {
+    out = {
         "audio": audio,
         "sample_rate": SAMPLE_RATE,
         "spec": spec_to_dict(spec),
@@ -397,25 +440,71 @@ def generate(
         "caption": caption,
         "unknown": [u.to_dict() for u in unknown],
     }
+    if report is not None:
+        out["master"] = report
+    return out
 
 
-def save_wav(audio: np.ndarray, path: str | Path, sample_rate: int = SAMPLE_RATE) -> None:
-    """Write a float array to a 16-bit PCM WAV.
+def save_wav(
+    audio: np.ndarray,
+    path: str | Path,
+    sample_rate: int = SAMPLE_RATE,
+    bits: int = 16,
+    dither: str | bool | None = None,
+    seed: int = 0,
+) -> None:
+    """Write a float array to a WAV: 16-bit PCM (default), 24-bit PCM or 32-bit float.
 
     Samples are rounded to the nearest step, not truncated toward zero
     (truncation adds a signal-correlated error on tails that decay through the
-    last bits). No dither is added: exact digital silence stays exactly zero.
+    last bits). By default no dither is added: exact digital silence stays
+    exactly zero.
+
+    ``dither`` (16-bit only): ``"tpdf"`` (or ``True``) adds +-1 LSB triangular
+    dither before rounding, ``"shaped"`` adds first-order noise shaping on
+    top; both are deterministic for a ``seed``. Dither is a delivery step: it
+    replaces the last-bit distortion of a mastered file with a constant noise
+    at -96 dBFS, and it also puts that noise where there was silence. Use it
+    on a mastered file, not on assets that will be mixed again. It is ignored
+    at 24 bits and for float, which do not need it.
     """
     import wave
 
     audio = np.asarray(audio, dtype=np.float64)
     if audio.ndim == 1:
         audio = audio[:, None]
-    pcm = np.rint(np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if bits == 32:
+        _write_float_wav(audio, path, int(sample_rate))
+        return
+    if bits not in (16, 24):
+        raise ValueError("bits must be 16, 24 or 32 (float)")
+    if bits == 16 and dither not in (None, False, "none"):
+        from .render.master import quantize
+
+        codes = quantize(audio, 16, dither, seed)
+    else:
+        codes = np.rint(np.clip(audio, -1.0, 1.0) * float(2 ** (bits - 1) - 1)).astype(np.int32)
+    if bits == 16:
+        frames = codes.astype("<i2").tobytes()
+    else:
+        frames = codes.astype("<i4").reshape(-1, 1).view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
     with wave.open(str(path), "wb") as w:
         w.setnchannels(audio.shape[1])
-        w.setsampwidth(2)
+        w.setsampwidth(bits // 8)
         w.setframerate(int(sample_rate))
-        w.writeframes(pcm.tobytes())
+        w.writeframes(frames)
+
+
+def _write_float_wav(audio: np.ndarray, path: Path, sample_rate: int) -> None:
+    """32-bit IEEE float WAV (format tag 3), which the `wave` module cannot write."""
+    import struct
+
+    data = np.ascontiguousarray(audio, dtype="<f4").tobytes()
+    ch = audio.shape[1]
+    fmt = struct.pack("<HHIIHH", 3, ch, sample_rate, sample_rate * ch * 4, ch * 4, 32)
+    fact = struct.pack("<I", audio.shape[0])
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"fact" + struct.pack("<I", 4) + fact
+    body += b"data" + struct.pack("<I", len(data)) + data
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)

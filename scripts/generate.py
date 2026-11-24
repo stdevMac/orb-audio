@@ -65,6 +65,20 @@ def main() -> None:
     ap.add_argument("--out", default="out/generated.wav")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--detail-strength", type=float, default=1.0)
+    ap.add_argument(
+        "--master",
+        default="none",
+        choices=["none", "streaming", "mobile", "game", "ebu", "atsc"],
+        help="delivery preset: streaming -14 LUFS/-1 dBTP, mobile -16/-1, game -18/-3, "
+        "ebu -23/-1, atsc -24/-2 (default: none, the mix as rendered)",
+    )
+    ap.add_argument("--bits", type=int, default=16, choices=[16, 24, 32], help="16 or 24-bit PCM, or 32-bit float")
+    ap.add_argument(
+        "--dither",
+        default="auto",
+        choices=["auto", "none", "tpdf", "shaped"],
+        help="16-bit dither. auto: TPDF with a delivery preset, none without one or with --master game",
+    )
     args = ap.parse_args()
 
     device = get_device()
@@ -86,11 +100,23 @@ def main() -> None:
     audio = apply_detail_routed(stems, detail, seed=score.seed, strength=args.detail_strength) if detail is not None else dsp
     if not np.isfinite(audio).all():
         raise SystemExit("non-finite samples in output")
-    write_wav(ROOT / args.out, audio, score.sample_rate)
+    report = None
+    if args.master == "none" and args.bits == 16 and args.dither in ("auto", "none"):
+        write_wav(ROOT / args.out, audio, score.sample_rate)  # the path this script has always taken
+    else:
+        from orb.api import master_audio, save_wav
+        from orb.render.master import default_dither
+
+        if args.master != "none":
+            audio, report = master_audio(audio, args.master, score.sample_rate)
+        dither = default_dither(args.master) if args.dither == "auto" else args.dither
+        save_wav(audio, ROOT / args.out, score.sample_rate, bits=args.bits, dither=dither, seed=score.seed)
 
     result = audit_waveform(audio, score.sample_rate)
     result["passes"] = passes(result)
     print(json.dumps(result, indent=2))
+    if report is not None:
+        print("master " + json.dumps({k: v for k, v in report.items() if k not in ("input", "output")}))
     if spec is not None:
         print(f"spec  {spec}")
     print(f"events {[(e.role, round(e.t, 2), round(e.dur, 2)) for e in score.events]}")
