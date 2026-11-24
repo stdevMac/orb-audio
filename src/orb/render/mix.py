@@ -58,6 +58,12 @@ def render_stems(score: Score, normalize: bool = True) -> dict[str, np.ndarray]:
     gain, so the stems always reconstruct it.
     """
     score.validate()
+    if score.space != "none" or any(e.distance is not None for e in score.events):
+        # A cue in an acoustic space has its own mixer (one shared room, a
+        # tail that rings out). Everything below is the dry path, unchanged.
+        from .spacemix import render_stems_space
+
+        return render_stems_space(score, normalize)
     sr = score.sample_rate
     n = int(score.duration * sr)
     music = np.zeros((n, 2), dtype=np.float64)

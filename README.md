@@ -312,6 +312,17 @@ python scripts/eval_freetext.py --planner runs/planner_v8/best.pt               
 python scripts/eval_freetext.py --planner runs/planner_v8/best.pt --data data/freetext_blind.jsonl
 ```
 
+`gen_freetext.py` never writes a prompt that is in a hand-written evaluation
+set (`--exclude`, by default all four: `freetext_eval`, `freetext_blind`,
+`freetext_blind_v2`, `feedback_eval`). For the 120-role planner, score against
+`data/*_v2labels.jsonl` (the same prompts, labels widened for the new roles)
+and `data/freetext_blind_v2.jsonl` (200 prompts), with `--detail` for per-tag
+counts and 95% Wilson intervals:
+
+```bash
+python scripts/eval_freetext.py --data data/freetext_blind_v2.jsonl --detail
+```
+
 The data files rebuild byte for byte from these seeds. GPU training is not
 bit-deterministic, so a rerun lands on equivalent numbers rather than identical weights. The held-out and free-text eval sets in `data/` are the exact
 ones behind [RESULTS.md](RESULTS.md).

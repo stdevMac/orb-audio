@@ -5,7 +5,11 @@ The suite covers every role alone (no bed), every texture alone, sparse UI
 cues, and the README trailer cue. For each cue it reports:
 
 * ``pre``    RMS dBFS of the mix before the first event (silence or bed)
-* ``floor``  noise floor: 10th percentile of 20 ms frame RMS, dBFS
+* ``floor``  noise floor: 10th percentile of 20 ms frame RMS, dBFS. For a cue in a space
+             (``space``, ``distance``) the gate reads the quietest 20 ms frame after the
+             first event instead: a reverberant tail fills the gaps but ends in silence,
+             hiss does not. ``probe/hiss_*`` is such a cue with white noise at -80 dBFS
+             added; the run fails if the gate lets it through.
 * ``>8k``    share of the cue's energy above 8 kHz, %
 * ``>12k``   share of the cue's energy above 12 kHz, %
 * ``flat``   spectral flatness (0 = tonal/coloured, 1 = white) of the
@@ -76,6 +80,9 @@ ROLE_DUR = {
     "explosion": 3.0,
 }
 TEXTURE_NAMES = ("room_cold", "wind", "city_hum", "vinyl", "drone", "rain", "fire", "sci_fi")
+# `orb.grammar.SPACES` (spelled out: an older renderer under --baseline-src has no such list).
+SPACE_NAMES = ("closet", "bathroom", "kitchen", "living_room", "corridor", "stairwell", "hall", "cathedral", "tunnel",
+               "cave", "car", "next_room", "street", "forest", "field")
 
 
 def _ev(role, t, dur, gain, pan, seed):
@@ -147,7 +154,20 @@ def suite() -> list[tuple[str, dict]]:
         _ev("whoosh", 3.00, 0.80, -10.0, -0.5, 0x21),
     ]
     cues.append(("foley/battle_none", {"duration": 8.0, "texture": "none", "mood": "intense", "events": battle}))
+    # Cues in a space (v2): the same arrival in every room, at the default distance and far away.
+    # A reverberant tail is not noise: these are gated on reaching silence (see `check_targets`).
+    for sp in SPACE_NAMES:
+        far = [dict(e, distance=16.0) if e["role"] == "knock" else e for e in arrival]
+        cues.append((f"space/{sp}", {"duration": 8.0, "texture": "none", "mood": "tense", "space": sp, "events": far}))
+    cues.append(("space/cathedral_room", {"duration": 8.0, "texture": "room_cold", "mood": "tense", "space": "cathedral",
+                                          "events": arrival}))
+    cues.append(("space/far_only", {"duration": 8.0, "texture": "none", "mood": "tense",
+                                    "events": [dict(e, distance=32.0) for e in arrival]}))
     return cues
+
+
+def in_space(spec: dict) -> bool:
+    return spec.get("space", "none") != "none" or any("distance" in e for e in spec.get("events", ()))
 
 
 # -- metrics ---------------------------------------------------------------
@@ -175,6 +195,10 @@ def metrics(mix: np.ndarray, events_stem: np.ndarray, spec: dict, audit_pass: bo
 
     fr = np.sqrt(np.mean(_frames(mono, FRAME) ** 2, axis=1))
     out["floor_db"] = _db(float(np.percentile(fr, 10)))
+    # The quietest 20 ms after the first event, the 30 ms closing fade left out: where a cue in a
+    # space has to have rung out.
+    body = _frames(mono[min(starts) if starts else 0 : len(mono) - int(0.03 * SR)], FRAME)
+    out["min_db"] = _db(float(np.sqrt(np.mean(body**2, axis=1)).min())) if len(body) else None
 
     power = np.abs(np.fft.rfft(mono)) ** 2
     f = np.fft.rfftfreq(len(mono), 1.0 / SR)
@@ -257,6 +281,7 @@ def render_suite(src: Path, wav_dir: Path | None) -> dict:
         supports_none = True
     except (ValueError, KeyError):
         supports_none = False
+    supports_space = hasattr(api.dict_to_spec({"duration": 1.0, "texture": "room_cold", "mood": "calm", "events": []}), "space")
 
     results = {}
     def stems_of(used: dict) -> dict:
@@ -270,12 +295,16 @@ def render_suite(src: Path, wav_dir: Path | None) -> dict:
             if used.get("texture") == "none":
                 used["texture"] = "room_cold"
             used.pop("bed_db", None)
+        if not supports_space:
+            used.pop("space", None)
+            used["events"] = [{k: v for k, v in e.items() if k != "distance"} for e in used["events"]]
         stems = stems_of(used)
         mix = stems["mix"]
         # The public entry point must give the same audio as the stems.
         assert np.array_equal(mix, api.render_spec(used)), name
         audit = audit_waveform(mix, SR)
-        timing = [
+        # Timing is compared between renderers; a space moves nothing but is new, so it has no "before".
+        timing = [] if in_space(spec) else [
             [e["role"], *event_timing(stems_of({**used, "events": [e]})["events"])] for e in used["events"]
         ]
         results[name] = {
@@ -283,6 +312,13 @@ def render_suite(src: Path, wav_dir: Path | None) -> dict:
             "texture_used": used["texture"],
             "timing": timing,
         }
+        if name == "space/cathedral":
+            # The gate must still catch hiss under a tail: the same cue with white noise at -80 dBFS.
+            hiss = (10.0 ** (-80.0 / 20.0) * np.random.default_rng(0).standard_normal(mix.shape)).astype(np.float32)
+            results["probe/hiss_cathedral"] = {
+                **metrics(mix + hiss, stems["events"], spec, passes(audit)),
+                "texture_used": used["texture"], "timing": [], "expect_fail": True,
+            }
         if wav_dir is not None:
             wav_dir.mkdir(parents=True, exist_ok=True)
             api.save_wav(mix, wav_dir / (name.replace("/", "__") + ".wav"))
@@ -303,7 +339,7 @@ def _fmt(x, spec="5.2f"):
 
 
 def table(after: dict, before: dict | None) -> str:
-    cols = ["pre", "floor", ">8k%", ">12k%", "flat", "pass"]
+    cols = ["pre", "floor", "min", ">8k%", ">12k%", "flat", "pass"]
     head = f"{'cue':<24}" + "".join(f"{c:>7}" for c in cols)
     if before is not None:
         head = f"{'cue':<24} | BEFORE " + "".join(f"{c:>7}" for c in cols) + " | AFTER  " + "".join(
@@ -313,7 +349,7 @@ def table(after: dict, before: dict | None) -> str:
 
     def row(r):
         return (
-            f"{_fmt_db(r['pre_db']):>7}{_fmt_db(r['floor_db']):>7}{_fmt(r['hf8'], '6.2f'):>7}"
+            f"{_fmt_db(r['pre_db']):>7}{_fmt_db(r['floor_db']):>7}{_fmt_db(r.get('min_db')):>7}{_fmt(r['hf8'], '6.2f'):>7}"
             f"{_fmt(r['hf12'], '6.3f'):>7}{_fmt(r['flat'], '5.3f'):>7}{('yes' if r['audit'] else 'NO'):>7}"
         )
 
@@ -361,6 +397,14 @@ def onset_table(after: dict, before: dict | None) -> str:
 
 def check_targets(after: dict, onsets: dict | None = None, specs: dict | None = None) -> list[str]:
     problems = []
+    # The gate checks itself: a probe is a cue with a fault added, and has to be caught.
+    probes = {n: r for n, r in after.items() if r.get("expect_fail")}
+    after = {n: r for n, r in after.items() if not r.get("expect_fail")}
+    for name, r in probes.items():
+        base = name.replace("probe/hiss_", "space/")
+        found = check_targets({base: {k: v for k, v in r.items() if k != "expect_fail"}}, None, specs)
+        if not any("reach silence" in p for p in found):
+            problems.append(f"{name}: hiss at -80 dBFS under a tail passes the gate")
     for role, v in (onsets or {}).items():
         if v > ONSET_STEP_MAX_DB:
             problems.append(f"onset/{role}: first 0.5 ms reaches {v:.1f} dBFS (target <= {ONSET_STEP_MAX_DB:g})")
@@ -379,7 +423,13 @@ def check_targets(after: dict, onsets: dict | None = None, specs: dict | None = 
         if r["texture_used"] == "none":
             if r["pre_db"] is not None and r["pre_db"] > -90:
                 problems.append(f"{name}: {r['pre_db']:.1f} dBFS before the first event (target <= -90)")
-            if r["floor_db"] > -90:
+            if in_space(spec):
+                # A room rings between the events, so the quietest tenth of the cue is tail, not
+                # floor. What separates a tail from hiss is that it ends: the cue has to reach
+                # silence (the renderer plays the tail out to -96 dBFS), and hiss never does.
+                if r["min_db"] is None or r["min_db"] > -90:
+                    problems.append(f"{name}: never quieter than {r['min_db']:.1f} dBFS, the tail does not reach silence (target <= -90)")
+            elif r["floor_db"] > -90:
                 problems.append(f"{name}: gap floor {r['floor_db']:.1f} dBFS (target <= -90)")
         elif r["flat"] is not None and r["gap_hf8"] is not None and r["flat"] > 0.5 and r["gap_hf8"] > 5:
             problems.append(f"{name}: gaps look like broadband hiss (flatness {r['flat']:.2f})")

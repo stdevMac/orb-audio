@@ -30,8 +30,9 @@ from typing import Any
 import numpy as np
 
 from .eval.audit import audit_waveform, passes
-from .grammar import NO_BED, Spec, SpecEvent, parse_caption, score_from_spec
+from .grammar import NO_BED, NO_SPACE, Spec, SpecEvent, parse_caption, score_from_spec
 from .render.mix import render as _render_score
+from .spacewords import SpaceHint, apply_space, carry, read_space, strip_caption
 from .unknowns import UnsupportedPrompt, find_unknowns
 
 SAMPLE_RATE = 48000
@@ -63,12 +64,15 @@ def spec_to_dict(spec: Spec) -> dict[str, Any]:
                 "pan": float(e.pan),
                 "seed": int(e.seed),
                 **({"params": dict(e.params)} if e.params else {}),
+                **({"distance": float(e.distance)} if e.distance is not None else {}),
             }
             for e in spec.events
         ],
     }
     if spec.bed_db is not None:
         out["bed_db"] = float(spec.bed_db)
+    if spec.space != NO_SPACE:
+        out["space"] = spec.space
     return out
 
 
@@ -93,6 +97,7 @@ def dict_to_spec(data: dict[str, Any]) -> Spec:
             pan=float(e.get("pan", 0.0)),
             seed=int(e.get("seed", 0)),
             params=e.get("params"),
+            distance=e.get("distance"),
         )
         for e in data.get("events", [])
     ]
@@ -102,6 +107,7 @@ def dict_to_spec(data: dict[str, Any]) -> Spec:
         mood=str(data["mood"]),
         events=events,
         bed_db=None if bed_db is None else float(bed_db),
+        space=str(data.get("space", NO_SPACE)),
     )
 
 
@@ -362,6 +368,12 @@ def generate(
     is one, and listed in ``out["unknown"]`` with a message to show; the text
     the planner read is ``out["caption"]``. A prompt made only of those raises
     :class:`orb.unknowns.UnsupportedPrompt`.
+
+    A place in a free-text prompt ("in a cathedral", "down the hall", "in the
+    next room", "outside") sets the Spec's ``space``, and with a place the
+    distance words ("far away", "nearby", "20 m away") set the events'
+    ``distance`` (:mod:`orb.spacewords`); ``out["space"]`` says what was read.
+    A cue in a space is longer than its Spec's ``duration``: the tail rings out.
     """
     try:
         direct = parse_caption(caption)
@@ -369,12 +381,16 @@ def generate(
         direct = None
     planned = direct is None or direct.texture != NO_BED
     unknown: list = []
+    hint = SpaceHint()
     if planned and direct is None:
         # Say what ORB cannot make instead of mapping it onto the nearest role
         # (a horse came out as an engine). Raises when nothing is left.
         caption, unknown = find_unknowns(caption)
         if not caption:
             raise UnsupportedPrompt(unknown)
+        # The place and the distances are read by rule (`orb.spacewords`): the
+        # planner has no words for them yet.
+        caption, hint = read_space(caption)
     if detail is None and detail_path is not None:
         detail = load_detail(detail_path, device)
     if planned:
@@ -382,7 +398,12 @@ def generate(
             tokenizer, model = load_planner(planner_path, device)
         else:
             tokenizer, model = planner
-        spec = plan(caption, tokenizer, model, device)
+        if direct is not None and (direct.space != NO_SPACE or any(e.distance is not None for e in direct.events)):
+            # A grammar caption with a space: the planner reads the caption it
+            # was trained on, and the space is put back on its Spec.
+            spec = carry(plan(strip_caption(caption), tokenizer, model, device), direct)
+        else:
+            spec = apply_space(plan(caption, tokenizer, model, device), hint)
     else:
         spec = direct
     audio = render_spec(spec, detail=detail, strength=strength, seed=seed)
@@ -396,6 +417,7 @@ def generate(
         "planned": planned,
         "caption": caption,
         "unknown": [u.to_dict() for u in unknown],
+        "space": hint.to_dict() if hint else None,
     }
 
 
