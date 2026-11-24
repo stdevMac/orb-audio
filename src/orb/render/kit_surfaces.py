@@ -433,17 +433,28 @@ def _footsteps_wood(ev, sr, rng, crng, p, seed):
         force += a * _pulse(n, int(tm * sr), w_heel)
         force += 0.45 * a * _pulse(n, int((tm + roll) * sr), int(0.007 * sr))
         bi = (k + foot) % 3
-        out += _ring(force, (), (), (), sr) if False else _fftconv(np.diff(np.diff(force, prepend=0.0), prepend=0.0),
-                                                                   boards[bi], n)
+        # The board is driven by the force's curvature. A half-sine pulse has a
+        # kink at each end, so its second derivative has an impulse 4-9 ms
+        # after the first. Above 6 kHz that made a pair of clicks at a fixed
+        # spacing, which reads as buzz. A real sole is compliant and rounds
+        # those corners, so the drive is low-passed at 3 kHz. The hard heel's
+        # click above that comes from `click`.
+        drive = _band(np.diff(np.diff(force, prepend=0.0), prepend=0.0), sr, None, 3000.0, order=4)
+        out += _fftconv(drive, boards[bi], n)
         force_cav += force
         _put(click_e, sr, tm, 0.0003, 0.0018, 0.012, a * hard)
         _put(click_e, sr, tm + roll, 0.0004, 0.0015, 0.01, 0.3 * a * hard)
-    boom = _fftconv(np.diff(np.diff(force_cav, prepend=0.0), prepend=0.0), cav, n)
+    boom = _fftconv(_band(np.diff(np.diff(force_cav, prepend=0.0), prepend=0.0), sr, None, 3000.0, order=4), cav, n)
     click = _band(rng.standard_normal(n) * click_e, sr, 1500.0, 7000.0)
     scuff_e = np.zeros(n)
     for tm, roll, a, _ in steps:
         _put(scuff_e, sr, tm + 0.004, 0.006, 0.02, 0.1, a * crng.uniform(0.2, 0.5))
-    scuff = _band(rng.standard_normal(n) * scuff_e, sr, 400.0, 3500.0)
+    # A sole scuffs by stick-slip: a run of tiny slips, not a smooth hiss. As
+    # a smooth noise bump its top octave had the same 6-30 ms envelope on
+    # every step, which the ear (and the buzz check) hears as a buzz once the
+    # board's drive is rounded off; grains give the envelope its own grit.
+    scuff = _crunch(rng, crng, n, sr, scuff_e / max(float(scuff_e.max()), 1e-12), 800.0, 400.0, 3500.0,
+                    (0.0002, 0.0008), cap=3.0)
     mix = _norm(out) + 0.25 * _norm(boom) + (0.12 if soft else 0.45) * _norm(click) + (0.3 if soft else 0.15) * _norm(scuff)
     if not soft:
         # old boards: a short creak on some steps, as the weight rolls to the toe
@@ -501,10 +512,17 @@ def _footsteps_metal(ev, sr, rng, crng, p, seed):
         force += 0.4 * a * _pulse(n, int((tm + roll) * sr), int(0.004 * sr))
         _put(click_e, sr, tm, 0.0003, 0.0015, 0.01, a)
         if not deck:
+            # the loose grate bounces: each rebound after a random gap (a
+            # fixed 10 ms grid was a pulse train, i.e. a buzz)
+            at = tm + crng.uniform(0.005, 0.02)
             for j in range(int(crng.integers(2, 5))):
-                at = tm + crng.uniform(0.005, 0.04) + 0.01 * j
                 rattle += a * crng.uniform(0.15, 0.45) * _pulse(n, int(at * sr), int(0.0008 * sr))
-    acc = np.diff(np.diff(force, prepend=0.0), prepend=0.0)
+                at += crng.uniform(0.004, 0.03)
+    # the curvature of the force drives the plate; the half-sine's end kinks
+    # (2.5-4 ms apart) were a fixed-spacing click pair above 6 kHz, so the
+    # drive is rounded off at 4.5 kHz (a heel is not a hammer); the top comes
+    # from the random `click` noise
+    acc = _band(np.diff(np.diff(force, prepend=0.0), prepend=0.0), sr, None, 4500.0, order=4)
     ring = _fftconv(acc, plate, n)
     boom = _fftconv(acc, span, n)
     rat = _fftconv(np.diff(np.diff(rattle, prepend=0.0), prepend=0.0), plate, n)
@@ -632,7 +650,13 @@ def _branch_snap(ev, sr, rng, crng, p, seed):
     body = _fftconv(main + 0.5 * tears, whole, n)
     halves = _fftconv(0.6 * main + tears, half_a, n) + _fftconv(0.5 * main + 0.8 * tears, half_b, n)
     crack = _band(main + 0.7 * tears, sr, 600.0, 10000.0)
-    mix = 0.7 * _norm(body) + 0.6 * _norm(halves) + 0.8 * _norm(crack)
+    # Between the big tears, single fibres keep failing: a dense micro-crackle
+    # that dies away over the tear span. Without it a handful of tears could
+    # land almost evenly spaced and read as a short buzz above 6 kHz.
+    t = np.arange(n) / sr
+    load = np.where(t >= t_main, np.exp(-(t - t_main) / (0.6 * span + 0.01)), 0.0)
+    fib = _crunch(rng, crng, n, sr, load, 2500.0, 1500.0, 9000.0, (0.0003, 0.0012), cap=3.0)
+    mix = 0.7 * _norm(body) + 0.6 * _norm(halves) + 0.8 * _norm(crack) + 0.2 * _norm(fib)
     if kind == 3:
         # the torn branch groans on its fibres: stick-slip, slow
         slips = np.zeros(n)
@@ -648,7 +672,11 @@ def _branch_snap(ev, sr, rng, crng, p, seed):
     if kind == 2:
         # the foot lands first: a dull thud and some litter crushed
         th = _band(_burst(rng, n, 0, int(0.15 * sr), 0.025, sr, rise=0.002), sr, 45.0, 250.0)
-        lit = _band(_burst(rng, n, 0, int(0.15 * sr), 0.04, sr, rise=0.002), sr, 800.0, 6000.0)
+        # litter crushed is many tiny breaks; a smooth noise burst here had
+        # the same top-octave envelope bump as a buzz
+        lit_e = np.zeros(n)
+        _put(lit_e, sr, 0.0, 0.002, 0.04, 0.15, 1.0)
+        lit = _crunch(rng, crng, n, sr, lit_e, 2500.0, 800.0, 6000.0, (0.0003, 0.0015), cap=3.0)
         mix = mix + 0.5 * _norm(th) + 0.12 * _norm(lit)
     if kind in (1, 3) and dur > 0.6:
         # a piece drops to the ground
