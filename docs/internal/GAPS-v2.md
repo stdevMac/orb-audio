@@ -38,7 +38,7 @@ The user approved the larger form: maximum realism and maximum sound count, no s
 | pkg | branch | what | depends on | status |
 |---|---|---|---|---|
 | P0 | – | remote box, judges, reference corpus (ESC-50 + FSD50K CC0/CC-BY clips) | – | in progress |
-| P1 | `v02/ruler` | freetext import test; relabel evals for 120 roles; blind set v2 (200); blind excluded from training data | – | approved |
+| P1 | `v02/ruler` | freetext import test; relabel evals for 120 roles; blind set v2 (200); blind excluded from training data | – | merged bcff03c |
 | P2 | `v02/refdist` | distance to real recordings per role, with a real-vs-real floor; judges baseline for all roles | P0 | approved |
 | P3 | `v02/space` | 8 rooms + distance model, Spec `space` / event `distance` | – | approved |
 | P4 | `v02/master` | LUFS presets, true-peak limiter, dither | – | approved |
@@ -51,7 +51,7 @@ The user approved the larger form: maximum realism and maximum sound count, no s
 | P11 | `v02/roles` | migrate / fix existing roles by evidence, the 8 borderline ones first; click check | P2, P6–P10 | approved |
 | P12 | `v02/beds` | 30+ beds built as loops, none vocal | P3, P7–P10 | approved |
 | P13 | `v02/vocab` | compositional tokens, caption grammar, free-text generator, tools | P3, P6–P12 | approved |
-| P14 | `v02/planner` | streaming data, fine-tune from v9, evals on old and new sets | P1, P13 | approved |
+| P14 | `v02/planner` | streaming data, fine-tune from v9, evals on old and new sets | P1, P13 | approved; training waits for the GPU machine (CPU box: ~5 s/step) |
 | P15 | `v02/game` | packs, loop export, manifest, JS runtime, demo level | P4, P12 | approved |
 | P16 | `v02/proof` | listening test kit (prepared, not run) | all | approved |
 
@@ -305,3 +305,6 @@ Total: about 19 working days.
 - 2026-11-24: file created (stage 1).
 - 2026-11-24: stage 2 baselines run, findings and designs written.
 - 2026-11-24: user approved the larger plan (v2-max). Remote box set up. Stage 3 started.
+- 2026-11-24: P1 merged (bcff03c). Planner v9 "before" numbers with 95 % intervals: our set 66.0 % old labels / 68.4 % v2 labels; old blind 87.5 % / 95.0 %; feedback 5/7 / 6/7; **blind v2 (200 new prompts) 34.0 % [27.8, 40.8]**. On blind v2: roles present 70 %, no extras 49 %, texture 74.5 %, counts 44 % by tag, long mixed 20 %, synonyms 25 %. Largest error class: invented extra events (102 rows), then literal-word confusions ("thunderous applause" adds thunder), unseen synonyms, wrong beds, ignored far/quiet and worded durations. Old blind prompts were not excluded from v8/v9 training data, so 87.5 % may be optimistic. Blind v2 prompts and labels were written by one agent; an independent label check is still open.
+- 2026-11-24: user: run everything on the remote box; planner training waits for a GPU machine the user will provide.
+
