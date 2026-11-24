@@ -1,0 +1,308 @@
+"""The free-text generator, the hand-written evaluation sets and their scorer.
+
+The generator (src/orb/freetext.py) writes the planner's training rows, so a
+broken table there must fail a test, not a training run. The evaluation sets
+are the ruler the planner is measured with: the old files stay frozen, none of
+their prompts may reach training, and the scorer's numbers are checked here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import eval_freetext  # noqa: E402
+import gen_freetext  # noqa: E402
+
+import orb.freetext as freetext  # noqa: E402
+from orb.api import dict_to_spec  # noqa: E402
+from orb.grammar import EVENT_STYLE, MAX_EVENTS, MOODS, NO_BED, TEXTURES  # noqa: E402
+from orb.score import EVENT_ROLES  # noqa: E402
+from orb.tools import validate_spec  # noqa: E402
+
+DATA = ROOT / "data"
+SEED = 20261124
+N_ROWS = 500
+
+# The old evaluation files never change; relabelling goes into *_v2labels.jsonl.
+FROZEN = {
+    "freetext_eval.jsonl": "7950a21c4316dbb0370535a93192558fd247e8e34b3c887c9396b6d5f48151b8",
+    "freetext_blind.jsonl": "3cd69f39050b083469b7b833a8c0ac2ddea187c6019938f8952cafc463b04c83",
+    "feedback_eval.jsonl": "63c87e2c02faaf140f186fd06fc43ecb69665c5ff3f8b96d90b12537346b35c9",
+}
+V2LABELS = {
+    "freetext_eval.jsonl": "freetext_eval_v2labels.jsonl",
+    "freetext_blind.jsonl": "freetext_blind_v2labels.jsonl",
+    "feedback_eval.jsonl": "feedback_eval_v2labels.jsonl",
+}
+BLIND_V2 = "freetext_blind_v2.jsonl"
+BEDS = set(TEXTURES) | {NO_BED}
+# Animal calls: the blind set has no vocal sounds, so these three are never asked for.
+NOT_ASKED = {"bird_chirp", "frog", "owl"}
+VAGUE = ("a couple of", "a few", "several", "twice")
+
+
+def load(name: str) -> list[dict]:
+    with open(DATA / name) as f:
+        return [json.loads(ln) for ln in f if ln.strip()]
+
+
+def labelings(row: dict) -> list[dict]:
+    return [row] + [{**row, **alt} for alt in row.get("alt") or []]
+
+
+def spec_of(roles, texture="none", mood="neutral", duration=4.0, gain=None):
+    """The part of a Spec the scorer reads."""
+    events = [SimpleNamespace(role=r, gain_db=EVENT_STYLE[r][2] if gain is None else EVENT_STYLE[r][2] + gain)
+              for r in roles]
+    return SimpleNamespace(events=events, texture=texture, mood=mood, duration=duration)
+
+
+# ---------------------------------------------------------------- generator
+
+
+@pytest.fixture(scope="module")
+def rows() -> list[dict]:
+    return list(gen_freetext.generate(N_ROWS, SEED))
+
+
+def test_generator_writes_valid_specs(rows):
+    assert len(rows) == N_ROWS
+    for row in rows:
+        assert isinstance(row["caption"], str) and row["caption"].strip()
+        out = validate_spec(row["spec"])
+        assert out["valid"], (row["caption"], out["errors"])
+        spec = dict_to_spec(row["spec"])
+        assert len(spec.events) <= MAX_EVENTS
+        assert spec.texture in BEDS and spec.mood in MOODS
+        for ev in spec.events:
+            assert ev.role in EVENT_ROLES, (row["caption"], ev.role)
+
+
+def test_generator_is_deterministic(rows):
+    again = list(gen_freetext.generate(20, SEED))
+    assert again == rows[:20]
+
+
+def test_generator_covers_many_roles(rows):
+    seen = {e["role"] for row in rows for e in row["spec"]["events"]}
+    assert len(seen) >= 60, len(seen)
+
+
+@pytest.mark.parametrize("table", ["ROLE_PHRASES", "COUNTABLE", "SPACING", "HOLD", "CONTINUOUS", "HOME", "DRY",
+                                   "ROLE_MOOD"])
+def test_phrase_table_roles_are_real(table):
+    obj = getattr(freetext, table)
+    unknown = set(obj) - set(EVENT_ROLES)
+    assert not unknown, f"{table}: not in EVENT_ROLES: {sorted(unknown)}"
+
+
+def test_affinity_table_is_beds_to_roles():
+    for bed, roles in freetext._AFFINITY.items():
+        assert bed in BEDS, bed
+        unknown = set(roles) - set(EVENT_ROLES)
+        assert not unknown, (bed, sorted(unknown))
+
+
+def test_role_phrases_are_text():
+    for role, phrases in freetext.ROLE_PHRASES.items():
+        assert phrases, role
+        for p in phrases:
+            text = p if isinstance(p, str) else p[0]
+            assert isinstance(text, str) and text.strip(), (role, p)
+
+
+def test_scene_phrase_roles_are_real():
+    for name, (phrases, texture, mood, events) in freetext.SCENE_PHRASES.items():
+        assert phrases and all(isinstance(p, str) and p.strip() for p in phrases), name
+        assert texture in BEDS and mood in MOODS, name
+        for role, count, _mod in events:
+            assert role in EVENT_ROLES, (name, role)
+            assert 1 <= count <= MAX_EVENTS, (name, role)
+
+
+# ---------------------------------------------------------------- training never sees an evaluation prompt
+
+
+def test_default_exclude_is_every_hand_written_set():
+    names = {Path(p).name for p in gen_freetext.DEFAULT_EXCLUDE}
+    assert names == set(FROZEN) | {BLIND_V2}
+    for p in gen_freetext.DEFAULT_EXCLUDE:
+        assert Path(p).exists(), p
+
+
+def test_banned_prompts_cover_every_evaluation_row():
+    banned = gen_freetext.load_banned(gen_freetext.DEFAULT_EXCLUDE)
+    for name in [*FROZEN, BLIND_V2]:
+        for row in load(name):
+            assert gen_freetext.norm(row["prompt"]) in banned, (name, row["prompt"])
+    assert gen_freetext.norm("  Three KNOCKS, on a door!! ") == "three knocks on a door"
+
+
+def test_generator_skips_banned_prompts(rows):
+    banned = {gen_freetext.norm(r["caption"]) for r in rows[:25]}
+    out = list(gen_freetext.generate(N_ROWS, SEED, banned))
+    kept = [r for r in out if r is not None]
+    assert len(kept) == N_ROWS
+    assert out.count(None) >= 25
+    assert not {gen_freetext.norm(r["caption"]) for r in kept} & banned
+    # punctuation and case do not get a banned prompt through
+    loud = {gen_freetext.norm(r["caption"].upper() + " !!") for r in rows[:25]}
+    assert loud == banned
+
+
+def test_default_run_writes_no_evaluation_prompt(rows):
+    banned = gen_freetext.load_banned(gen_freetext.DEFAULT_EXCLUDE)
+    out = [r for r in gen_freetext.generate(N_ROWS, SEED, banned) if r is not None]
+    assert not {gen_freetext.norm(r["caption"]) for r in out} & banned
+
+
+# ---------------------------------------------------------------- the frozen sets and their v2 labels
+
+
+@pytest.mark.parametrize("name", sorted(FROZEN))
+def test_old_sets_are_frozen(name):
+    assert hashlib.sha256((DATA / name).read_bytes()).hexdigest() == FROZEN[name]
+
+
+@pytest.mark.parametrize("name", sorted(V2LABELS))
+def test_v2_labels_only_loosen(name):
+    old, new = load(name), load(V2LABELS[name])
+    assert [r["prompt"] for r in old] == [r["prompt"] for r in new]
+    changed = 0
+    for a, b in zip(old, new):
+        for key in ("roles", "texture", "mood", "intensity", "duration", "tags", "any_of"):
+            assert a.get(key) == b.get(key), (a["prompt"], key)
+        assert set(a.get("optional") or []) <= set(b.get("optional") or []), a["prompt"]
+        extra = {k: v for k, v in b.items() if k not in a}
+        assert set(extra) <= {"accept", "alt", "v2_note"}, (a["prompt"], sorted(extra))
+        if b != a:
+            changed += 1
+            assert b.get("v2_note"), a["prompt"]
+    assert changed >= 1
+
+
+@pytest.mark.parametrize("name", [*sorted(V2LABELS.values()), BLIND_V2])
+def test_label_rows_are_well_formed(name):
+    roles = set(EVENT_ROLES)
+    for row in load(name):
+        for lab in labelings(row):
+            accept = lab.get("accept") or {}
+            named = set(lab["roles"]) | set(lab.get("any_of") or []) | {a for alts in accept.values() for a in alts}
+            if name == BLIND_V2:  # the frozen feedback file lists a bed among its optional roles
+                named |= set(lab.get("optional") or [])
+            assert named <= roles, (row["prompt"], sorted(named - roles))
+            assert set(accept) <= set(lab["roles"]), row["prompt"]
+            for r, (lo, hi) in lab["roles"].items():
+                assert 0 <= lo <= hi <= MAX_EVENTS, (row["prompt"], r)
+            if name == BLIND_V2:
+                assert set(lab["texture"]) <= BEDS, row["prompt"]
+                assert sum(lo for lo, _ in lab["roles"].values()) <= MAX_EVENTS, row["prompt"]
+            assert lab["texture"], row["prompt"]
+            if lab.get("mood"):
+                assert set(lab["mood"]) <= set(MOODS), row["prompt"]
+            assert lab.get("intensity") in (None, "soft", "loud"), row["prompt"]
+
+
+# ---------------------------------------------------------------- blind set v2
+
+
+def test_blind_v2_shape():
+    rows = load(BLIND_V2)
+    assert len(rows) == 200
+    prompts = [gen_freetext.norm(r["prompt"]) for r in rows]
+    assert len(set(prompts)) == 200
+    others = {gen_freetext.norm(r["prompt"]) for name in FROZEN for r in load(name)}
+    assert not set(prompts) & others
+    tags = {"plain", "synonyms", "typos", "word_order", "modifiers", "counts", "sequence", "duration", "scene",
+            "ui_game", "unsupported_mention", "mixed_long", "blind"}
+    for r in rows:
+        assert "blind" in r["tags"] and set(r["tags"]) <= tags, r["prompt"]
+        assert r["roles"] or r.get("any_of") or r["texture"] != ["none"], r["prompt"]
+        if r["duration"]:
+            assert 2 <= r["duration"] <= 30 and "duration" in r["tags"], r["prompt"]
+    n = {t: sum(t in r["tags"] for r in rows) for t in tags}
+    assert n["counts"] >= 40 and n["mixed_long"] >= 40, n
+    assert all(n[t] >= 4 for t in tags), n
+    vague = [r for r in rows if "counts" in r["tags"] and any(v in r["prompt"].lower() for v in VAGUE)]
+    assert len(vague) >= 15, len(vague)
+    long_mixed = [r for r in rows if "mixed_long" in r["tags"]]
+    assert all(len(r["roles"]) >= 3 for r in long_mixed)
+
+
+def test_blind_v2_asks_for_every_role_it_can():
+    asked = {r for row in load(BLIND_V2) for r in row["roles"]}
+    assert set(EVENT_ROLES) - asked == NOT_ASKED
+
+
+def test_blind_v2_is_not_template_text(rows):
+    """No blind prompt is something the generator writes (same seed as the other tests, 500 rows)."""
+    blind = {gen_freetext.norm(r["prompt"]) for r in load(BLIND_V2)}
+    assert not blind & {gen_freetext.norm(r["caption"]) for r in rows}
+
+
+# ---------------------------------------------------------------- scorer
+
+
+def test_wilson_interval():
+    lo, hi = eval_freetext.wilson(138, 209)
+    assert lo == pytest.approx(0.5937, abs=5e-4) and hi == pytest.approx(0.7211, abs=5e-4)
+    lo, hi = eval_freetext.wilson(35, 40)
+    assert lo == pytest.approx(0.7389, abs=5e-4) and hi == pytest.approx(0.9454, abs=5e-4)
+    assert eval_freetext.wilson(0, 10)[0] == pytest.approx(0.0, abs=1e-9)
+    assert eval_freetext.wilson(10, 10)[1] == pytest.approx(1.0, abs=1e-9)
+    assert eval_freetext.wilson(0, 0) == (0.0, 1.0)
+    assert eval_freetext.rate([True, False, True, True]) == {"k": 3, "n": 4, "rate": 0.75,
+                                                             "ci95": [0.3006, 0.9544]}
+
+
+def test_score_without_new_fields_is_the_old_score():
+    row = {"prompt": "x", "roles": {"knock": [3, 3]}, "optional": ["footsteps"], "texture": ["room_cold", "none"],
+           "mood": None, "intensity": None, "duration": 4, "tags": []}
+    ok = eval_freetext.score(row, spec_of(["knock"] * 3 + ["footsteps"], "room_cold"))
+    assert ok["all"] and ok["roles"] and ok["extras"] and ok["texture"] and ok["duration"]
+    ok = eval_freetext.score(row, spec_of(["knock"] * 2, "room_cold"))
+    assert not ok["all"] and not ok["roles"] and ok["present"] and ok["counts"] is False
+    ok = eval_freetext.score(row, spec_of(["door_slam"], "wind", duration=9.0))
+    assert not ok["roles"] and not ok["extras"] and not ok["texture"] and not ok["duration"]
+    assert not ok["present"] and "counts" not in ok
+
+
+def test_accept_counts_towards_the_required_role():
+    row = {"prompt": "x", "roles": {"car_pass": [2, 2]}, "accept": {"car_pass": ["engine"]}, "optional": [],
+           "texture": ["traffic"], "mood": None, "intensity": "soft", "duration": None, "tags": []}
+    assert eval_freetext.score(row, spec_of(["car_pass", "engine"], "traffic", gain=-6))["all"]
+    assert eval_freetext.score(row, spec_of(["engine", "engine"], "traffic", gain=-6))["all"]
+    three = eval_freetext.score(row, spec_of(["car_pass", "engine", "engine"], "traffic", gain=-6))
+    assert not three["roles"] and three["present"] and three["extras"]
+    assert not eval_freetext.score(row, spec_of(["engine", "engine"], "traffic"))["intensity"]
+    plain = {**row, "accept": None}
+    assert not eval_freetext.score(plain, spec_of(["engine", "engine"], "traffic", gain=-6))["all"]
+
+
+def test_alt_labeling_passes_the_row():
+    row = {"prompt": "a campfire crackling", "roles": {}, "optional": [], "texture": ["fire"], "mood": None,
+           "intensity": None, "duration": None, "tags": [],
+           "alt": [{"roles": {"fire_crackle": [1, 2]}, "texture": ["night", "none"]}]}
+    assert eval_freetext.score(row, spec_of([], "fire"))["all"]
+    assert eval_freetext.score(row, spec_of(["fire_crackle"], "night"))["all"]
+    bad = eval_freetext.score(row, spec_of(["fire_crackle"], "ocean"))
+    assert not bad["all"] and not bad["texture"] and bad["roles"]
+    assert not eval_freetext.score(row, spec_of(["knock"], "fire"))["all"]
+
+
+def test_detail_has_counts_and_intervals():
+    res = [{"ok": {"all": True, "roles": True, "present": True, "counts": True, "extras": True, "texture": True}},
+           {"ok": {"all": False, "roles": False, "present": False, "extras": True, "texture": True}}]
+    d = eval_freetext.detail(res)
+    assert d["pass"]["k"] == 1 and d["pass"]["n"] == 2
+    assert d["present"]["k"] == 1 and d["counts"] == {"k": 1, "n": 1, "rate": 1.0, "ci95": d["counts"]["ci95"]}
+    assert "mood" not in d
