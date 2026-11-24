@@ -256,6 +256,14 @@ PAN_LABELS = ("L4", "L3", "L2", "L1", "C", "R1", "R2", "R3", "R4")
 GAIN_LEVELS = 16  # -30 dB .. 0 dB in 2 dB steps
 MAX_EVENTS = 8
 
+# Acoustic spaces (`orb.render.space` holds the physics; the two lists are
+# kept equal by tests/test_space.py). "none" renders dry, as before.
+SPACES = ("closet", "bathroom", "kitchen", "living_room", "corridor", "stairwell", "hall", "cathedral",
+          "tunnel", "cave", "car", "next_room", "street", "forest", "field")
+NO_SPACE = "none"
+SPACE_CHOICES = SPACES + (NO_SPACE,)
+DISTANCE_RANGE = (0.25, 300.0)  # m
+
 
 def quantize_time(x: float) -> float:
     return round(float(x) * 100.0) / 100.0
@@ -296,6 +304,10 @@ class SpecEvent:
     # Renderer parameters for this one event (see `EVENT_PARAMS`), e.g.
     # {"f0": 440.0} to put a bell on a note. None = the role's defaults.
     params: dict[str, float] | None = None
+    # Metres from the listener (`SPACES`, `orb.render.space`). None = the
+    # space's default distance; with space "none" a distance alone renders the
+    # source in a free field at that range.
+    distance: float | None = None
 
     def __post_init__(self) -> None:
         if self.role not in EVENT_ROLES:
@@ -307,6 +319,12 @@ class SpecEvent:
             raise ValueError("; ".join(errors))
         if self.params is not None:
             self.params = {str(k): float(v) for k, v in self.params.items()} or None
+        if self.distance is not None:
+            if isinstance(self.distance, bool) or not isinstance(self.distance, (int, float)):
+                raise ValueError("distance must be a number (metres)")
+            if not np.isfinite(self.distance) or not (DISTANCE_RANGE[0] <= self.distance <= DISTANCE_RANGE[1]):
+                raise ValueError(f"distance must be in [{DISTANCE_RANGE[0]:g}, {DISTANCE_RANGE[1]:g}] m")
+            self.distance = float(self.distance)
 
 
 @dataclass
@@ -325,10 +343,14 @@ class Spec:
     mood: str
     events: list[SpecEvent] = field(default_factory=list)
     bed_db: float | None = None
+    # The acoustic space of the cue: one of `SPACES`, or "none" (dry).
+    space: str = NO_SPACE
 
     def __post_init__(self) -> None:
         if self.texture not in BED_CHOICES:
             raise ValueError(f"unknown texture {self.texture!r}")
+        if self.space not in SPACE_CHOICES:
+            raise ValueError(f"unknown space {self.space!r}")
         if self.mood not in MOODS:
             raise ValueError(f"unknown mood {self.mood!r}")
         if len(self.events) > MAX_EVENTS:
@@ -553,6 +575,7 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
                 gain_db=se.gain_db,
                 pan=se.pan,
                 seed=se.seed,
+                distance=se.distance,
             )
         )
 
@@ -569,6 +592,7 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
         music=music,
         textures=textures,
         events=events,
+        space=spec.space,
     )
 
 
@@ -584,11 +608,14 @@ def caption(score: Score) -> str:
     # planner; `parse_caption` reads it, and `orb.api.generate` renders such a
     # caption without the planner.
     parts.append(f"{tex} bed" if tex else "no bed")
+    if score.space != NO_SPACE:
+        parts.append("in the " + score.space.replace("_", " "))
     evs = []
     for e in score.events:
         role = e.role.replace("_", " ")
         evs.append(
             f"{role} @{e.t:.2f} {e.dur:.2f}s {e.gain_db:+.0f}dB {pan_label(e.pan)} #{e.seed:02x}"
+            + (f" {e.distance:g}m" if e.distance is not None else "")
         )
     if evs:
         parts.append("with " + ", ".join(evs))
@@ -598,28 +625,31 @@ def caption(score: Score) -> str:
 def spec_from_score(score: Score) -> Spec:
     """Inverse of `score_from_spec` for the fields the Spec carries."""
     events = [
-        SpecEvent(e.role, quantize_time(e.t), quantize_time(e.dur), quantize_gain(e.gain_db), e.pan, e.seed)
+        SpecEvent(e.role, quantize_time(e.t), quantize_time(e.dur), quantize_gain(e.gain_db), e.pan, e.seed,
+                  distance=e.distance)
         for e in score.events
     ]
     if not score.textures:
-        return Spec(score.duration, NO_BED, score.mood, events)
+        return Spec(score.duration, NO_BED, score.mood, events, space=score.space)
     tex = score.textures[0]
     # The training scores' level means "the planner's bed", which the Spec
     # writes as None (rendered at today's default), so held-out Specs still
     # compare equal to planner output.
     defaults = (DEFAULT_BED_DB, TRAIN_BED_DB) + ((AMBIENCE_BED_DB,) if tex.character in AMBIENCE_TEXTURES else ())
     bed_db = None if tex.gain_db in defaults else float(tex.gain_db)
-    return Spec(score.duration, tex.character, score.mood, events, bed_db)
+    return Spec(score.duration, tex.character, score.mood, events, bed_db, space=score.space)
 
 
 _ROLE_WORDS = "|".join(sorted((r.replace("_", " ") for r in EVENT_ROLES), key=len, reverse=True))
 _TEX_WORDS = "|".join(sorted((t.replace("_", " ") for t in TEXTURES), key=len, reverse=True))
 _EVENT_RE = re.compile(
     rf"({_ROLE_WORDS}) @(\d+\.\d{{2}}) (\d+\.\d{{2}})s ([+-]\d+)dB ({'|'.join(PAN_LABELS)}) #([0-9a-f]{{2}})"
+    r"(?: (\d+(?:\.\d+)?)m)?"
 )
 _CAPTION_RE = re.compile(
     rf"(\d+\.\d{{2}})-second ({'|'.join(MOODS)}) cue"
     rf"(?:, (no|{_TEX_WORDS}) bed)?"
+    rf"(?:, in the ({'|'.join(s.replace('_', ' ') for s in SPACES)}))?"
     rf"(?:, with ((?:{_EVENT_RE.pattern})(?:, (?:{_EVENT_RE.pattern}))*))?"
 )
 
@@ -636,11 +666,11 @@ def parse_caption(text: str) -> Spec | None:
     m = _CAPTION_RE.fullmatch(text.strip())
     if m is None:
         return None
-    duration, mood, bed, ev_text = m.group(1), m.group(2), m.group(3), m.group(4)
+    duration, mood, bed, space, ev_text = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
     texture = NO_BED if bed in (None, "no") else bed.replace(" ", "_")
     events = []
     for em in _EVENT_RE.finditer(ev_text or ""):
-        role, t, dur, gain, pan, seed = em.groups()
+        role, t, dur, gain, pan, seed, dist = em.groups()
         events.append(
             SpecEvent(
                 role.replace(" ", "_"),
@@ -649,9 +679,11 @@ def parse_caption(text: str) -> Spec | None:
                 float(int(gain)),
                 pan_value(PAN_LABELS.index(pan)),
                 int(seed, 16),
+                distance=None if dist is None else float(dist),
             )
         )
-    spec = Spec(float(duration), texture, mood, events)
+    spec = Spec(float(duration), texture, mood, events,
+                space=NO_SPACE if space is None else space.replace(" ", "_"))
     for e in spec.events:
         if not (0.0 <= e.t < spec.duration):
             raise ValueError(f"{e.role} @{e.t:.2f} is outside the {spec.duration:.2f} s cue")
