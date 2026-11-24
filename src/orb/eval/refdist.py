@@ -838,12 +838,31 @@ def build_features(cache: Path, clips: list[dict], jobs: int = 1) -> None:
     import multiprocessing as mp
 
     cache.mkdir(parents=True, exist_ok=True)
-    work = [(c["path"], KINDS) for c in clips]
+    # clips analysed by an earlier build with this feature layout are taken from it (same path = same file)
+    had: dict[str, list[np.ndarray]] = {}
+    try:
+        meta = json.loads((cache / "clips.json").read_text())
+        if tuple(meta["dims"]) == DIMS:
+            per: list[dict[int, np.ndarray]] = []
+            for kind in KINDS:
+                with np.load(cache / f"feat_{kind}.npz") as z:
+                    X0, own = z["X"], z["clip"]
+                order = np.argsort(own, kind="stable")
+                cuts = np.nonzero(np.diff(own[order]))[0] + 1
+                per.append({int(own[g[0]]): X0[g] for g in np.split(order, cuts) if len(g)})
+            none = np.zeros((0, D), np.float32)
+            had = {c["path"]: [p.get(i, none) for p in per] for i, c in enumerate(meta["clips"])}
+    except (OSError, KeyError, ValueError):
+        had = {}
+    work = [(c["path"], KINDS) for c in clips if c["path"] not in had]
     if jobs > 1 and len(work) > 8:
         with mp.get_context("fork").Pool(jobs) as pool:
-            res = pool.map(_feat_job, work, chunksize=8)
+            new = pool.map(_feat_job, work, chunksize=8)
     else:
-        res = [_feat_job(w) for w in work]
+        new = [_feat_job(w) for w in work]
+    fresh = dict(zip((w[0] for w in work), new))
+    res = [had[c["path"]] if c["path"] in had else fresh[c["path"]] for c in clips]
+    print(f"features: {len(work)} clips analysed, {len(clips) - len(work)} taken from the cache", flush=True)
     for ki, kind in enumerate(KINDS):
         X = np.concatenate([r[ki] for r in res]) if res else np.zeros((0, D), np.float32)
         owner = np.concatenate([np.full(len(r[ki]), i, np.int32) for i, r in enumerate(res)]) if res else np.zeros(0, np.int32)
