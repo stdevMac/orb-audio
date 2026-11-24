@@ -924,11 +924,12 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
         from .kit_street import FNS as _KST
         from .kit_pocket import FNS as _KP
         from .kit_furniture import FNS as _KF
+        from .kit_sports import FNS as _KSP
         from .natural import FNS as _NAT
 
         fn = (_NAT.get(ev.role) or _KIT.get(ev.role) or _HOME.get(ev.role) or _KW.get(ev.role)
               or _MACH.get(ev.role) or _SURF.get(ev.role) or _KK.get(ev.role) or _KST.get(ev.role)
-              or _KP.get(ev.role) or _KF[ev.role])
+              or _KP.get(ev.role) or _KF.get(ev.role) or _KSP[ev.role])
     left, right = fn(ev, sr, rng, crng, p, int(seed))
     left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
     cap = _stop(ev.role)
@@ -967,3 +968,5 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
 FIXED_PITCH = FIXED_PITCH | {"doorbell"}
 # street (v0.2): a bicycle bell's dome and a crossing's tone generator keep their note.
 FIXED_PITCH = FIXED_PITCH | {"bicycle_bell", "traffic_light_beep"}
+# sports (v0.2): a pea whistle is tuned by its chamber; round robin must not detune it.
+FIXED_PITCH = FIXED_PITCH | {"whistle_blow"}

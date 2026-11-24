@@ -21,6 +21,8 @@ HUMAN += ["footsteps_gravel", "footsteps_snow", "footsteps_wood", "footsteps_lea
 HUMAN += ["car_door", "car_pass", "drill", "hammer_nail", "lawn_mower"]
 HUMAN += ["velcro_rip", "paper_tear", "match_strike", "lighter_flick", "coins_jingle"]
 HUMAN += ["door_open_creak", "chair_scrape", "sliding_door", "bed_creak"]
+HUMAN += ["basketball_bounce", "tennis_hit", "ping_pong", "bowling_strike", "skateboard_roll",
+          "bouncing_ball"]
 
 
 def _ev(role, t=0.5):
