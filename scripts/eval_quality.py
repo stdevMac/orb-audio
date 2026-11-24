@@ -39,6 +39,11 @@ SR = 48000
 # ``esc_sim``: ``esc_ratio`` (esc_sim / esc_ceiling) and ``esc_ceiling``.
 JUDGE_COLS = {"ast": "ast", "clap": "clap_rank", "esc": "esc_sim"}
 ESC_EXTRA_COLS = ["esc_ratio", "esc_ceiling"]
+# Top-1 columns (1.0 = the judge's first choice is this role's class), one per judge:
+# ast_top1  - the most probable AudioSet label is one of the role's labels
+# clap_top1 - the role's own text is the best match among all the roles' texts
+# esc_top1  - the role's ESC-50 class has the nearest centroid of all 50 classes
+TOP1_COLS = {"ast": "ast_top1", "clap": "clap_top1", "esc": "esc_top1"}
 NUMPY_COLS = [
     "ringing_frac",
     "n_lines",
@@ -60,6 +65,9 @@ PRECISION = {
     "esc_sim": 3,
     "esc_ratio": 3,
     "esc_ceiling": 3,
+    "ast_top1": 2,
+    "clap_top1": 2,
+    "esc_top1": 2,
     "ringing_frac": 3,
     "n_lines": 1,
     "max_prominence_db": 1,
@@ -108,8 +116,15 @@ def parse_roles(spec: str, all_roles: list[str]) -> list[str]:
 def _render_job(job: tuple[str, int]) -> tuple[str, int, np.ndarray, dict]:
     role, seed = job
     from orb.eval.quality import measure, render_role
+    from orb.score import TEXTURES
 
-    x = render_role(role, seed, SR)
+    if role in TEXTURES:  # a texture bed alone, 6 s, no events
+        from orb.api import render_spec
+
+        x = render_spec({"duration": 6.0, "texture": role, "mood": "calm", "events": []}, seed=seed)
+        x = np.asarray(x, dtype=np.float32).mean(axis=1)
+    else:
+        x = render_role(role, seed, SR)
     m = measure(x, SR, role)
     return role, seed, x, m
 
@@ -147,7 +162,7 @@ def _to(batch, dev):
     return {k: (v.to(dev) if hasattr(v, "to") else v) for k, v in batch.items()}
 
 
-def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> dict[tuple[str, int], float]:
+def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table: dict) -> tuple[dict, dict]:
     import torch
     from scipy.signal import resample_poly
     from transformers import ASTForAudioClassification, AutoFeatureExtractor
@@ -168,14 +183,17 @@ def _ast_judge(audio: dict[tuple[str, int], np.ndarray], roles: list[str], table
             probs.append(torch.sigmoid(logits).cpu())
     P = torch.cat(probs).numpy()
 
+    del model
     out: dict[tuple[str, int], float] = {}
+    top1: dict[tuple[str, int], float] = {}
     for i, (role, seed) in enumerate(keys):
         labels = [l for l in table[role][2] if l in lab]
         if not labels:
-            out[(role, seed)] = float("nan")
+            out[(role, seed)] = top1[(role, seed)] = float("nan")
             continue
         out[(role, seed)] = float(max(P[i, lab[l]] for l in labels))
-    return out
+        top1[(role, seed)] = float(int(P[i].argmax()) in {lab[l] for l in labels})
+    return out, top1
 
 
 def _load_clap():
@@ -251,12 +269,13 @@ def _esc_judge(
     esc_dir: str,
     cache_path: str,
     clap,
-) -> tuple[dict[tuple[str, int], float], dict[str, float]]:
+) -> tuple[dict[tuple[str, int], float], dict[str, float], dict[tuple[str, int], float]]:
     """CLAP similarity to the matching ESC-50 class centroid, plus per-class
     realism ceilings (mean leave-one-out cosine of the real clips).
 
-    Returns ``(esc_sim, esc_ceiling)``: ``esc_sim`` maps (role, seed) -> cosine
-    to the class centroid; ``esc_ceiling`` maps role -> the class's ceiling.
+    Returns ``(esc_sim, esc_ceiling, esc_top1)``: ``esc_sim`` maps (role, seed)
+    -> cosine to the class centroid; ``esc_ceiling`` maps role -> the class's
+    ceiling; ``esc_top1`` is 1.0 where that class is the nearest of all 50.
     """
     import csv
 
@@ -275,7 +294,7 @@ def _esc_judge(
         with np.load(cache_path, allow_pickle=False) as z:
             cache = {k: z[k] for k in z.files}
 
-    classes = sorted({table[r][1] for r in roles if table[r][1]})
+    classes = sorted(by_cat)  # all 50: the top-1 column ranks the role's class among every class
     centroids: dict[str, np.ndarray] = {}
     ceilings: dict[str, float] = {}
     dirty = False
@@ -303,15 +322,19 @@ def _esc_judge(
     keys = list(audio)
     E = _clap_embed(cm, cp, [audio[k] for k in keys]).numpy()
     esc_sim: dict[tuple[str, int], float] = {}
+    esc_top1: dict[tuple[str, int], float] = {}
     esc_ceiling: dict[str, float] = {}
+    names = sorted(centroids)
+    C = np.stack([centroids[c] for c in names]) if names else np.zeros((0, E.shape[1]))
     for i, (role, seed) in enumerate(keys):
         c = table[role][1]
         if c is None or c not in centroids:
-            esc_sim[(role, seed)] = float("nan")
+            esc_sim[(role, seed)] = esc_top1[(role, seed)] = float("nan")
             continue
         esc_sim[(role, seed)] = float(E[i] @ centroids[c])
+        esc_top1[(role, seed)] = float(names[int((C @ E[i]).argmax())] == c)
         esc_ceiling[role] = ceilings[c]
-    return esc_sim, esc_ceiling
+    return esc_sim, esc_ceiling, esc_top1
 
 
 # -- scorecard ----------------------------------------------------------------
@@ -346,6 +369,8 @@ def _write_markdown(path: str, scorecard: dict, before: dict | None) -> None:
     for j in ("ast", "clap", "esc"):
         if j in judges:
             cols.append(JUDGE_COLS[j])
+            if TOP1_COLS[j] in scorecard["meta"].get("columns", []):
+                cols.append(TOP1_COLS[j])
             if j == "esc":
                 cols += ESC_EXTRA_COLS
     cols += NUMPY_COLS
@@ -421,7 +446,19 @@ def main() -> int:
 
     table = role_table()
     all_roles = list(table)
-    roles = parse_roles(args.roles, all_roles)
+    if args.roles.strip().lower() == "textures":
+        # The texture beds as their own run (their own CLAP candidate set), judged
+        # with the labels of their reference class in orb.eval.refmap.
+        from orb.eval import refmap
+        from orb.score import TEXTURES
+
+        table, roles = {}, [t for t in TEXTURES if t != "none"]
+        for t in roles:
+            refs = [refmap.REF_CLASSES[r] for r, _ in refmap.TEXTURE_REFS.get(t, [])]
+            esc = next((c.esc[0] for c in refs if c.esc), None)
+            table[t] = (6.0, esc, [a for c in refs for a in c.ast], t.replace("_", " "))
+    else:
+        roles = parse_roles(args.roles, all_roles)
     seeds = parse_seeds(args.seeds)
     judges = [] if args.judges.strip().lower() in ("", "none") else [j.strip() for j in args.judges.split(",") if j.strip()]
     unknown_judges = [j for j in judges if j not in JUDGE_COLS]
@@ -442,23 +479,29 @@ def main() -> int:
     # judges
     judge_results: dict[str, dict] = {}
     esc_ceiling: dict[str, float] = {}
+    top1: dict[str, dict] = {}
+    # One model in memory at a time: AST runs and is freed before CLAP loads.
+    if "ast" in judges:
+        import gc
+
+        print("running AST judge", flush=True)
+        judge_results["ast"], top1["ast"] = _ast_judge(audio, roles, table)
+        gc.collect()
     clap = None
     if "clap" in judges or "esc" in judges:
         print("loading CLAP model", flush=True)
         clap = _load_clap()
-    if "ast" in judges:
-        print("running AST judge", flush=True)
-        judge_results["ast"] = _ast_judge(audio, roles, table)
     if "clap" in judges:
         print("running CLAP judge", flush=True)
         judge_results["clap"] = _clap_judge(audio, roles, table, clap)
+        top1["clap"] = {k: float(v == 1.0) for k, v in judge_results["clap"].items()}
     if "esc" in judges:
         print("running ESC judge", flush=True)
-        judge_results["esc"], esc_ceiling = _esc_judge(audio, roles, table, args.esc_dir, cache_path, clap)
+        judge_results["esc"], esc_ceiling, top1["esc"] = _esc_judge(audio, roles, table, args.esc_dir, cache_path, clap)
 
     # assemble per-role, per-seed metrics
     scorecard: dict = {
-        "meta": {"roles": roles, "seeds": seeds, "judges": judges, "sr": SR},
+        "meta": {"roles": roles, "seeds": seeds, "judges": judges, "sr": SR, "columns": [TOP1_COLS[j] for j in top1]},
         "roles": {},
     }
     for role in roles:
@@ -470,6 +513,8 @@ def main() -> int:
             for jname, jcol in JUDGE_COLS.items():
                 if jname in judge_results:
                     m[jcol] = judge_results[jname].get((role, seed))
+                if jname in top1:
+                    m[TOP1_COLS[jname]] = top1[jname].get((role, seed))
             if "esc" in judges:
                 ceil = entry.get("esc_ceiling")
                 sim = m.get("esc_sim")
