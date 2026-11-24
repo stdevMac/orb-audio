@@ -265,7 +265,7 @@ def purity(cache: Path, member: dict[str, list[int]]) -> tuple[dict[str, list[in
     out, report = {}, {"checked": True, "clips_checked": int(seen.sum()), "clips": int(len(seen)), "classes": {}}
     for name, ids in member.items():
         known = [ix[a] for a in refmap.REF_CLASSES[name].ast if a in ix]
-        keep, why = [], {"speech": 0, "music": 0, "off_class": 0, "unchecked": 0}
+        keep, off, why = [], [], {"speech": 0, "music": 0, "off_class": 0, "unchecked": 0}
         for c in ids:
             best_p = float(P[c, known].max()) if known else 1.0
             best_r = int(rank[c, known].min()) if known else 0
@@ -277,11 +277,20 @@ def purity(cache: Path, member: dict[str, list[int]]) -> tuple[dict[str, list[in
             elif P[c, music] >= 0.5 and best_p < 0.1:
                 why["music"] += 1
             elif known and best_p < 0.05 and best_r > 20:
-                why["off_class"] += 1
+                off.append(c)
             else:
                 keep.append(c)
+        # A class that would lose over 40 % of its checked clips this way has AudioSet labels that do not
+        # describe it (can openings, cork pops, reloads): there the off-class rule says nothing and is skipped.
+        checked = len(ids) - why["unchecked"]
+        skipped = len(off) > 0.4 * max(1, checked)
+        if skipped:
+            back = set(keep) | set(off)
+            keep = [c for c in ids if c in back]
+        else:
+            why["off_class"] = len(off)
         out[name] = keep
-        report["classes"][name] = {"before": len(ids), "after": len(keep), **why}
+        report["classes"][name] = {"before": len(ids), "after": len(keep), **why, "off_class_skipped": len(off) if skipped else 0}
     return out, report
 
 
