@@ -266,6 +266,33 @@ def _kind(name: str, spec: dict | None) -> str:
     return "bed" if not spec["events"] else "mix"
 
 
+def _jumps(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """The quantities ``quality.dc_and_clicks`` decides on: |jump|, its ratio to the local RMS, the peak."""
+    mono = x.mean(axis=1) if x.ndim > 1 else np.asarray(x, dtype=np.float64)
+    d = np.diff(mono)
+    w, g = max(1, int(0.001 * SR)), 2
+    win = np.ones(2 * w + 1)
+    win[w - g : w + g + 1] = 0.0
+    local = np.sqrt(np.convolve(d**2, win, mode="same") / np.maximum(np.convolve(np.ones_like(d), win, mode="same"), 1.0))
+    return np.abs(d), np.abs(d) / np.maximum(local, 1e-30), float(np.max(np.abs(mono))) if mono.size else 0.0
+
+
+def clicks_added(x: np.ndarray, y: np.ndarray) -> int:
+    """Clicks in ``y`` (by ``dc_and_clicks``' rule) at places that are not already an outlier jump in ``x``.
+
+    The raw count is not comparable across a limiter: the rule also asks for a
+    jump above 1 % of the clip's peak, so when the limiter lowers the peak,
+    jumps that were always there (a glitch cue is made of them) start to
+    count. A click the mastering made is an outlier that the input does not
+    have at that sample.
+    """
+    dy, ry, py = _jumps(y)
+    _, rx, _ = _jumps(x)
+    if dy.size < 3:
+        return 0
+    return int(np.sum((ry > 10.0) & (dy > 0.01 * py) & ~(rx > 10.0)))
+
+
 def run_presets(clips: dict[str, tuple[np.ndarray, dict | None]]) -> dict:
     rows: dict[str, dict] = {}
     for name, (x, spec) in clips.items():
@@ -281,6 +308,7 @@ def run_presets(clips: dict[str, tuple[np.ndarray, dict | None]]) -> dict:
                 "passes": rep["passes"], "tp": rep["true_peak_dbtp"], "tp_fft16": tp_fft_dbtp(y),
                 "ceiling": rep["ceiling_dbtp"],
                 "clicks": quality.dc_and_clicks(y, SR)["n_clicks"],
+                "clicks_added": clicks_added(x, y),
                 "dtype_ok": bool(y.dtype == x.dtype and y.shape == x.shape),
             }
         rows[name] = row
@@ -325,7 +353,7 @@ def preset_tables(rows: dict) -> tuple[str, list[str]]:
             ceiling = live[0]["ceiling"]
             prog = [(p["lufs"] if p["mode"] == "integrated" else p["momentary"]) for p in live]
             lo, hi, sd = _spread(prog)
-            added = sum(max(0, p["clicks"] - r["clicks_before"]) for p, r in zip(ps, rs))
+            added = sum(p["clicks_added"] for p in ps)
             lines.append(
                 f"{preset:<10}{k:<6}{len(rs):>4} {f'{n_int}/{len(live) - n_int}':>9} {f'{on}/{len(live)}':>10} {capped:>7} "
                 f"{np.median(np.abs(errs)):>10.2f} {np.abs(errs).max():>10.2f} {errs.min():>8.2f} "
@@ -340,8 +368,8 @@ def preset_tables(rows: dict) -> tuple[str, list[str]]:
                 tag = f"{preset} {r_name}"
                 if p["tp_fft16"] > p["ceiling"] + 1e-6:
                     problems.append(f"{tag}: true peak {p['tp_fft16']:+.3f} dBTP over the {p['ceiling']:g} ceiling (16x FFT meter)")
-                if p["clicks"] > r["clicks_before"]:
-                    problems.append(f"{tag}: {p['clicks'] - r['clicks_before']} clicks added")
+                if p["clicks_added"] > 0:
+                    problems.append(f"{tag}: {p['clicks_added']} clicks added (raw count {r['clicks_before']} -> {p['clicks']})")
                 if not p["dtype_ok"]:
                     problems.append(f"{tag}: shape or dtype changed")
                 gr_cap = 6.0

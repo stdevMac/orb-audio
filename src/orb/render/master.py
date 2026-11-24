@@ -682,6 +682,8 @@ def limit(
 
 # Most gain reduction the limiter may apply to any clip of a set (master_set).
 SET_MAX_GR_DB = 2.0
+# Extra gain on the last pass of the targeting loop; taken back by a plain trim.
+_LAST_PASS_OVER_DB = 0.4
 
 
 def _measure_with(x: np.ndarray, sr: float, tp_lin: float) -> dict[str, float]:
@@ -813,7 +815,19 @@ def master(
         step = _next_step(err, gr, gain_db, prev)
         prev = (gain_db, err)
         gain_db += step
+        if passes == max_passes - 1 and gr > 0.0:
+            # The last pass cannot be corrected upwards (that would need
+            # another pass through the limiter), but it can be turned down
+            # exactly. So it aims a little over.
+            gain_db += _LAST_PASS_OVER_DB
+    down = 0.0
+    if err > 1e-3:
+        # Over the target: a plain gain change, exact, and it only moves the
+        # peaks further under the ceiling.
+        down = -err
+        y = y * 10.0 ** (down / 20.0)
     y, tp, trim = _enforce_ceiling(y, p.ceiling_dbtp)
+    trim += down
     out = y.reshape(arr.shape).astype(arr.dtype if arr.dtype.kind == "f" else np.float64)
     m_out = _measure_with(_as_2d(out), sr, 10.0 ** (tp / 20.0))
     err = _programme(m_out, mode) - target
