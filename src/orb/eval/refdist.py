@@ -744,6 +744,12 @@ class RefStore:
                     out["embedding"][m] = {
                         "score": _r(dist / fl), "ceiling": _r(e["emb"][m]["ceiling"] / fl), "raw": _r(dist, 4),
                     }
+            # Signal distance and CLAP distance, each in units of the class's own
+            # held-out real recordings, averaged: the pair separates classes that
+            # the signal features alone confuse (see the validation report).
+            cl = out["embedding"].get("clap")
+            if cl and cl["score"] is not None and s[len(COMPONENTS)] == s[len(COMPONENTS)]:
+                out["fused"] = _r(0.5 * (float(s[len(COMPONENTS)]) + cl["score"]))
         return out
 
 

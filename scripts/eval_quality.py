@@ -116,8 +116,15 @@ def parse_roles(spec: str, all_roles: list[str]) -> list[str]:
 def _render_job(job: tuple[str, int]) -> tuple[str, int, np.ndarray, dict]:
     role, seed = job
     from orb.eval.quality import measure, render_role
+    from orb.score import TEXTURES
 
-    x = render_role(role, seed, SR)
+    if role in TEXTURES:  # a texture bed alone, 6 s, no events
+        from orb.api import render_spec
+
+        x = render_spec({"duration": 6.0, "texture": role, "mood": "calm", "events": []}, seed=seed)
+        x = np.asarray(x, dtype=np.float32).mean(axis=1)
+    else:
+        x = render_role(role, seed, SR)
     m = measure(x, SR, role)
     return role, seed, x, m
 
@@ -439,7 +446,19 @@ def main() -> int:
 
     table = role_table()
     all_roles = list(table)
-    roles = parse_roles(args.roles, all_roles)
+    if args.roles.strip().lower() == "textures":
+        # The texture beds as their own run (their own CLAP candidate set), judged
+        # with the labels of their reference class in orb.eval.refmap.
+        from orb.eval import refmap
+        from orb.score import TEXTURES
+
+        table, roles = {}, [t for t in TEXTURES if t != "none"]
+        for t in roles:
+            refs = [refmap.REF_CLASSES[r] for r, _ in refmap.TEXTURE_REFS.get(t, [])]
+            esc = next((c.esc[0] for c in refs if c.esc), None)
+            table[t] = (6.0, esc, [a for c in refs for a in c.ast], t.replace("_", " "))
+    else:
+        roles = parse_roles(args.roles, all_roles)
     seeds = parse_seeds(args.seeds)
     judges = [] if args.judges.strip().lower() in ("", "none") else [j.strip() for j in args.judges.split(",") if j.strip()]
     unknown_judges = [j for j in judges if j not in JUDGE_COLS]
