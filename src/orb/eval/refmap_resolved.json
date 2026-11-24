@@ -1,0 +1,2186 @@
+{
+ "counts": {
+  "airplane": 126,
+  "alarm_clock": 103,
+  "applause": 171,
+  "ball_bounce": 0,
+  "bathtub": 132,
+  "bed_creak": 0,
+  "bell": 129,
+  "bicycle_bell": 107,
+  "body_fall": 28,
+  "boiling": 93,
+  "book": 0,
+  "bow_arrow": 29,
+  "bowling": 0,
+  "branch_snap": 70,
+  "bubbles": 167,
+  "camera": 134,
+  "can_opening": 56,
+  "car_door": 91,
+  "car_horn": 159,
+  "car_pass": 118,
+  "cardboard_break": 0,
+  "cardboard_drop": 0,
+  "cardboard_hit": 0,
+  "cardboard_roll": 0,
+  "cardboard_scrape": 0,
+  "ceramic_break": 69,
+  "ceramic_drop": 40,
+  "ceramic_hit": 93,
+  "ceramic_roll": 0,
+  "ceramic_scrape": 25,
+  "chainsaw": 68,
+  "chair_scrape": 0,
+  "chopping": 47,
+  "church_bell": 109,
+  "clock_tick": 163,
+  "coin_drop": 189,
+  "coins_jingle": 44,
+  "cork_pop": 14,
+  "crack": 124,
+  "crackle": 160,
+  "creak": 179,
+  "crickets": 149,
+  "crossing_beep": 0,
+  "crumple": 200,
+  "crushing": 156,
+  "cupboard": 110,
+  "cutlery": 204,
+  "dishes": 194,
+  "doorbell": 110,
+  "drawer": 112,
+  "drill": 116,
+  "drip": 167,
+  "engine": 521,
+  "engine_idle": 115,
+  "engine_rev": 119,
+  "explosion": 121,
+  "fan": 94,
+  "fill": 112,
+  "fire": 330,
+  "fireworks": 164,
+  "fizz": 83,
+  "footsteps": 282,
+  "footsteps_gravel": 35,
+  "footsteps_leaves": 46,
+  "footsteps_metal": 18,
+  "footsteps_snow": 33,
+  "footsteps_water": 21,
+  "footsteps_wood": 112,
+  "frying": 103,
+  "glass_break": 256,
+  "glass_clink": 231,
+  "glass_drop": 110,
+  "glass_hit": 153,
+  "glass_roll": 0,
+  "glass_scrape": 32,
+  "glass_shatter": 257,
+  "gravel": 46,
+  "gun_reload": 15,
+  "gunshot": 113,
+  "hail": 12,
+  "hammer": 115,
+  "helicopter": 76,
+  "hiss": 141,
+  "hooves": 105,
+  "insects": 149,
+  "keyboard": 154,
+  "keys_jangle": 118,
+  "knock": 157,
+  "lawn_mower": 47,
+  "light_switch": 71,
+  "lighter": 81,
+  "match_strike": 109,
+  "metal_break": 135,
+  "metal_drop": 91,
+  "metal_hit": 355,
+  "metal_roll": 13,
+  "metal_scrape": 99,
+  "microwave": 130,
+  "microwave_beep": 54,
+  "motor": 110,
+  "mouse_click": 57,
+  "packing_tape": 102,
+  "paper_break": 39,
+  "paper_crumple": 109,
+  "paper_drop": 0,
+  "paper_hit": 0,
+  "paper_roll": 0,
+  "paper_scrape": 39,
+  "paper_tear": 132,
+  "phone_ring": 81,
+  "phone_vibrate": 59,
+  "ping_pong": 0,
+  "plastic_break": 118,
+  "plastic_drop": 30,
+  "plastic_hit": 119,
+  "plastic_roll": 0,
+  "plastic_rustle": 105,
+  "plastic_scrape": 14,
+  "pour": 177,
+  "power_tool": 119,
+  "printer": 117,
+  "punch": 146,
+  "rain": 210,
+  "rain_on_surface": 38,
+  "rain_on_window": 31,
+  "ratchet": 65,
+  "rattle": 127,
+  "rock_fall": 39,
+  "sand": 36,
+  "sawing": 155,
+  "scissors": 110,
+  "shell_drop": 0,
+  "shower": 113,
+  "siren": 133,
+  "skateboard": 85,
+  "slam": 124,
+  "sliding_door": 114,
+  "splash": 168,
+  "spray": 30,
+  "squeak": 183,
+  "steam": 105,
+  "stone_break": 45,
+  "stone_drop": 52,
+  "stone_hit": 41,
+  "stone_roll": 0,
+  "stone_scrape": 0,
+  "stream": 126,
+  "sword_clash": 21,
+  "sword_draw": 12,
+  "tap": 135,
+  "tap_running": 184,
+  "tear": 175,
+  "tennis": 0,
+  "thump": 195,
+  "thunder": 156,
+  "toilet_flush": 164,
+  "toothbrush": 88,
+  "traffic": 115,
+  "train": 154,
+  "trickle": 123,
+  "vacuum": 103,
+  "velcro": 44,
+  "washing_machine": 125,
+  "waves": 159,
+  "whistle_sport": 0,
+  "whoosh": 148,
+  "wind": 167,
+  "wood_break": 102,
+  "wood_drop": 60,
+  "wood_hit": 165,
+  "wood_roll": 13,
+  "wood_scrape": 21,
+  "zipper": 109
+ },
+ "families": {
+  "air_hiss": {
+   "match": "exact",
+   "n": 141,
+   "ref": "hiss",
+   "why": ""
+  },
+  "air_spray": {
+   "match": "exact",
+   "n": 30,
+   "ref": "spray",
+   "why": ""
+  },
+  "air_steam": {
+   "match": "exact",
+   "n": 105,
+   "ref": "steam",
+   "why": ""
+  },
+  "air_whoosh": {
+   "match": "exact",
+   "n": 148,
+   "ref": "whoosh",
+   "why": ""
+  },
+  "air_wind": {
+   "match": "exact",
+   "n": 167,
+   "ref": "wind",
+   "why": ""
+  },
+  "cardboard_break": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (cardboard_break: 0 clips)"
+  },
+  "cardboard_drop": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (cardboard_drop: 0 clips)"
+  },
+  "cardboard_hit": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (cardboard_hit: 0 clips)"
+  },
+  "cardboard_roll": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (cardboard_roll: 0 clips)"
+  },
+  "cardboard_scrape": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (cardboard_scrape: 0 clips)"
+  },
+  "ceramic_break": {
+   "match": "exact",
+   "n": 69,
+   "ref": "ceramic_break",
+   "why": ""
+  },
+  "ceramic_drop": {
+   "match": "exact",
+   "n": 40,
+   "ref": "ceramic_drop",
+   "why": ""
+  },
+  "ceramic_hit": {
+   "match": "exact",
+   "n": 93,
+   "ref": "ceramic_hit",
+   "why": ""
+  },
+  "ceramic_roll": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (ceramic_roll: 0 clips)"
+  },
+  "ceramic_scrape": {
+   "match": "exact",
+   "n": 25,
+   "ref": "ceramic_scrape",
+   "why": ""
+  },
+  "glass_break": {
+   "match": "exact",
+   "n": 256,
+   "ref": "glass_break",
+   "why": ""
+  },
+  "glass_drop": {
+   "match": "exact",
+   "n": 110,
+   "ref": "glass_drop",
+   "why": ""
+  },
+  "glass_hit": {
+   "match": "exact",
+   "n": 153,
+   "ref": "glass_hit",
+   "why": ""
+  },
+  "glass_roll": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (glass_roll: 0 clips)"
+  },
+  "glass_scrape": {
+   "match": "exact",
+   "n": 32,
+   "ref": "glass_scrape",
+   "why": ""
+  },
+  "granular_crumple": {
+   "match": "exact",
+   "n": 200,
+   "ref": "crumple",
+   "why": ""
+  },
+  "granular_fire_crackle": {
+   "match": "exact",
+   "n": 330,
+   "ref": "fire",
+   "why": ""
+  },
+  "granular_gravel": {
+   "match": "exact",
+   "n": 46,
+   "ref": "gravel",
+   "why": ""
+  },
+  "granular_hail": {
+   "match": "exact",
+   "n": 12,
+   "ref": "hail",
+   "why": ""
+  },
+  "granular_rain": {
+   "match": "exact",
+   "n": 210,
+   "ref": "rain",
+   "why": ""
+  },
+  "granular_sand": {
+   "match": "exact",
+   "n": 36,
+   "ref": "sand",
+   "why": ""
+  },
+  "granular_tear": {
+   "match": "exact",
+   "n": 175,
+   "ref": "tear",
+   "why": ""
+  },
+  "liquid_bubbles": {
+   "match": "exact",
+   "n": 167,
+   "ref": "bubbles",
+   "why": ""
+  },
+  "liquid_drip": {
+   "match": "exact",
+   "n": 167,
+   "ref": "drip",
+   "why": ""
+  },
+  "liquid_fill": {
+   "match": "exact",
+   "n": 112,
+   "ref": "fill",
+   "why": ""
+  },
+  "liquid_pour": {
+   "match": "exact",
+   "n": 177,
+   "ref": "pour",
+   "why": ""
+  },
+  "liquid_splash": {
+   "match": "exact",
+   "n": 168,
+   "ref": "splash",
+   "why": ""
+  },
+  "liquid_stream": {
+   "match": "exact",
+   "n": 126,
+   "ref": "stream",
+   "why": ""
+  },
+  "liquid_trickle": {
+   "match": "exact",
+   "n": 123,
+   "ref": "trickle",
+   "why": ""
+  },
+  "metal_break": {
+   "match": "exact",
+   "n": 135,
+   "ref": "metal_break",
+   "why": ""
+  },
+  "metal_drop": {
+   "match": "exact",
+   "n": 91,
+   "ref": "metal_drop",
+   "why": ""
+  },
+  "metal_hit": {
+   "match": "exact",
+   "n": 355,
+   "ref": "metal_hit",
+   "why": ""
+  },
+  "metal_roll": {
+   "match": "exact",
+   "n": 13,
+   "ref": "metal_roll",
+   "why": ""
+  },
+  "metal_scrape": {
+   "match": "exact",
+   "n": 99,
+   "ref": "metal_scrape",
+   "why": ""
+  },
+  "paper_break": {
+   "match": "exact",
+   "n": 39,
+   "ref": "paper_break",
+   "why": ""
+  },
+  "paper_drop": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (paper_drop: 0 clips)"
+  },
+  "paper_hit": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (paper_hit: 0 clips)"
+  },
+  "paper_roll": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (paper_roll: 0 clips)"
+  },
+  "paper_scrape": {
+   "match": "exact",
+   "n": 39,
+   "ref": "paper_scrape",
+   "why": ""
+  },
+  "plastic_break": {
+   "match": "exact",
+   "n": 118,
+   "ref": "plastic_break",
+   "why": ""
+  },
+  "plastic_drop": {
+   "match": "exact",
+   "n": 30,
+   "ref": "plastic_drop",
+   "why": ""
+  },
+  "plastic_hit": {
+   "match": "exact",
+   "n": 119,
+   "ref": "plastic_hit",
+   "why": ""
+  },
+  "plastic_roll": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (plastic_roll: 0 clips)"
+  },
+  "plastic_scrape": {
+   "match": "exact",
+   "n": 14,
+   "ref": "plastic_scrape",
+   "why": ""
+  },
+  "rotary_drill": {
+   "match": "exact",
+   "n": 116,
+   "ref": "drill",
+   "why": ""
+  },
+  "rotary_engine_idle": {
+   "match": "exact",
+   "n": 115,
+   "ref": "engine_idle",
+   "why": ""
+  },
+  "rotary_engine_rev": {
+   "match": "exact",
+   "n": 119,
+   "ref": "engine_rev",
+   "why": ""
+  },
+  "rotary_fan": {
+   "match": "exact",
+   "n": 94,
+   "ref": "fan",
+   "why": ""
+  },
+  "rotary_motor": {
+   "match": "exact",
+   "n": 110,
+   "ref": "motor",
+   "why": ""
+  },
+  "rotary_vacuum": {
+   "match": "exact",
+   "n": 103,
+   "ref": "vacuum",
+   "why": ""
+  },
+  "solid_crack": {
+   "match": "exact",
+   "n": 124,
+   "ref": "crack",
+   "why": ""
+  },
+  "solid_crushing": {
+   "match": "exact",
+   "n": 156,
+   "ref": "crushing",
+   "why": ""
+  },
+  "solid_glass_clink": {
+   "match": "exact",
+   "n": 231,
+   "ref": "glass_clink",
+   "why": ""
+  },
+  "solid_glass_shatter": {
+   "match": "exact",
+   "n": 257,
+   "ref": "glass_shatter",
+   "why": ""
+  },
+  "solid_knock": {
+   "match": "exact",
+   "n": 157,
+   "ref": "knock",
+   "why": ""
+  },
+  "solid_rattle": {
+   "match": "exact",
+   "n": 127,
+   "ref": "rattle",
+   "why": ""
+  },
+  "solid_slam": {
+   "match": "exact",
+   "n": 124,
+   "ref": "slam",
+   "why": ""
+  },
+  "solid_squeak": {
+   "match": "exact",
+   "n": 183,
+   "ref": "squeak",
+   "why": ""
+  },
+  "solid_tap": {
+   "match": "exact",
+   "n": 135,
+   "ref": "tap",
+   "why": ""
+  },
+  "solid_thump": {
+   "match": "exact",
+   "n": 195,
+   "ref": "thump",
+   "why": ""
+  },
+  "stone_break": {
+   "match": "exact",
+   "n": 45,
+   "ref": "stone_break",
+   "why": ""
+  },
+  "stone_drop": {
+   "match": "exact",
+   "n": 52,
+   "ref": "stone_drop",
+   "why": ""
+  },
+  "stone_hit": {
+   "match": "exact",
+   "n": 41,
+   "ref": "stone_hit",
+   "why": ""
+  },
+  "stone_roll": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (stone_roll: 0 clips)"
+  },
+  "stone_scrape": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (stone_scrape: 0 clips)"
+  },
+  "wood_break": {
+   "match": "exact",
+   "n": 102,
+   "ref": "wood_break",
+   "why": ""
+  },
+  "wood_drop": {
+   "match": "exact",
+   "n": 60,
+   "ref": "wood_drop",
+   "why": ""
+  },
+  "wood_hit": {
+   "match": "exact",
+   "n": 165,
+   "ref": "wood_hit",
+   "why": ""
+  },
+  "wood_roll": {
+   "match": "exact",
+   "n": 13,
+   "ref": "wood_roll",
+   "why": ""
+  },
+  "wood_scrape": {
+   "match": "exact",
+   "n": 21,
+   "ref": "wood_scrape",
+   "why": ""
+  }
+ },
+ "kinds": {
+  "airplane": "bed",
+  "alarm_clock": "bed",
+  "applause": "bed",
+  "bathtub": "bed",
+  "bell": "impact",
+  "bicycle_bell": "impact",
+  "body_fall": "event",
+  "boiling": "bed",
+  "bow_arrow": "event",
+  "branch_snap": "event",
+  "bubbles": "bed",
+  "camera": "event",
+  "can_opening": "event",
+  "car_door": "event",
+  "car_horn": "event",
+  "car_pass": "event",
+  "ceramic_break": "event",
+  "ceramic_drop": "event",
+  "ceramic_hit": "impact",
+  "ceramic_scrape": "event",
+  "chainsaw": "bed",
+  "chopping": "impact",
+  "church_bell": "bed",
+  "clock_tick": "bed",
+  "coin_drop": "event",
+  "coins_jingle": "bed",
+  "cork_pop": "event",
+  "crack": "event",
+  "crackle": "bed",
+  "creak": "event",
+  "crickets": "bed",
+  "crumple": "event",
+  "crushing": "event",
+  "cupboard": "event",
+  "cutlery": "bed",
+  "dishes": "event",
+  "doorbell": "event",
+  "drawer": "event",
+  "drill": "event",
+  "drip": "bed",
+  "engine": "bed",
+  "engine_idle": "bed",
+  "engine_rev": "event",
+  "explosion": "event",
+  "fan": "bed",
+  "fill": "event",
+  "fire": "bed",
+  "fireworks": "bed",
+  "fizz": "event",
+  "footsteps": "bed",
+  "footsteps_gravel": "bed",
+  "footsteps_leaves": "bed",
+  "footsteps_metal": "bed",
+  "footsteps_snow": "bed",
+  "footsteps_water": "bed",
+  "footsteps_wood": "bed",
+  "frying": "bed",
+  "glass_break": "event",
+  "glass_clink": "impact",
+  "glass_drop": "event",
+  "glass_hit": "impact",
+  "glass_scrape": "event",
+  "glass_shatter": "event",
+  "gravel": "bed",
+  "gun_reload": "event",
+  "gunshot": "event",
+  "hail": "bed",
+  "hammer": "impact",
+  "helicopter": "bed",
+  "hiss": "bed",
+  "hooves": "bed",
+  "insects": "bed",
+  "keyboard": "bed",
+  "keys_jangle": "bed",
+  "knock": "impact",
+  "lawn_mower": "bed",
+  "light_switch": "impact",
+  "lighter": "event",
+  "match_strike": "event",
+  "metal_break": "event",
+  "metal_drop": "event",
+  "metal_hit": "impact",
+  "metal_roll": "bed",
+  "metal_scrape": "event",
+  "microwave": "event",
+  "microwave_beep": "event",
+  "motor": "bed",
+  "mouse_click": "impact",
+  "packing_tape": "event",
+  "paper_break": "event",
+  "paper_crumple": "event",
+  "paper_scrape": "event",
+  "paper_tear": "event",
+  "phone_ring": "bed",
+  "phone_vibrate": "bed",
+  "plastic_break": "event",
+  "plastic_drop": "event",
+  "plastic_hit": "impact",
+  "plastic_rustle": "event",
+  "plastic_scrape": "event",
+  "pour": "event",
+  "power_tool": "event",
+  "printer": "bed",
+  "punch": "impact",
+  "rain": "bed",
+  "rain_on_surface": "bed",
+  "rain_on_window": "bed",
+  "ratchet": "event",
+  "rattle": "bed",
+  "rock_fall": "event",
+  "sand": "bed",
+  "sawing": "bed",
+  "scissors": "event",
+  "shower": "bed",
+  "siren": "bed",
+  "skateboard": "bed",
+  "slam": "event",
+  "sliding_door": "event",
+  "splash": "event",
+  "spray": "event",
+  "squeak": "event",
+  "steam": "bed",
+  "stone_break": "event",
+  "stone_drop": "event",
+  "stone_hit": "impact",
+  "stream": "bed",
+  "sword_clash": "impact",
+  "sword_draw": "event",
+  "tap": "impact",
+  "tap_running": "bed",
+  "tear": "event",
+  "thump": "impact",
+  "thunder": "event",
+  "toilet_flush": "event",
+  "toothbrush": "bed",
+  "traffic": "bed",
+  "train": "bed",
+  "trickle": "bed",
+  "vacuum": "bed",
+  "velcro": "event",
+  "washing_machine": "bed",
+  "waves": "bed",
+  "whoosh": "event",
+  "wind": "bed",
+  "wood_break": "event",
+  "wood_drop": "event",
+  "wood_hit": "impact",
+  "wood_roll": "bed",
+  "wood_scrape": "event",
+  "zipper": "event"
+ },
+ "min_clips": 12,
+ "roles": {
+  "airplane": {
+   "match": "exact",
+   "n": 126,
+   "ref": "airplane",
+   "why": ""
+  },
+  "applause": {
+   "match": "exact",
+   "n": 171,
+   "ref": "applause",
+   "why": ""
+  },
+  "arrow_hit": {
+   "match": "near",
+   "n": 29,
+   "ref": "bow_arrow",
+   "why": ""
+  },
+  "basketball_bounce": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (ball_bounce: 0 clips)"
+  },
+  "bath_filling": {
+   "match": "exact",
+   "n": 132,
+   "ref": "bathtub",
+   "why": ""
+  },
+  "bed_creak": {
+   "match": "near",
+   "n": 183,
+   "ref": "squeak",
+   "why": ""
+  },
+  "bell": {
+   "match": "near",
+   "n": 129,
+   "ref": "bell",
+   "why": ""
+  },
+  "bicycle_bell": {
+   "match": "exact",
+   "n": 107,
+   "ref": "bicycle_bell",
+   "why": ""
+  },
+  "bird_chirp": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "animal call: no vocal classes in the corpus"
+  },
+  "body_fall": {
+   "match": "exact",
+   "n": 28,
+   "ref": "body_fall",
+   "why": ""
+  },
+  "boiling_water": {
+   "match": "exact",
+   "n": 93,
+   "ref": "boiling",
+   "why": ""
+  },
+  "book_close": {
+   "match": "near",
+   "n": 195,
+   "ref": "thump",
+   "why": ""
+  },
+  "bottle_open_fizz": {
+   "match": "exact",
+   "n": 83,
+   "ref": "fizz",
+   "why": ""
+  },
+  "bouncing_ball": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (ball_bounce: 0 clips)"
+  },
+  "bow_shot": {
+   "match": "near",
+   "n": 29,
+   "ref": "bow_arrow",
+   "why": ""
+  },
+  "bowling_strike": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (bowling: 0 clips)"
+  },
+  "branch_snap": {
+   "match": "exact",
+   "n": 70,
+   "ref": "branch_snap",
+   "why": ""
+  },
+  "brushing_teeth": {
+   "match": "exact",
+   "n": 88,
+   "ref": "toothbrush",
+   "why": ""
+  },
+  "cabinet_close": {
+   "match": "exact",
+   "n": 110,
+   "ref": "cupboard",
+   "why": ""
+  },
+  "camera_shutter": {
+   "match": "exact",
+   "n": 134,
+   "ref": "camera",
+   "why": ""
+  },
+  "can_opening": {
+   "match": "exact",
+   "n": 56,
+   "ref": "can_opening",
+   "why": ""
+  },
+  "car_door": {
+   "match": "exact",
+   "n": 91,
+   "ref": "car_door",
+   "why": ""
+  },
+  "car_horn": {
+   "match": "exact",
+   "n": 159,
+   "ref": "car_horn",
+   "why": ""
+  },
+  "car_pass": {
+   "match": "exact",
+   "n": 118,
+   "ref": "car_pass",
+   "why": ""
+  },
+  "chainsaw": {
+   "match": "exact",
+   "n": 68,
+   "ref": "chainsaw",
+   "why": ""
+  },
+  "chair_scrape": {
+   "match": "near",
+   "n": 21,
+   "ref": "wood_scrape",
+   "why": ""
+  },
+  "chest_open": {
+   "match": "near",
+   "n": 179,
+   "ref": "creak",
+   "why": ""
+  },
+  "chopping": {
+   "match": "exact",
+   "n": 47,
+   "ref": "chopping",
+   "why": ""
+  },
+  "church_bell": {
+   "match": "exact",
+   "n": 109,
+   "ref": "church_bell",
+   "why": ""
+  },
+  "click": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed UI sound"
+  },
+  "clock_alarm": {
+   "match": "exact",
+   "n": 103,
+   "ref": "alarm_clock",
+   "why": ""
+  },
+  "clock_tick": {
+   "match": "exact",
+   "n": 163,
+   "ref": "clock_tick",
+   "why": ""
+  },
+  "coin_drop": {
+   "match": "exact",
+   "n": 189,
+   "ref": "coin_drop",
+   "why": ""
+  },
+  "coins_jingle": {
+   "match": "exact",
+   "n": 44,
+   "ref": "coins_jingle",
+   "why": ""
+  },
+  "cork_pop": {
+   "match": "exact",
+   "n": 14,
+   "ref": "cork_pop",
+   "why": ""
+  },
+  "crickets": {
+   "match": "exact",
+   "n": 149,
+   "ref": "crickets",
+   "why": ""
+  },
+  "cup_set_down": {
+   "match": "near",
+   "n": 93,
+   "ref": "ceramic_hit",
+   "why": ""
+  },
+  "cutlery_clink": {
+   "match": "exact",
+   "n": 204,
+   "ref": "cutlery",
+   "why": ""
+  },
+  "door_open_creak": {
+   "match": "exact",
+   "n": 179,
+   "ref": "creak",
+   "why": ""
+  },
+  "door_slam": {
+   "match": "exact",
+   "n": 124,
+   "ref": "slam",
+   "why": ""
+  },
+  "doorbell": {
+   "match": "exact",
+   "n": 110,
+   "ref": "doorbell",
+   "why": ""
+  },
+  "drill": {
+   "match": "exact",
+   "n": 116,
+   "ref": "drill",
+   "why": ""
+  },
+  "dripping_tap": {
+   "match": "exact",
+   "n": 167,
+   "ref": "drip",
+   "why": ""
+  },
+  "engine": {
+   "match": "exact",
+   "n": 521,
+   "ref": "engine",
+   "why": ""
+  },
+  "explosion": {
+   "match": "exact",
+   "n": 121,
+   "ref": "explosion",
+   "why": ""
+  },
+  "fire_crackle": {
+   "match": "exact",
+   "n": 330,
+   "ref": "fire",
+   "why": ""
+  },
+  "fireworks": {
+   "match": "exact",
+   "n": 164,
+   "ref": "fireworks",
+   "why": ""
+  },
+  "footsteps": {
+   "match": "exact",
+   "n": 282,
+   "ref": "footsteps",
+   "why": ""
+  },
+  "footsteps_gravel": {
+   "match": "exact",
+   "n": 35,
+   "ref": "footsteps_gravel",
+   "why": ""
+  },
+  "footsteps_leaves": {
+   "match": "exact",
+   "n": 46,
+   "ref": "footsteps_leaves",
+   "why": ""
+  },
+  "footsteps_metal": {
+   "match": "exact",
+   "n": 18,
+   "ref": "footsteps_metal",
+   "why": ""
+  },
+  "footsteps_snow": {
+   "match": "exact",
+   "n": 33,
+   "ref": "footsteps_snow",
+   "why": ""
+  },
+  "footsteps_water": {
+   "match": "exact",
+   "n": 21,
+   "ref": "footsteps_water",
+   "why": ""
+  },
+  "footsteps_wood": {
+   "match": "exact",
+   "n": 112,
+   "ref": "footsteps_wood",
+   "why": ""
+  },
+  "frog": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "animal call: no vocal classes in the corpus"
+  },
+  "frying_sizzle": {
+   "match": "exact",
+   "n": 103,
+   "ref": "frying",
+   "why": ""
+  },
+  "glass_break": {
+   "match": "exact",
+   "n": 257,
+   "ref": "glass_shatter",
+   "why": ""
+  },
+  "glitch": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed digital artefact"
+  },
+  "gun_reload": {
+   "match": "exact",
+   "n": 15,
+   "ref": "gun_reload",
+   "why": ""
+  },
+  "gunshot": {
+   "match": "exact",
+   "n": 113,
+   "ref": "gunshot",
+   "why": ""
+  },
+  "hammer_nail": {
+   "match": "exact",
+   "n": 115,
+   "ref": "hammer",
+   "why": ""
+  },
+  "hand_saw": {
+   "match": "exact",
+   "n": 155,
+   "ref": "sawing",
+   "why": ""
+  },
+  "heartbeat": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "body sound with no open recordings in FSD50K (7 clips) or ESC-50"
+  },
+  "helicopter": {
+   "match": "exact",
+   "n": 76,
+   "ref": "helicopter",
+   "why": ""
+  },
+  "hooves": {
+   "match": "exact",
+   "n": 105,
+   "ref": "hooves",
+   "why": ""
+  },
+  "impact": {
+   "match": "near",
+   "n": 195,
+   "ref": "thump",
+   "why": ""
+  },
+  "insects_buzz": {
+   "match": "exact",
+   "n": 149,
+   "ref": "insects",
+   "why": ""
+  },
+  "keyboard_typing": {
+   "match": "exact",
+   "n": 154,
+   "ref": "keyboard",
+   "why": ""
+  },
+  "knock": {
+   "match": "exact",
+   "n": 157,
+   "ref": "knock",
+   "why": ""
+  },
+  "landing": {
+   "match": "near",
+   "n": 195,
+   "ref": "thump",
+   "why": ""
+  },
+  "lawn_mower": {
+   "match": "exact",
+   "n": 47,
+   "ref": "lawn_mower",
+   "why": ""
+  },
+  "lever_pull": {
+   "match": "near",
+   "n": 65,
+   "ref": "ratchet",
+   "why": ""
+  },
+  "light_switch": {
+   "match": "exact",
+   "n": 71,
+   "ref": "light_switch",
+   "why": ""
+  },
+  "lighter_flick": {
+   "match": "exact",
+   "n": 81,
+   "ref": "lighter",
+   "why": ""
+  },
+  "match_strike": {
+   "match": "exact",
+   "n": 109,
+   "ref": "match_strike",
+   "why": ""
+  },
+  "metal_clang": {
+   "match": "near",
+   "n": 355,
+   "ref": "metal_hit",
+   "why": ""
+  },
+  "microwave_beep": {
+   "match": "exact",
+   "n": 54,
+   "ref": "microwave_beep",
+   "why": ""
+  },
+  "mouse_click": {
+   "match": "exact",
+   "n": 57,
+   "ref": "mouse_click",
+   "why": ""
+  },
+  "noise_sweep": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed transition"
+  },
+  "owl": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "animal call: no vocal classes in the corpus"
+  },
+  "paper_rustle": {
+   "match": "near",
+   "n": 109,
+   "ref": "paper_crumple",
+   "why": ""
+  },
+  "paper_tear": {
+   "match": "exact",
+   "n": 132,
+   "ref": "paper_tear",
+   "why": ""
+  },
+  "phone_ring": {
+   "match": "exact",
+   "n": 81,
+   "ref": "phone_ring",
+   "why": ""
+  },
+  "phone_vibrate": {
+   "match": "exact",
+   "n": 59,
+   "ref": "phone_vibrate",
+   "why": ""
+  },
+  "ping_pong": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (ping_pong: 0 clips)"
+  },
+  "plastic_bag_rustle": {
+   "match": "exact",
+   "n": 105,
+   "ref": "plastic_rustle",
+   "why": ""
+  },
+  "pouring_water": {
+   "match": "exact",
+   "n": 177,
+   "ref": "pour",
+   "why": ""
+  },
+  "punch": {
+   "match": "exact",
+   "n": 146,
+   "ref": "punch",
+   "why": ""
+  },
+  "rain_on_umbrella": {
+   "match": "exact",
+   "n": 38,
+   "ref": "rain_on_surface",
+   "why": ""
+  },
+  "rain_on_window": {
+   "match": "exact",
+   "n": 31,
+   "ref": "rain_on_window",
+   "why": ""
+  },
+  "riser": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed transition"
+  },
+  "rock_fall": {
+   "match": "exact",
+   "n": 39,
+   "ref": "rock_fall",
+   "why": ""
+  },
+  "scissors_cut": {
+   "match": "exact",
+   "n": 110,
+   "ref": "scissors",
+   "why": ""
+  },
+  "shell_drop": {
+   "match": "near",
+   "n": 91,
+   "ref": "metal_drop",
+   "why": ""
+  },
+  "shower": {
+   "match": "exact",
+   "n": 113,
+   "ref": "shower",
+   "why": ""
+  },
+  "siren": {
+   "match": "exact",
+   "n": 133,
+   "ref": "siren",
+   "why": ""
+  },
+  "skateboard_roll": {
+   "match": "exact",
+   "n": 85,
+   "ref": "skateboard",
+   "why": ""
+  },
+  "sliding_door": {
+   "match": "exact",
+   "n": 114,
+   "ref": "sliding_door",
+   "why": ""
+  },
+  "splash": {
+   "match": "exact",
+   "n": 168,
+   "ref": "splash",
+   "why": ""
+  },
+  "sub_drop": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed transition"
+  },
+  "swell": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed transition"
+  },
+  "sword_clash": {
+   "match": "exact",
+   "n": 21,
+   "ref": "sword_clash",
+   "why": ""
+  },
+  "sword_draw": {
+   "match": "exact",
+   "n": 12,
+   "ref": "sword_draw",
+   "why": ""
+  },
+  "tap_running": {
+   "match": "exact",
+   "n": 184,
+   "ref": "tap_running",
+   "why": ""
+  },
+  "tape_pull": {
+   "match": "exact",
+   "n": 102,
+   "ref": "packing_tape",
+   "why": ""
+  },
+  "tennis_hit": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (tennis: 0 clips)"
+  },
+  "thunder": {
+   "match": "exact",
+   "n": 156,
+   "ref": "thunder",
+   "why": ""
+  },
+  "toilet_flush": {
+   "match": "exact",
+   "n": 164,
+   "ref": "toilet_flush",
+   "why": ""
+  },
+  "traffic_light_beep": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (crossing_beep: 0 clips)"
+  },
+  "train": {
+   "match": "exact",
+   "n": 154,
+   "ref": "train",
+   "why": ""
+  },
+  "ui_pop": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed UI sound"
+  },
+  "vacuum_cleaner": {
+   "match": "exact",
+   "n": 103,
+   "ref": "vacuum",
+   "why": ""
+  },
+  "velcro_rip": {
+   "match": "exact",
+   "n": 44,
+   "ref": "velcro",
+   "why": ""
+  },
+  "washing_machine": {
+   "match": "exact",
+   "n": 125,
+   "ref": "washing_machine",
+   "why": ""
+  },
+  "water_drop": {
+   "match": "exact",
+   "n": 167,
+   "ref": "drip",
+   "why": ""
+  },
+  "wave_crash": {
+   "match": "exact",
+   "n": 159,
+   "ref": "waves",
+   "why": ""
+  },
+  "whistle_blow": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "too few open recordings (whistle_sport: 0 clips)"
+  },
+  "whoosh": {
+   "match": "near",
+   "n": 148,
+   "ref": "whoosh",
+   "why": ""
+  },
+  "wind_gust": {
+   "match": "exact",
+   "n": 167,
+   "ref": "wind",
+   "why": ""
+  },
+  "wood_creak": {
+   "match": "exact",
+   "n": 179,
+   "ref": "creak",
+   "why": ""
+  }
+ },
+ "sources": {
+  "airplane": {
+   "esc50": 40,
+   "fsd50k": 86
+  },
+  "alarm_clock": {
+   "esc50": 40,
+   "fsd50k": 63
+  },
+  "applause": {
+   "esc50": 40,
+   "fsd50k": 131
+  },
+  "bathtub": {
+   "esc50": 0,
+   "fsd50k": 132
+  },
+  "bell": {
+   "esc50": 0,
+   "fsd50k": 129
+  },
+  "bicycle_bell": {
+   "esc50": 0,
+   "fsd50k": 107
+  },
+  "body_fall": {
+   "esc50": 0,
+   "fsd50k": 28
+  },
+  "boiling": {
+   "esc50": 0,
+   "fsd50k": 93
+  },
+  "bow_arrow": {
+   "esc50": 0,
+   "fsd50k": 29
+  },
+  "branch_snap": {
+   "esc50": 0,
+   "fsd50k": 70
+  },
+  "bubbles": {
+   "esc50": 0,
+   "fsd50k": 167
+  },
+  "camera": {
+   "esc50": 0,
+   "fsd50k": 134
+  },
+  "can_opening": {
+   "esc50": 40,
+   "fsd50k": 16
+  },
+  "car_door": {
+   "esc50": 0,
+   "fsd50k": 91
+  },
+  "car_horn": {
+   "esc50": 40,
+   "fsd50k": 119
+  },
+  "car_pass": {
+   "esc50": 0,
+   "fsd50k": 118
+  },
+  "ceramic_break": {
+   "esc50": 0,
+   "fsd50k": 69
+  },
+  "ceramic_drop": {
+   "esc50": 0,
+   "fsd50k": 40
+  },
+  "ceramic_hit": {
+   "esc50": 0,
+   "fsd50k": 93
+  },
+  "ceramic_scrape": {
+   "esc50": 0,
+   "fsd50k": 25
+  },
+  "chainsaw": {
+   "esc50": 40,
+   "fsd50k": 28
+  },
+  "chopping": {
+   "esc50": 0,
+   "fsd50k": 47
+  },
+  "church_bell": {
+   "esc50": 40,
+   "fsd50k": 69
+  },
+  "clock_tick": {
+   "esc50": 40,
+   "fsd50k": 123
+  },
+  "coin_drop": {
+   "esc50": 0,
+   "fsd50k": 189
+  },
+  "coins_jingle": {
+   "esc50": 0,
+   "fsd50k": 44
+  },
+  "cork_pop": {
+   "esc50": 0,
+   "fsd50k": 14
+  },
+  "crack": {
+   "esc50": 0,
+   "fsd50k": 124
+  },
+  "crackle": {
+   "esc50": 0,
+   "fsd50k": 160
+  },
+  "creak": {
+   "esc50": 40,
+   "fsd50k": 139
+  },
+  "crickets": {
+   "esc50": 40,
+   "fsd50k": 109
+  },
+  "crumple": {
+   "esc50": 0,
+   "fsd50k": 200
+  },
+  "crushing": {
+   "esc50": 0,
+   "fsd50k": 156
+  },
+  "cupboard": {
+   "esc50": 0,
+   "fsd50k": 110
+  },
+  "cutlery": {
+   "esc50": 0,
+   "fsd50k": 204
+  },
+  "dishes": {
+   "esc50": 0,
+   "fsd50k": 194
+  },
+  "doorbell": {
+   "esc50": 0,
+   "fsd50k": 110
+  },
+  "drawer": {
+   "esc50": 0,
+   "fsd50k": 112
+  },
+  "drill": {
+   "esc50": 0,
+   "fsd50k": 116
+  },
+  "drip": {
+   "esc50": 40,
+   "fsd50k": 127
+  },
+  "engine": {
+   "esc50": 40,
+   "fsd50k": 481
+  },
+  "engine_idle": {
+   "esc50": 0,
+   "fsd50k": 115
+  },
+  "engine_rev": {
+   "esc50": 0,
+   "fsd50k": 119
+  },
+  "explosion": {
+   "esc50": 0,
+   "fsd50k": 121
+  },
+  "fan": {
+   "esc50": 0,
+   "fsd50k": 94
+  },
+  "fill": {
+   "esc50": 0,
+   "fsd50k": 112
+  },
+  "fire": {
+   "esc50": 40,
+   "fsd50k": 290
+  },
+  "fireworks": {
+   "esc50": 40,
+   "fsd50k": 124
+  },
+  "fizz": {
+   "esc50": 0,
+   "fsd50k": 83
+  },
+  "footsteps": {
+   "esc50": 40,
+   "fsd50k": 242
+  },
+  "footsteps_gravel": {
+   "esc50": 0,
+   "fsd50k": 35
+  },
+  "footsteps_leaves": {
+   "esc50": 0,
+   "fsd50k": 46
+  },
+  "footsteps_metal": {
+   "esc50": 0,
+   "fsd50k": 18
+  },
+  "footsteps_snow": {
+   "esc50": 0,
+   "fsd50k": 33
+  },
+  "footsteps_water": {
+   "esc50": 0,
+   "fsd50k": 21
+  },
+  "footsteps_wood": {
+   "esc50": 0,
+   "fsd50k": 112
+  },
+  "frying": {
+   "esc50": 0,
+   "fsd50k": 103
+  },
+  "glass_break": {
+   "esc50": 0,
+   "fsd50k": 256
+  },
+  "glass_clink": {
+   "esc50": 0,
+   "fsd50k": 231
+  },
+  "glass_drop": {
+   "esc50": 0,
+   "fsd50k": 110
+  },
+  "glass_hit": {
+   "esc50": 0,
+   "fsd50k": 153
+  },
+  "glass_scrape": {
+   "esc50": 0,
+   "fsd50k": 32
+  },
+  "glass_shatter": {
+   "esc50": 40,
+   "fsd50k": 217
+  },
+  "gravel": {
+   "esc50": 0,
+   "fsd50k": 46
+  },
+  "gun_reload": {
+   "esc50": 0,
+   "fsd50k": 15
+  },
+  "gunshot": {
+   "esc50": 0,
+   "fsd50k": 113
+  },
+  "hail": {
+   "esc50": 0,
+   "fsd50k": 12
+  },
+  "hammer": {
+   "esc50": 0,
+   "fsd50k": 115
+  },
+  "helicopter": {
+   "esc50": 40,
+   "fsd50k": 36
+  },
+  "hiss": {
+   "esc50": 0,
+   "fsd50k": 141
+  },
+  "hooves": {
+   "esc50": 0,
+   "fsd50k": 105
+  },
+  "insects": {
+   "esc50": 40,
+   "fsd50k": 109
+  },
+  "keyboard": {
+   "esc50": 40,
+   "fsd50k": 114
+  },
+  "keys_jangle": {
+   "esc50": 0,
+   "fsd50k": 118
+  },
+  "knock": {
+   "esc50": 40,
+   "fsd50k": 117
+  },
+  "lawn_mower": {
+   "esc50": 0,
+   "fsd50k": 47
+  },
+  "light_switch": {
+   "esc50": 0,
+   "fsd50k": 71
+  },
+  "lighter": {
+   "esc50": 0,
+   "fsd50k": 81
+  },
+  "match_strike": {
+   "esc50": 0,
+   "fsd50k": 109
+  },
+  "metal_break": {
+   "esc50": 0,
+   "fsd50k": 135
+  },
+  "metal_drop": {
+   "esc50": 0,
+   "fsd50k": 91
+  },
+  "metal_hit": {
+   "esc50": 0,
+   "fsd50k": 355
+  },
+  "metal_roll": {
+   "esc50": 0,
+   "fsd50k": 13
+  },
+  "metal_scrape": {
+   "esc50": 0,
+   "fsd50k": 99
+  },
+  "microwave": {
+   "esc50": 0,
+   "fsd50k": 130
+  },
+  "microwave_beep": {
+   "esc50": 0,
+   "fsd50k": 54
+  },
+  "motor": {
+   "esc50": 0,
+   "fsd50k": 110
+  },
+  "mouse_click": {
+   "esc50": 40,
+   "fsd50k": 17
+  },
+  "packing_tape": {
+   "esc50": 0,
+   "fsd50k": 102
+  },
+  "paper_break": {
+   "esc50": 0,
+   "fsd50k": 39
+  },
+  "paper_crumple": {
+   "esc50": 0,
+   "fsd50k": 109
+  },
+  "paper_scrape": {
+   "esc50": 0,
+   "fsd50k": 39
+  },
+  "paper_tear": {
+   "esc50": 0,
+   "fsd50k": 132
+  },
+  "phone_ring": {
+   "esc50": 0,
+   "fsd50k": 81
+  },
+  "phone_vibrate": {
+   "esc50": 0,
+   "fsd50k": 59
+  },
+  "plastic_break": {
+   "esc50": 0,
+   "fsd50k": 118
+  },
+  "plastic_drop": {
+   "esc50": 0,
+   "fsd50k": 30
+  },
+  "plastic_hit": {
+   "esc50": 0,
+   "fsd50k": 119
+  },
+  "plastic_rustle": {
+   "esc50": 0,
+   "fsd50k": 105
+  },
+  "plastic_scrape": {
+   "esc50": 0,
+   "fsd50k": 14
+  },
+  "pour": {
+   "esc50": 40,
+   "fsd50k": 137
+  },
+  "power_tool": {
+   "esc50": 0,
+   "fsd50k": 119
+  },
+  "printer": {
+   "esc50": 0,
+   "fsd50k": 117
+  },
+  "punch": {
+   "esc50": 0,
+   "fsd50k": 146
+  },
+  "rain": {
+   "esc50": 40,
+   "fsd50k": 170
+  },
+  "rain_on_surface": {
+   "esc50": 0,
+   "fsd50k": 38
+  },
+  "rain_on_window": {
+   "esc50": 0,
+   "fsd50k": 31
+  },
+  "ratchet": {
+   "esc50": 0,
+   "fsd50k": 65
+  },
+  "rattle": {
+   "esc50": 0,
+   "fsd50k": 127
+  },
+  "rock_fall": {
+   "esc50": 0,
+   "fsd50k": 39
+  },
+  "sand": {
+   "esc50": 0,
+   "fsd50k": 36
+  },
+  "sawing": {
+   "esc50": 40,
+   "fsd50k": 115
+  },
+  "scissors": {
+   "esc50": 0,
+   "fsd50k": 110
+  },
+  "shower": {
+   "esc50": 0,
+   "fsd50k": 113
+  },
+  "siren": {
+   "esc50": 40,
+   "fsd50k": 93
+  },
+  "skateboard": {
+   "esc50": 0,
+   "fsd50k": 85
+  },
+  "slam": {
+   "esc50": 0,
+   "fsd50k": 124
+  },
+  "sliding_door": {
+   "esc50": 0,
+   "fsd50k": 114
+  },
+  "splash": {
+   "esc50": 0,
+   "fsd50k": 168
+  },
+  "spray": {
+   "esc50": 0,
+   "fsd50k": 30
+  },
+  "squeak": {
+   "esc50": 0,
+   "fsd50k": 183
+  },
+  "steam": {
+   "esc50": 0,
+   "fsd50k": 105
+  },
+  "stone_break": {
+   "esc50": 0,
+   "fsd50k": 45
+  },
+  "stone_drop": {
+   "esc50": 0,
+   "fsd50k": 52
+  },
+  "stone_hit": {
+   "esc50": 0,
+   "fsd50k": 41
+  },
+  "stream": {
+   "esc50": 0,
+   "fsd50k": 126
+  },
+  "sword_clash": {
+   "esc50": 0,
+   "fsd50k": 21
+  },
+  "sword_draw": {
+   "esc50": 0,
+   "fsd50k": 12
+  },
+  "tap": {
+   "esc50": 0,
+   "fsd50k": 135
+  },
+  "tap_running": {
+   "esc50": 0,
+   "fsd50k": 184
+  },
+  "tear": {
+   "esc50": 0,
+   "fsd50k": 175
+  },
+  "thump": {
+   "esc50": 0,
+   "fsd50k": 195
+  },
+  "thunder": {
+   "esc50": 40,
+   "fsd50k": 116
+  },
+  "toilet_flush": {
+   "esc50": 40,
+   "fsd50k": 124
+  },
+  "toothbrush": {
+   "esc50": 40,
+   "fsd50k": 48
+  },
+  "traffic": {
+   "esc50": 0,
+   "fsd50k": 115
+  },
+  "train": {
+   "esc50": 40,
+   "fsd50k": 114
+  },
+  "trickle": {
+   "esc50": 0,
+   "fsd50k": 123
+  },
+  "vacuum": {
+   "esc50": 40,
+   "fsd50k": 63
+  },
+  "velcro": {
+   "esc50": 0,
+   "fsd50k": 44
+  },
+  "washing_machine": {
+   "esc50": 40,
+   "fsd50k": 85
+  },
+  "waves": {
+   "esc50": 40,
+   "fsd50k": 119
+  },
+  "whoosh": {
+   "esc50": 0,
+   "fsd50k": 148
+  },
+  "wind": {
+   "esc50": 40,
+   "fsd50k": 127
+  },
+  "wood_break": {
+   "esc50": 0,
+   "fsd50k": 102
+  },
+  "wood_drop": {
+   "esc50": 0,
+   "fsd50k": 60
+  },
+  "wood_hit": {
+   "esc50": 0,
+   "fsd50k": 165
+  },
+  "wood_roll": {
+   "esc50": 0,
+   "fsd50k": 13
+  },
+  "wood_scrape": {
+   "esc50": 0,
+   "fsd50k": 21
+  },
+  "zipper": {
+   "esc50": 0,
+   "fsd50k": 109
+  }
+ },
+ "textures": {
+  "city_hum": {
+   "match": "near",
+   "n": 115,
+   "ref": "traffic",
+   "why": ""
+  },
+  "drone": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed tone"
+  },
+  "fire": {
+   "match": "exact",
+   "n": 330,
+   "ref": "fire",
+   "why": ""
+  },
+  "forest": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "birdsong-dominated: vocal classes are excluded"
+  },
+  "night": {
+   "match": "near",
+   "n": 149,
+   "ref": "crickets",
+   "why": ""
+  },
+  "ocean": {
+   "match": "exact",
+   "n": 159,
+   "ref": "waves",
+   "why": ""
+  },
+  "rain": {
+   "match": "exact",
+   "n": 210,
+   "ref": "rain",
+   "why": ""
+  },
+  "room_cold": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "room tone: no labelled open recordings"
+  },
+  "sci_fi": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed"
+  },
+  "stream": {
+   "match": "exact",
+   "n": 126,
+   "ref": "stream",
+   "why": ""
+  },
+  "traffic": {
+   "match": "exact",
+   "n": 115,
+   "ref": "traffic",
+   "why": ""
+  },
+  "vinyl": {
+   "match": "none",
+   "n": 0,
+   "ref": null,
+   "why": "designed medium noise"
+  },
+  "wind": {
+   "match": "exact",
+   "n": 167,
+   "ref": "wind",
+   "why": ""
+  }
+ }
+}
