@@ -67,6 +67,9 @@ TONAL_ROLES = frozenset(
         "lawn_mower",
         "traffic_light_beep",
         "coins_jingle",
+        "door_open_creak",
+        "chair_scrape",
+        "bed_creak",
     }
 )
 
@@ -193,6 +196,10 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
     "match_strike": (2.0, None, ["Fire", "Crackle", "Tearing"], "a match being struck and lit"),
     "lighter_flick": (2.0, None, ["Clicking", "Fire", "Hiss"], "a cigarette lighter being flicked and lit"),
     "coins_jingle": (2.0, None, ["Coin (dropping)", "Chink, clink", "Jingle, tinkle"], "coins jingling in a hand"),
+    "door_open_creak": (3.0, "door_wood_creaks", ["Creak", "Door", "Squeak"], "a creaky door opening"),
+    "chair_scrape": (1.5, None, ["Scrape", "Squeak"], "a chair scraping on the floor"),
+    "sliding_door": (2.5, None, ["Sliding door", "Door"], "a sliding door rolling open"),
+    "bed_creak": (2.0, None, ["Squeak", "Creak"], "squeaky bed springs"),
 }
 
 

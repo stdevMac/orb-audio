@@ -651,6 +651,28 @@ HOME.update({"helicopter": "city_hum", "airplane": "wind", "train": "city_hum", 
              "hand_saw": "room_cold", "insects_buzz": "forest"})
 ROLE_MOOD.update({"helicopter": "tense", "airplane": "neutral", "chainsaw": "intense", "insects_buzz": "calm"})
 
+# Furniture (v2 wave, render/kit_furniture.py): doors, chairs and beds.
+# One block so the other kits' blocks merge cleanly.
+_FURNITURE_PHRASES = {
+    "door_open_creak": ["door creaking open", "creaky door opening", "squeaky door", "squeaky hinges",
+                        "creaking hinges", "door hinge creak", "squeaking door hinge", "old door opening",
+                        "haunted house door", "rusty hinges", "a door creaks slowly open",
+                        "someone opens a creaky door", "the old door squeals on its hinges"],
+    "chair_scrape": ["chair scraping", "chair scrape", "scraping chair", "chair dragged across the floor",
+                     "dragging a chair", "chair legs scraping", "pushing a chair back", "chair squeak on the floor",
+                     "someone pushes back a chair", "a chair scrapes on the floor", "he drags a chair over"],
+    "sliding_door": ["sliding door|sliding doors", "patio door sliding", "sliding glass door", "barn door sliding",
+                     "wardrobe sliding door", "closet sliding door", "door rolling on its track",
+                     "someone slides the patio door open", "the sliding door rolls shut"],
+    "bed_creak": ["bed creaking", "creaky bed", "squeaky bed", "bed springs", "squeaking bed springs",
+                  "old mattress springs", "bouncing on a bed", "rolling over in bed", "box spring squeak",
+                  "someone sits on a creaky bed", "the bed springs squeak", "a kid bounces on the bed"],
+}
+ROLE_PHRASES.update(_FURNITURE_PHRASES)
+HOLD.update({"door_open_creak": 1.8, "chair_scrape": 0.8, "sliding_door": 1.5, "bed_creak": 1.2})
+HOME.update({r: "room_cold" for r in _FURNITURE_PHRASES})
+ROLE_MOOD.update({"door_open_creak": "eerie", "bed_creak": "playful"})
+
 # -- the intent and the composer -------------------------------------------------
 
 
@@ -801,6 +823,9 @@ _AFFINITY["city_hum"] = _AFFINITY["city_hum"] + ["helicopter", "airplane", "trai
 _AFFINITY["forest"] = _AFFINITY["forest"] + ["chainsaw", "insects_buzz", "airplane"]
 _AFFINITY["wind"] = _AFFINITY["wind"] + ["airplane", "helicopter"]
 _AFFINITY["room_cold"] = _AFFINITY["room_cold"] + ["hand_saw", "insects_buzz"]
+_AFFINITY["room_cold"] = _AFFINITY["room_cold"] + ["door_open_creak", "chair_scrape", "sliding_door", "bed_creak"]
+_AFFINITY["drone"] = _AFFINITY["drone"] + ["door_open_creak"]
+_AFFINITY["rain"] = _AFFINITY["rain"] + ["sliding_door"]
 # The surfaces kit: footsteps on named ground, branches, rocks, a crackling fire.
 for _tex, _rs in {"forest": ["footsteps_leaves", "footsteps_gravel", "branch_snap"],
                   "night": ["fire_crackle", "branch_snap", "footsteps_leaves"],
