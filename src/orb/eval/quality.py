@@ -24,8 +24,9 @@ The metrics:
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import lfilter, resample_poly, stft
+from scipy.signal import stft
 
+from ..render import master as _meter
 from ..score import EVENT_ROLES
 
 # The event is always placed at this time (seconds) in :func:`render_role`,
@@ -438,29 +439,9 @@ def bandwidth(x: np.ndarray, sr: int) -> dict[str, float]:
 
 def _k_weighting(x: np.ndarray, sr: int) -> np.ndarray:
     """BS.1770-4 K-weighting: a +4 dB high shelf at 1681.97 Hz, then an RLB
-    high-pass at 38.14 Hz. Coefficients from the ITU-R BS.1770-4 spec."""
-    # pre-filter: high shelf, +4 dB
-    f0, G, Q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
-    K = np.tan(np.pi * f0 / sr)
-    Vh = 10.0 ** (G / 20.0)
-    Vb = Vh**0.4996667741545416
-    a0 = 1.0 + K / Q + K * K
-    b0 = (Vh + Vb * K / Q + K * K) / a0
-    b1 = 2.0 * (K * K - Vh) / a0
-    b2 = (Vh - Vb * K / Q + K * K) / a0
-    a1 = 2.0 * (K * K - 1.0) / a0
-    a2 = (1.0 - K / Q + K * K) / a0
-    y = lfilter([b0, b1, b2], [1.0, a1, a2], x)
-    # high-pass (RLB)
-    f0, Q = 38.13547087602444, 0.5003270373238773
-    K = np.tan(np.pi * f0 / sr)
-    a0 = 1.0 + K / Q + K * K
-    b0 = 1.0 / a0
-    b1 = -2.0 / a0
-    b2 = 1.0 / a0
-    a1 = 2.0 * (K * K - 1.0) / a0
-    a2 = (1.0 - K / Q + K * K) / a0
-    return lfilter([b0, b1, b2], [1.0, a1, a2], y)
+    high-pass at 38.14 Hz. The one implementation lives in the renderer
+    (:mod:`orb.render.master`), which delivers to these numbers."""
+    return _meter.k_weighting(x, sr)
 
 
 def _integrated_lufs(x: np.ndarray, sr: int) -> float:
@@ -468,44 +449,19 @@ def _integrated_lufs(x: np.ndarray, sr: int) -> float:
 
     ``x`` is mono (1D) or (channels, samples). Per-channel K-weighted mean
     squares are summed with the spec's channel weights (G=1.0 for L/R/C, 1.41
-    for the surrounds), so identical L/R reads +3 dB over mono — never
+    for the surrounds), so identical L/R reads +3 dB over mono, never
     downmixed. The absolute/relative gates are applied to those multichannel
-    block loudnesses.
+    block loudnesses. A clip shorter than one 400 ms block reads its mean over
+    its own length.
     """
     x = np.atleast_2d(np.asarray(x, dtype=np.float64))  # (channels, samples)
-    n_ch = x.shape[0]
-    gains = np.array([1.0, 1.0, 1.0, 1.41, 1.41])[:n_ch]
-    kw = np.stack([_k_weighting(x[c], sr) for c in range(n_ch)])
-    block = int(0.4 * sr)
-    hop = int(0.1 * sr)
-    n = kw.shape[1]
-    if n < block:
-        energies = np.array([float(np.sum(gains * np.mean(kw**2, axis=1)))])
-    else:
-        n_blocks = (n - block) // hop + 1
-        energies = np.empty(n_blocks)
-        for i in range(n_blocks):
-            seg = kw[:, i * hop : i * hop + block]
-            energies[i] = float(np.sum(gains * np.mean(seg**2, axis=1)))
-
-    # absolute gate: -70 LUFS
-    abs_gate = 10.0 ** ((-70.0 + 0.691) / 10.0)
-    gated = energies[energies > abs_gate]
-    if gated.size == 0:
-        return float("-inf")
-    lufs = -0.691 + 10.0 * np.log10(float(np.mean(gated)))
-    # relative gate: 10 LU below the gated loudness
-    rel_gate = 10.0 ** ((lufs - 10.0 + 0.691) / 10.0)
-    gated2 = energies[energies > rel_gate]
-    if gated2.size == 0:
-        gated2 = gated
-    return float(-0.691 + 10.0 * np.log10(float(np.mean(gated2))))
+    return _meter.integrated_lufs(x.T, sr, short="mean")
 
 
 def _true_peak_dbtp(x: np.ndarray, sr: int) -> float:
     """True peak in dBTP: 4x oversampled, then the max absolute sample."""
-    up = resample_poly(x, 4, 1, axis=-1)
-    peak = float(np.max(np.abs(up))) if up.size else 0.0
+    x = np.atleast_2d(np.asarray(x, dtype=np.float64))
+    peak = _meter._true_peak_lin(x.T, 4) if x.size else 0.0
     return float(20.0 * np.log10(peak + 1e-12))
 
 

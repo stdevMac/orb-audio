@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -213,6 +214,24 @@ _OUT = {
     },
 }
 
+# Mastering is a render option, like the seed: it is not part of the Spec.
+MASTER_PRESETS = ("none", "streaming", "mobile", "game", "ebu", "atsc")
+_MASTER = {
+    "master": {
+        "type": "string",
+        "enum": list(MASTER_PRESETS),
+        "default": "none",
+        "description": (
+            "Delivery preset: loudness target and true-peak limiter applied to the finished mix. "
+            "streaming -14 LUFS / -1 dBTP, mobile -16 / -1, game -18 / -3, ebu (R128) -23 / -1, "
+            "atsc (A/85) -24 / -2, none = as rendered. Short sounds are matched on their loudest "
+            "400 ms, and the limiter takes at most 6 dB, so a click may land under the target: the "
+            "result's `master` report gives the LUFS, true peak and gain reduction reached. The "
+            "file name gets a _<preset> suffix."
+        ),
+    },
+}
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "orb_generate",
@@ -245,6 +264,7 @@ TOOLS: list[dict[str, Any]] = [
                         "roughly 80-95 s for a 6 s cue on CPU. The file name gets a _detail suffix."
                     ),
                 },
+                **_MASTER,
                 **_OUT,
             },
             "additionalProperties": False,
@@ -262,6 +282,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "spec": SPEC_SCHEMA,
                 "seed": {"type": "integer", "minimum": 0, "default": 0, "description": "Render seed."},
+                **_MASTER,
                 **_OUT,
             },
             "required": ["spec"],
@@ -284,6 +305,14 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "boolean",
                     "default": True,
                     "description": "Also change each event's seed per take, for bigger differences.",
+                },
+                "master": {
+                    **_MASTER["master"],
+                    "description": (
+                        "Delivery preset for the whole set (see orb_render_spec). The takes get ONE "
+                        "common gain, so their levels relative to each other are kept; the loudest "
+                        "take is at the target."
+                    ),
                 },
                 **_OUT,
             },
@@ -554,8 +583,46 @@ def _output_dir(arg: str | None) -> Path:
     return real
 
 
-def _file_name(name: str | None, spec: dict[str, Any], seed: int, suffix: str = "", detail: bool = False) -> str:
-    """Base file name. Hash-based names cover the Spec, the seed and the detail flag."""
+def _master_arg(args: dict[str, Any]) -> str | None:
+    m = args.get("master")
+    if m is None or m == "none":
+        return None
+    if not isinstance(m, str) or m not in MASTER_PRESETS:
+        raise OrbToolError(f"master: must be one of {', '.join(MASTER_PRESETS)}")
+    return m
+
+
+def _json_report(report: Any) -> Any:
+    """A mastering report with JSON-safe numbers (silence reads -inf)."""
+    if isinstance(report, dict):
+        return {k: _json_report(v) for k, v in report.items()}
+    if isinstance(report, list):
+        return [_json_report(v) for v in report]
+    if isinstance(report, float) and not math.isfinite(report):
+        return None
+    return report
+
+
+def _save(audio, path: Path, seed: int, master: str | None) -> None:
+    from .api import save_wav
+    from .render.master import default_dither
+
+    save_wav(audio, path, dither=default_dither(master), seed=int(seed))
+
+
+def _audit(audio) -> dict[str, Any]:
+    from .eval.audit import audit_waveform, passes
+
+    audit = audit_waveform(audio, SAMPLE_RATE)
+    audit = {k: round(float(v), 6) for k, v in audit.items()}
+    audit["passes"] = bool(passes(audit))
+    return audit
+
+
+def _file_name(
+    name: str | None, spec: dict[str, Any], seed: int, suffix: str = "", detail: bool = False, master: str | None = None
+) -> str:
+    """Base file name. Hash-based names cover the Spec, the seed, the detail flag and the preset."""
     if name:
         base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(name)).name).strip("._") or "cue"
         if base.lower().endswith(".wav"):
@@ -565,19 +632,26 @@ def _file_name(name: str | None, spec: dict[str, Any], seed: int, suffix: str = 
         base = f"orb_{digest}_s{seed}"
     if detail:
         base += "_detail"
+    if master:
+        base += f"_{master}"
     return f"{base}{suffix}.wav"
 
 
-def _render_to_file(spec: dict[str, Any], seed: int, path: Path, detail=None) -> dict[str, Any]:
-    from .api import render_spec, save_wav
-    from .eval.audit import audit_waveform, passes
+def _render_to_file(spec: dict[str, Any], seed: int, path: Path, detail=None, master: str | None = None) -> dict[str, Any]:
+    from .api import master_audio, render_spec, save_wav
 
     audio = render_spec(spec, detail=detail, seed=int(seed))
-    save_wav(audio, path)
-    audit = audit_waveform(audio, SAMPLE_RATE)
-    audit = {k: round(float(v), 6) for k, v in audit.items()}
-    audit["passes"] = bool(passes(audit))
-    return {"path": str(path), "duration_s": round(audio.shape[0] / SAMPLE_RATE, 4), "audit": audit}
+    if master is None:
+        save_wav(audio, path)
+        return {"path": str(path), "duration_s": round(audio.shape[0] / SAMPLE_RATE, 4), "audit": _audit(audio)}
+    audio, report = master_audio(audio, master)
+    _save(audio, path, seed, master)
+    return {
+        "path": str(path),
+        "duration_s": round(audio.shape[0] / SAMPLE_RATE, 4),
+        "audit": _audit(audio),
+        "master": _json_report(report),
+    }
 
 
 def _seed_arg(args: dict[str, Any], key: str = "seed") -> int:
@@ -675,8 +749,11 @@ def _tool_generate(args: dict[str, Any]) -> dict[str, Any]:
     warnings += report["warnings"]
     spec = report["spec"]
     detail = _detail() if args.get("detail") else None
-    path = _output_dir(args.get("output_dir")) / _file_name(args.get("name"), spec, seed, detail=detail is not None)
-    out = _render_to_file(spec, seed, path, detail=detail)
+    master = _master_arg(args)
+    path = _output_dir(args.get("output_dir")) / _file_name(
+        args.get("name"), spec, seed, detail=detail is not None, master=master
+    )
+    out = _render_to_file(spec, seed, path, detail=detail, master=master)
     return {
         **out,
         "sample_rate": SAMPLE_RATE,
@@ -693,8 +770,9 @@ def _tool_render_spec(args: dict[str, Any]) -> dict[str, Any]:
     report = _require_valid(args.get("spec"))
     seed = _seed_arg(args)
     spec = report["spec"]
-    path = _output_dir(args.get("output_dir")) / _file_name(args.get("name"), spec, seed)
-    out = _render_to_file(spec, seed, path)
+    master = _master_arg(args)
+    path = _output_dir(args.get("output_dir")) / _file_name(args.get("name"), spec, seed, master=master)
+    out = _render_to_file(spec, seed, path, master=master)
     return {
         **out,
         "sample_rate": SAMPLE_RATE,
@@ -714,17 +792,38 @@ def _tool_variants(args: dict[str, Any]) -> dict[str, Any]:
     base = _seed_arg(args, "base_seed")
     vary = bool(args.get("vary_event_seeds", True))
     out_dir = _output_dir(args.get("output_dir"))
-    stem = _file_name(args.get("name"), spec, base)[:-4]
+    master = _master_arg(args)
+    stem = _file_name(args.get("name"), spec, base, master=master)[:-4]
     takes = []
+    rendered = []
     for i in range(n):
         seed = base + i
         take = json.loads(json.dumps(spec))
         if vary:
             for j, ev in enumerate(take["events"]):
                 ev["seed"] = (ev["seed"] + 37 * i + 11 * j * (i > 0)) % 256
-        r = _render_to_file(take, seed, out_dir / f"{stem}_v{i:02d}.wav")
+        path = out_dir / f"{stem}_v{i:02d}.wav"
+        if master is None:
+            r = _render_to_file(take, seed, path)
+        else:
+            from .api import render_spec
+
+            rendered.append(render_spec(take, seed=seed))
+            r = {"path": str(path)}
         takes.append({**r, "seed": seed, "event_seeds": [e["seed"] for e in take["events"]]})
-    return {"n": n, "spec": spec, "variants": takes, "sample_rate": SAMPLE_RATE, "warnings": report["warnings"]}
+    out = {"n": n, "spec": spec, "variants": takes, "sample_rate": SAMPLE_RATE, "warnings": report["warnings"]}
+    if master is not None:
+        # One gain for the whole set: the takes keep their relative levels.
+        from .api import master_set
+
+        clips, set_report = master_set(rendered, master)
+        set_report = _json_report(set_report)
+        per_clip = set_report.pop("clips")
+        for take, audio, clip in zip(takes, clips, per_clip):
+            _save(audio, Path(take["path"]), take["seed"], master)
+            take.update(duration_s=round(audio.shape[0] / SAMPLE_RATE, 4), audit=_audit(audio), master=clip)
+        out["master"] = set_report
+    return out
 
 
 EXAMPLE_SPEC: dict[str, Any] = {
