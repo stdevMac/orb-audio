@@ -269,7 +269,7 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "tennis_hit": ["tennis|tennis match", "tennis racket", "tennis ball being hit", "hitting a tennis ball", "tennis serve", "tennis rally", "tennis shot", "racket hitting a ball"],
     "ping_pong": ["ping pong|ping-pong", "table tennis", "ping pong ball", "ping pong rally", "ping pong paddle", "table tennis ball", "ping pong table"],
     "bowling_strike": ["bowling|bowling alley", "bowling strike", "bowling ball", "bowling pins", "ten pin bowling", "a strike at the bowling alley", "knocking down pins", "bowling ball rolling"],
-    "whistle_blow": ["referee whistle", "referee"s whistle", "whistle blow", "whistle blowing", "blowing a whistle", "sports whistle", "coach"s whistle", "pea whistle", "police whistle", "final whistle", "a whistle blast"],
+    "whistle_blow": ["referee whistle", "referee's whistle", "whistle blow", "whistle blowing", "blowing a whistle", "sports whistle", "coach's whistle", "pea whistle", "police whistle", "final whistle", "a whistle blast"],
     "skateboard_roll": ["skateboard|skateboards", "skateboarding", "skateboard rolling", "skater rolling", "skateboard wheels", "skating on a skateboard", "a skater rolls past", "skateboard on concrete"],
     "bouncing_ball": ["bouncing ball", "ball bouncing", "rubber ball", "a ball bounces", "superball", "ball dropped on the floor", "ball bouncing on the floor", "dropping a ball"],
 }
