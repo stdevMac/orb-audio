@@ -205,10 +205,126 @@ def test_a_click_is_not_crushed_to_reach_the_target():
     x = np.zeros((SR // 2, 2), dtype=np.float32)
     x[2400:2448] = 0.9 * np.hanning(48)[:, None]  # 1 ms
     y, rep = M.master(x, "streaming")
-    assert rep["limited_by"] == "gain_reduction_cap"
-    assert rep["gain_reduction_db"] <= 6.0 + 1e-6
-    assert rep["error_lu"] < -0.2 and not rep["on_target"]
-    assert _fft_true_peak(y) <= -1.0
+    # Stopped by its peak, and the report says so: under the loudness target,
+    # at the ceiling, which is the one-shot's other way of being on target.
+    assert rep["limited_by"] == "ceiling" and rep["reached"] == "peak" and rep["on_target"]
+    assert rep["gain_reduction_db"] <= 6.0 + 1e-6 and rep["compression_db"] == 0.0
+    assert rep["error_lu"] < -0.2
+    assert -1.0 - M.PEAK_RULE_DB <= _fft_true_peak(y) <= -1.0
+
+
+@pytest.mark.parametrize("preset", ["streaming", "mobile", "ebu", "atsc", "game"])
+def test_a_one_shot_is_on_target_by_loudness_or_by_peak_and_never_over(preset):
+    p = M.PRESETS[preset]
+    n = int(0.3 * SR)
+    rng = np.random.default_rng(0)
+    dense = np.repeat((0.2 * rng.standard_normal(n) * np.hanning(n))[:, None], 2, axis=1)
+    sparse = np.zeros((n, 2))
+    t = np.arange(480) / SR
+    sparse[480:960] = (0.5 * np.exp(-t / 0.002) * np.sin(2 * np.pi * 2500 * t))[:, None]
+    for x in (dense, sparse):
+        y, rep = M.master(x, preset)
+        assert rep["mode"] == "momentary" and rep["on_target"]
+        assert rep["momentary_max_lufs"] <= p.target_lufs + 0.2
+        assert _fft_true_peak(y) <= p.ceiling_dbtp + 1e-6
+        assert rep["gain_reduction_db"] <= p.max_gr_db + 1e-6
+        if rep["reached"] == "loudness":
+            assert rep["limited_by"] is None and abs(rep["error_lu"]) <= 0.2
+        else:
+            assert rep["reached"] == "peak" and rep["limited_by"] == "ceiling"
+            assert rep["true_peak_dbtp"] >= p.ceiling_dbtp - M.PEAK_RULE_DB
+
+
+def _sparse_mix(seconds: float = 8.0, every: float = 0.5, tail: float = 0.0) -> np.ndarray:
+    """Hits over silence (or over their own long tails): programme whose loudness sits far under its peaks."""
+    rng = np.random.default_rng(4)
+    x = np.zeros((int(seconds * SR), 2))
+    n = int(0.03 * SR)
+    hit = rng.standard_normal(n) * np.exp(-np.arange(n) / (0.004 * SR))
+    for k in range(int(seconds / every) - 1):
+        a = int((0.2 + k * every) * SR)
+        x[a : a + n] += (0.8 * hit / np.abs(hit).max())[:, None]
+    if tail:
+        m = int(tail * SR)
+        ir = rng.standard_normal(m) * np.exp(-np.arange(m) / (0.25 * tail * SR)) * 0.05
+        size = M._fast_len(len(x) + m)
+        ring = np.fft.irfft(np.fft.rfft(x, size, axis=0) * np.fft.rfft(ir, size)[:, None], size, axis=0)[: len(x)]
+        x = 0.8 * (x + ring) / np.abs(x + ring).max()
+    return x.astype(np.float32)
+
+
+def test_limited_by_names_a_stop_that_was_measured():
+    # Dry hits over silence cannot be at -14 LUFS under -1 dBTP inside the
+    # dynamics budget. The report says so, and it is true: the gain is at the
+    # cap, and a pass at that gain is what was measured.
+    x = _sparse_mix()
+    y, rep = M.master(x, "streaming")
+    p = M.PRESETS["streaming"]
+    assert rep["mode"] == "integrated"
+    assert rep["limited_by"] == "dynamics_budget" and rep["reached"] is None and not rep["on_target"]
+    assert rep["error_lu"] < -0.2
+    cap = M._gain_cap(rep["input"]["true_peak_dbtp"], p, p.programme_max_gr_db, 24.0, M.DEFAULT_LIMITER, M.DEFAULT_COMPRESSOR)
+    assert rep["gain_db"] == pytest.approx(cap, abs=1e-3)
+    assert rep["gain_reduction_db"] <= p.programme_max_gr_db + 1e-6
+    assert rep["compression_db"] <= M.DEFAULT_COMPRESSOR.max_db + 1e-6
+    assert _fft_true_peak(y) <= -1.0 + 1e-6
+    # More room for the limiter buys these hits nothing: each is over inside
+    # the limiter's hold, so it is turned down whole and comes out the same.
+    _, more = M.master(x, "streaming", max_gr_db=p.programme_max_gr_db + 6.0)
+    assert more["limited_by"] == "dynamics_budget" and more["error_lu"] == pytest.approx(rep["error_lu"], abs=0.1)
+    # With something between the hits it does, so the stop that was named is the real one.
+    ring = _sparse_mix(every=1.0, tail=0.3)
+    _, a = M.master(ring, "streaming", compressor=None, max_gr_db=3.0, floor_guard=False)
+    _, b = M.master(ring, "streaming", compressor=None, max_gr_db=9.0, floor_guard=False)
+    assert a["limited_by"] == "dynamics_budget" and b["error_lu"] > a["error_lu"] + 0.5
+    # a quiet target is reached, and then nothing is named
+    _, quiet = M.master(x, "ebu")
+    if quiet["on_target"]:
+        assert quiet["limited_by"] is None and abs(quiet["error_lu"]) <= 0.2
+    for r in (rep, more, quiet):
+        assert r["limited_by"] != "passes"
+        assert (r["limited_by"] is None) == (abs(r["error_lu"]) <= 0.2)
+
+
+def test_the_compressor_works_on_programme_only_and_buys_loudness_from_the_tails():
+    x = _sparse_mix(tail=1.2)
+    with_c, rep_c = M.master(x, "streaming")
+    without, rep_l = M.master(x, "streaming", compressor=None)
+    assert rep_c["mode"] == "integrated" and rep_c["compression_db"] > 0.5
+    assert rep_l["compression_db"] == 0.0
+    assert rep_c["error_lu"] >= rep_l["error_lu"] - 0.05
+    assert rep_c["error_lu"] > rep_l["error_lu"] + 0.5 or rep_l["on_target"]
+    for y in (with_c, without):
+        assert _fft_true_peak(y) <= -1.0 + 1e-6
+    # under the threshold the compressor is not there at all
+    bed = _bed(6.0)
+    a, ra = M.master(bed, "ebu")
+    b, rb = M.master(bed, "ebu", compressor=None)
+    assert ra["compression_db"] == 0.0 and np.array_equal(a, b)
+
+
+def test_the_floor_guard_does_not_lift_a_quiet_background_into_hearing():
+    rng = np.random.default_rng(9)
+    n = 10 * SR
+    t = np.arange(n) / SR
+    gate = ((t % 1.0) < 0.2) * np.clip(np.minimum(t % 1.0, 0.2 - t % 1.0) / 0.01, 0.0, 1.0)  # quiet tone bursts ...
+    x = np.repeat((0.05 * gate * np.sin(2 * np.pi * 1000.0 * t))[:, None], 2, axis=1)
+    x = (x + 10.0 ** (-62.0 / 20.0) * rng.standard_normal((n, 1))).astype(np.float32)  # ... over hiss at -62 dBFS
+    assert M.background_dbfs(x) == pytest.approx(-62.0, abs=0.7)
+    # a tail is not a floor: it does not stay at any level
+    decay = np.repeat((0.5 * np.exp(-t / 0.4) * np.sin(2 * np.pi * 300.0 * t))[:, None], 2, axis=1)
+    assert M.background_dbfs(decay) is None
+    y, rep = M.master(x, "streaming")
+    assert rep["mode"] == "integrated"
+    assert rep["limited_by"] == "noise_floor" and not rep["on_target"]
+    assert rep["background_dbfs"] <= M.FLOOR_MAX_DBFS + 0.3
+    assert rep["gain_db"] == pytest.approx(M.FLOOR_MAX_DBFS + 62.0, abs=0.7)
+    _, free = M.master(x, "streaming", floor_guard=False)
+    assert free["gain_db"] > rep["gain_db"] + 3.0 and free["background_dbfs"] > M.FLOOR_MAX_DBFS + 3.0
+    # a bed that is the programme is not a background
+    bed = _bed(6.0) * 0.2
+    _, rb = M.master(bed, "streaming")
+    assert rb["on_target"] and rb["limited_by"] is None
 
 
 def test_silence_is_left_alone():
@@ -357,10 +473,74 @@ def test_subsonic_filter_takes_the_swell_and_nothing_else():
     assert np.abs(y[SR + SR // 2 :] - tone[SR + SR // 2 :]).max() < 0.01 < swell[SR + SR // 2]
     quiet = M.subsonic(tone, SR)
     assert np.abs(quiet - tone)[SR + 4800 :].max() < 0.01  # 0.8 degrees of phase at 1 kHz, no level change
-    # it runs only when there is something under 10 Hz to take
-    assert M.subsonic_share(tone + swell, SR) > M.SUBSONIC_SHARE > M.subsonic_share(tone, SR)
-    two = np.repeat(tone[:, None], 2, axis=1)
-    assert M._desub(two, SR)[0] is two
+    assert M.subsonic_share(tone + swell, SR) > 0.01 > M.subsonic_share(tone, SR)
+
+
+def test_the_dc_blocker_is_always_there_and_takes_dc_only():
+    n = 2 * SR
+    t = np.arange(n) / SR
+    for f, tol in ((20.0, 0.13), (80.0, 0.035), (1000.0, 0.003)):  # 7 / 1.8 / 0.14 degrees of phase
+        tone = np.zeros(n)
+        tone[SR // 2 :] = 0.5 * np.sin(2 * np.pi * f * t[: n - SR // 2])
+        y = M.dc_block(tone, SR)
+        assert np.abs(y[: SR // 2 - 1]).max() < 1e-6  # causal: nothing before the sound
+        assert np.abs(y - tone)[SR:].max() < tol * 0.5
+        assert abs(np.abs(y[SR:]).max() / 0.5 - 1.0) < 0.01  # under 0.1 dB of level at 20 Hz
+        assert np.abs(M.dc_block(tone + 0.2, SR)[SR:] - y[SR:]).max() < 1e-3  # an offset is gone ...
+    # ... and a dry low thump's peak is not raised (a 10 Hz second-order filter raises this one by 0.3 dB)
+    thump = np.zeros((SR, 2))
+    k = np.arange(SR - 4800) / SR
+    thump[4800:] = (0.9 * np.exp(-k / 0.08) * np.sin(2 * np.pi * 55.0 * k))[:, None]
+    assert -0.5 < 20 * np.log10(np.abs(M.dc_block(thump, SR)).max() / np.abs(thump).max()) < 0.05
+    # no switch: the chain's output moves smoothly with what is under 10 Hz
+    hit = _hit().astype(np.float64)
+    swell = np.zeros_like(hit)
+    swell[2400:] = np.exp(-np.arange(len(hit) - 2400) / (0.2 * SR))[:, None]
+    levels = [M.master(hit + a * swell, "ebu")[1]["momentary_max_lufs"] for a in (0.0, 0.005, 0.01, 0.02)]
+    assert max(levels) - min(levels) < 0.3
+
+
+def test_limiting_one_sided_peaks_leaves_no_offset():
+    # Spikes that all point the same way: taking them down moves the mean,
+    # and the chain takes that out again without going over the ceiling.
+    rng = np.random.default_rng(5)
+    x = 0.02 * rng.standard_normal((2 * SR, 2))  # a one-shot: under 3 s
+    for at in range(2400, 2 * SR - 480, 2400):
+        x[at : at + 48] += (0.8 * np.sin(np.pi * np.arange(48) / 48))[:, None]
+    # no offset in the input, and no step at its ends for the DC blocker to answer
+    x -= x.mean(axis=0)
+    ramp = np.minimum(1.0, np.minimum(np.arange(len(x)), np.arange(len(x))[::-1]) / (0.25 * SR))
+    x *= (0.5 - 0.5 * np.cos(np.pi * ramp))[:, None]
+    d = M.dc_block(x, SR)
+    env = M._peak_envelopes_exact(d, M.LIMITER_OS)
+    y, rep = M.master(x, "streaming")
+    outs, rep_set = M.master_set([x, 0.5 * x], "streaming")
+    assert rep["mode"] == "momentary"
+    for o, r in ((y, rep), (outs[0], rep_set["clips"][0])):
+        assert r["gain_reduction_db"] >= 1.5
+        g = 10 ** (r["gain_db"] / 20)
+        plain = M._limit_from_env(d, *env, g, -1.0, SR, M.LimiterSettings())[0]
+        alone = abs(float(plain.mean()))  # what the limiter alone leaves
+        assert alone > 3e-5 and abs(float(np.asarray(o, dtype=np.float64).mean())) < 0.35 * alone
+        assert _fft_true_peak(o) <= -1.0 + 1e-6
+
+
+def test_master_set_is_turned_down_exactly_and_names_its_stop():
+    # The same last pass as master(): over, then one plain gain for the set.
+    beds =[0.2 * _bed(4.0, seed=s) * g for s, g in ((0, 1.0), (1, 0.5), (2, 0.25))]
+    out, rep = M.master_set(beds, "mobile")
+    assert rep["reached"] == "loudness" and rep["on_target"] and rep["limited_by"] is None
+    assert abs(rep["error_lu"]) <= 0.2
+    assert max(c["error_lu"] for c in rep["clips"]) <= 0.2
+    hits = [_hit(), _hit() * 0.25]
+    out, rep = M.master_set(hits, "streaming")
+    assert rep["error_lu"] <= 0.2 and rep["limited_by"] != "passes"
+    assert (rep["limited_by"] is None) == (abs(rep["error_lu"]) <= 0.2)
+    if rep["limited_by"] == "ceiling":
+        assert rep["reached"] == "peak" and rep["on_target"]
+        assert max(_fft_true_peak(o) for o in out) >= -1.0 - M.PEAK_RULE_DB
+    assert max(c["gain_reduction_db"] for c in rep["clips"]) <= M.SET_MAX_GR_DB + 1e-6
+    assert max(_fft_true_peak(o) for o in out) <= -1.0 + 1e-6
 
 
 def test_master_is_not_part_of_the_spec():
