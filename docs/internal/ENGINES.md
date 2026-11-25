@@ -312,3 +312,29 @@ analysis or the choice of clips and fit again; physical exponents
 - FSD50K clips are mono, so `coh` is not fitted from them
   (`orb.fit.texture.coherence` fits it from stereo material); the default
   coherence curve applies.
+
+## Engine: air
+
+`src/orb/render/engines/air.py` (presets in `src/orb/render/fits/air/`, fit by
+`orb.fit.air` through `scripts/fit_air.py`, proof `scripts/eval_air.py`,
+tests `tests/test_air.py`). The module docstring is the full reference; in
+short:
+
+| Kind | Families | Model |
+|---|---|---|
+| `bed` | wind, steam, hiss | Gaussian band noise with fitted band levels, its level moved in dB by one common gust process and eight band-group processes, variances per octave of modulation rate (0.03-32 Hz); fitted tones (whistles) |
+| `whoosh` | whoosh | the analysed events themselves: rise / fall envelope shapes, centroid trajectory (speed and Doppler), spectrum around the centroid, Aeolian tone |
+| `burst` | spray | attack / hold / release, hold spectrum, brighter onset, slow drift |
+
+- The modulation is fitted as the **excess over the floor**: a render of the
+  same spectrum with no modulation is measured exactly as the recording, and
+  an octave gets modulation only when the recording's variance is over that
+  floor by more than its sampling scatter. A steady hiss gets none, so it
+  does not wobble ("bubbles"); wind keeps its gusts and buffeting.
+- Physics over the fit: flow noise ~ U^6, jets ~ U^8 (Lighthill), whistle
+  pitch ~ U (Strouhal), U ~ sqrt(pressure); `decay` drops level and pitch
+  together; leaves in trees (hand-built, no reference class) ~ U^3.
+- Controls are keyword only and checked per family (`CONTROLS`); beds loop
+  seamlessly with `loop=True`.
+- No grammar role or token uses the engine yet; the comparison with the
+  hand-written roles is in `eval_air.py`.
