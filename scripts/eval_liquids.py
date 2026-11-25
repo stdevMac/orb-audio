@@ -219,6 +219,10 @@ def _fold_job(job):
 
     F.cap_memory()
     name, fold, train, test, others, dur, paths, listen_first = job
+    done = os.path.join(paths["folds"], f"{name}_{fold}.pkl")
+    if os.path.exists(done):  # another run finished this fold since the list was made
+        with open(done, "rb") as fh:  # this script's own output (numbers and strings)
+            return pickle.load(fh)
     t0 = time.time()
     p = F.fit_family(name, train)
     credits = " ".join(L.source(name)) if name in L.PRESETS else ""
@@ -761,6 +765,31 @@ def listen(out_dir: str, paths: dict, names: list[str]) -> None:
     log(f"listening set: {out_dir}")
 
 
+def wait_for_memory(need_gb: float) -> None:
+    """On a shared box, start only once MemAvailable >= need + 1 GB, one starter at a time.
+
+    The same protocol as the box's waitmem.sh (the lock ~/orb-work/queue/start.lock is held
+    180 s after a start so the new job's memory is counted before the next check). Nothing
+    happens where there is no /proc/meminfo or no queue directory."""
+    qdir = os.path.expanduser("~/orb-work/queue")
+    if not (os.path.exists("/proc/meminfo") and os.path.isdir(qdir)):
+        return
+    import fcntl
+    import threading
+
+    fh = open(os.path.join(qdir, "start.lock"), "w")
+    while True:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        with open("/proc/meminfo") as m:
+            avail = next(int(x.split()[1]) for x in m if x.startswith("MemAvailable")) / 1048576
+        if avail >= need_gb + 1:
+            log(f"memory: {avail:.1f} GB available, {need_gb} GB needed; starting")
+            threading.Timer(180, lambda: (fcntl.flock(fh, fcntl.LOCK_UN), fh.close())).start()
+            return
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        time.sleep(120)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stage", choices=("folds", "judge", "cost", "listen", "report"), default="report")
@@ -777,6 +806,7 @@ def main() -> None:
     if a.stage == "folds":
         run_folds(names, a.jobs, a.folds, a.dur, paths)
     elif a.stage == "judge":
+        wait_for_memory(2.0)  # CLAP and AST loaded together
         embed_all(paths)
         rows, _ = load_folds(paths)
         J = judge(paths, rows, [n for n in names if any(r["family"] == n for r in rows)])
