@@ -11,7 +11,8 @@ NAMES = (
     'hair_dryer',
     'helicopter',
     'lawn_mower',
-    'motor',
+    'motor_hum',
+    'motor_small',
     'toothbrush',
     'vacuum',
 )

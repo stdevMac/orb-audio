@@ -19,19 +19,6 @@ NAMES = list(fits.NAMES)
 pytestmark = pytest.mark.skipif(not NAMES, reason="no rotary preset fitted yet")
 
 
-def _f0(x: np.ndarray, sr: int, lo: float, hi: float) -> float:
-    """Fundamental by autocorrelation (numpy), for the controllability checks."""
-    x = x - x.mean()
-    n = len(x)
-    S = np.abs(np.fft.rfft(x * np.hanning(n), 2 * n)) ** 2
-    ac = np.fft.irfft(S)[:n]
-    l0, l1 = int(sr / hi), int(sr / lo)
-    seg = ac[l0:l1]
-    best = seg.max()
-    pk = np.nonzero((seg[1:-1] > seg[:-2]) & (seg[1:-1] >= seg[2:]) & (seg[1:-1] >= 0.9 * best))[0] + 1
-    return sr / (l0 + pk[0])
-
-
 def test_render_path_is_numpy_only():
     allowed = {"numpy", "__future__", "copy", "importlib", "math"}
     for path in [ROOT / "src/orb/render/engines/rotary.py", *sorted((ROOT / "src/orb/render/fits/rotary").glob("*.py"))]:
@@ -93,17 +80,47 @@ def test_level_reference_and_short_buffers():
         assert rotary.render(name, n, SR, np.random.default_rng(0)).shape == (n, 2)
 
 
+def _lines(x: np.ndarray, sr: int, grid: np.ndarray) -> np.ndarray:
+    """The tonal lines (dB over the local floor, >= 0) on a log-frequency grid."""
+    n = len(x)
+    P = 10 * np.log10(np.abs(np.fft.rfft(x * np.hanning(n))) ** 2 + 1e-20)
+    f = np.fft.rfftfreq(n, 1 / sr)
+    k = 201
+    pad = np.r_[np.full(k // 2, P[0]), P, np.full(k // 2, P[-1])]
+    floor = np.median(np.lib.stride_tricks.sliding_window_view(pad, k), axis=1)
+    L = np.maximum(P - floor, 0.0)
+    idx = np.searchsorted(f, grid)
+    return np.array([L[max(i - 2, 0) : i + 3].max() for i in idx])
+
+
+def _shift_oct(a: np.ndarray, b: np.ndarray, step: float) -> float:
+    """The log-frequency shift (octaves) that best lays line pattern `a` onto `b`."""
+    best, arg = -np.inf, 0.0
+    for s in range(-int(1.5 / step), int(1.5 / step) + 1):
+        u, v = (a[: len(a) - s], b[s:]) if s >= 0 else (a[-s:], b[: len(b) + s])
+        c = float(np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v) + 1e-12))
+        if c > best:
+            best, arg = c, s * step
+    return arg
+
+
 def test_rpm_sets_the_pitch():
+    # every rotation-locked line (harmonics and the non-integer blade / gear lines) moves with
+    # rpm: the line pattern at rpm 1.4 is the one at 0.7 one octave up (an ACF period is not
+    # defined once a non-integer whine order is present)
     name = "fan" if "fan" in NAMES else NAMES[0]
     p = fits.PRESETS[name]
-    f = []
+    step = 1 / 96
+    grid = 2.0 ** np.arange(np.log2(max(10.0, 0.5 * p["f0"])), np.log2(min(4000.0, 40 * p["f0"])), step)
+    L = []
     for r in (0.7, 1.0, 1.4):
         y = rotary.render(name, SR * 2, SR, np.random.default_rng(1), rpm=r, ramp="steady", vary=0.0)
         tc, rr = rotary.speed_track(name, SR * 2, SR, np.random.default_rng(1), rpm=r, ramp="steady")
         assert np.allclose(rr, r)
-        f.append(_f0(y[SR // 2 :, 0], SR, 0.5 * p["f0"] * 0.7, 2.0 * p["f0"] * 1.4))
-    assert f[0] < f[1] < f[2]
-    assert abs(np.log2(f[2] / f[0]) - np.log2(2.0)) < 0.1
+        L.append(_lines(y[SR // 2 :, 0], SR, grid))
+    s01, s12, s02 = _shift_oct(L[0], L[1], step), _shift_oct(L[1], L[2], step), _shift_oct(L[0], L[2], step)
+    assert s01 > 0 and s12 > 0
+    assert abs(s02 - 1.0) < 0.1
 
 
 def test_start_and_stop_follow_inertia():
@@ -146,3 +163,54 @@ def test_bank_noise_calibration():
         Y = np.zeros(n // 2 + 1, dtype=complex)
         bk.add(Y, bk.carrier(np.random.default_rng(b), b), b)
         assert np.mean(bk.synth(Y) ** 2) == pytest.approx(rotary.NZ_CAL, rel=0.02)
+
+
+# -- the firing source (pulse train) ------------------------------------------------------
+
+
+def test_pulse_template_adds_up_to_the_periodic_waveform():
+    """Laid out every cycle at typical speed, the pulses rebuild the harmonic waveform."""
+    f, sr = 50.0, SR
+    amp = 1.0 / np.arange(1, 41)
+    ph = np.random.default_rng(1).uniform(-np.pi, np.pi, 40)
+    lo, hi, u0 = rotary.pulse_template(amp, ph, f, sr)
+    tmpl = lo + hi
+    n = int(sr * 0.5)
+    y = np.zeros(n + 2 * len(tmpl))
+    P0 = sr / f
+    for c in range(-2, int(n / P0) + 3):
+        s = int(round((c + u0) * P0)) + len(tmpl)
+        if 0 <= s < len(y) - len(tmpl):
+            y[s : s + len(tmpl)] += tmpl
+    y = y[len(tmpl) : len(tmpl) + n]
+    t = np.arange(n) / sr
+    ref = (amp[None, :] * np.cos(2 * np.pi * np.outer(t * f, np.arange(1, 41)) + ph[None, :])).sum(axis=1)
+    mid = slice(n // 4, 3 * n // 4)
+    assert np.sqrt(np.mean((y[mid] - ref[mid]) ** 2)) < 0.02 * np.sqrt(np.mean(ref[mid] ** 2))
+
+
+PULSED = [nm for nm in NAMES if fits.PRESETS[nm].get("pulse")]
+
+
+@pytest.mark.skipif(not PULSED, reason="no fitted pulse preset")
+@pytest.mark.parametrize("name", PULSED)
+def test_pulse_presets_render_clean(name):
+    p = fits.PRESETS[name]["pulse"]
+    assert int(p["n"]) >= 1 and len(p["lvl"]) == int(p["n"]) and np.asarray(p["nenv"]).shape == (4, 32)
+    a = rotary.render(name, SR * 2, SR, np.random.default_rng(3), ramp="steady")
+    b = rotary.render(name, SR * 2, SR, np.random.default_rng(3), ramp="steady")
+    assert np.array_equal(a, b) and np.all(np.isfinite(a)) and np.abs(a).max() < 1.0
+    rms = np.sqrt(np.mean(a[SR // 2 :] ** 2))
+    assert 0.03 < rms < 0.3  # around the 0.1 reference
+
+
+def test_pitch_tracker_on_missing_fundamental():
+    pitch = pytest.importorskip("orb.fit.pitch")
+    rng = np.random.default_rng(0)
+    for kind in ("strong", "missing_f1", "odd_only", "pulses"):
+        x, f = pitch.synthetic(kind, 60.0, SR, 2.0, rng)
+        c = np.arange(4096, len(x) - 4096, 2048)
+        tr, _ = pitch.track(x, SR, 15.0, 400.0, c)
+        v = np.isfinite(tr)
+        assert v.mean() > 0.8
+        assert np.mean(np.abs(np.log2(tr[v] / f[c[v]])) < 0.2) > 0.95

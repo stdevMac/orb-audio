@@ -39,8 +39,8 @@ K_MAX = 64
 GROUP_EDGES = (300.0, 1500.0, 5000.0)
 MOD_RATES = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
 RAMPS = ("auto", "steady", "start", "stop", "start_stop", "rev")
-NOISE_SHIFT = 0.5  # octaves the noise spectrum moves per octave of speed (not fitted: a fixed assumption)
-COAST_DB_OCT = 15.0  # unpowered spin-down: sound power ~ speed^5 (fan affinity law; a physics prior, not fitted)
+NOISE_SHIFT = 0.5  # octaves the noise spectrum moves per octave of speed: the prior where a family has no clip that changes speed (preset "nshift" when fitted; "handset" lists it otherwise)
+COAST_DB_OCT = 15.0  # unpowered spin-down, dB per octave of speed: the prior (fan affinity law) where a family has no recorded stop (preset "coast" when fitted)
 NZ_CAL = 1.0  # band power of `Bank` noise per unit amplitude^2 (checked in tests/test_rotary.py)
 EDGE = 0.005  # s of raised-cosine fade at the buffer's ends
 
@@ -195,6 +195,135 @@ def _env_lin(lg: np.ndarray, E: np.ndarray, f: np.ndarray) -> np.ndarray:
     return np.interp(np.log(np.clip(f, 1e-3, None)), lg, E)
 
 
+PULSE_XF = 0.1  # cycles of crossfade at each end of a pulse (the pulses tile the cycle at typical speed)
+TILT_SPLIT = 1000.0  # Hz: the pulse is made of a low and a high part so the tilt law can act per pulse
+TW_RHO = 0.9  # lag-1 correlation of the slow timing wander (~10 cycles)
+# probabilities of the fitted per-cycle peak quantiles (preset pulse "pq", "pqh": dB re median)
+PQ_P = (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99, 0.999)
+
+
+def _ar1(rng: np.random.Generator, m: int, rho: float) -> np.ndarray:
+    """Unit-variance AR(1) sequence of length m with lag-1 correlation rho."""
+    rho = float(np.clip(rho, -0.9, 0.9))
+    e = rng.standard_normal(m)
+    if m < 2 or abs(rho) < 1e-3:
+        return e
+    # y_i = rho y_(i-1) + sqrt(1 - rho^2) e_i, by FFT convolution with rho^k (no python loop)
+    L = min(m, int(np.ceil(np.log(1e-6) / np.log(abs(rho)))) + 1)
+    h = rho ** np.arange(L) * np.sqrt(1.0 - rho * rho)
+    nf = 1 << int(np.ceil(np.log2(m + L)))
+    return np.fft.irfft(np.fft.rfft(e, nf) * np.fft.rfft(h, nf), nf)[:m]
+
+
+def pulse_template(amp: np.ndarray, ph: np.ndarray, f_nom: float, sr: int, split: float = TILT_SPLIT):
+    """One firing pulse: the cycle-averaged waveform (harmonics `amp`, `ph` of
+    f_nom) over one typical cycle plus PULSE_XF crossfades at both ends, cut at
+    its quietest phase, as a low and a high part -> (lo, hi, start phase).
+    Laid out every cycle at typical speed the pulses add up to the periodic
+    waveform exactly; at other speeds they keep their shape (the body does
+    not change size) and overlap or leave gaps."""
+    k = np.arange(1, len(amp) + 1)
+    P0 = sr / f_nom
+    # the quietest phase of the waveform (smoothed over 1/16 cycle)
+    u = np.arange(256) / 256.0
+    s = (amp[None, :] * np.cos(2 * np.pi * k[None, :] * u[:, None] + ph[None, :])).sum(axis=1)
+    e = np.convolve(np.r_[s[-8:], s, s[:8]] ** 2, np.ones(17) / 17.0, mode="valid")
+    b0 = float(u[int(np.argmin(e))])
+    c = PULSE_XF
+    Lt = int(np.ceil((1.0 + 2.0 * c) * P0)) + 1
+    uu = b0 - c + np.arange(Lt) / P0
+    w = np.ones(Lt)
+    up = (uu - (b0 - c)) / (2 * c)
+    dn = (b0 + 1.0 + c - uu) / (2 * c)
+    w = np.where(up < 1.0, 0.5 - 0.5 * np.cos(np.pi * np.clip(up, 0.0, 1.0)), w)
+    w = np.where(dn < 1.0, 0.5 - 0.5 * np.cos(np.pi * np.clip(dn, 0.0, 1.0)), w)
+    arg = 2 * np.pi * np.outer(uu, k) + ph[None, :]
+    lo_k = (k * f_nom) < split
+    lo = (np.cos(arg[:, lo_k]) * amp[lo_k]).sum(axis=1) * w
+    hi = (np.cos(arg[:, ~lo_k]) * amp[~lo_k]).sum(axis=1) * w
+    return lo, hi, b0 - c
+
+
+def _pulse_train(pu: dict, phase: np.ndarray, ts: np.ndarray, tc: np.ndarray, fc_: np.ndarray, sr: int, n: int,
+                 tmpl, f_nom: float, gain_db: np.ndarray, tilt_c: np.ndarray, run: np.ndarray,
+                 rng: np.random.Generator, crng: np.random.Generator, spd_db: np.ndarray | None = None):
+    """The firing source: one pulse per cycle at the shaft phase, each moved by
+    its cylinder's timing offset plus a random one, scaled by its cylinder's
+    level plus a correlated random one, by the speed and load laws and by the
+    tilt law (per pulse, on the pulse's low and high parts).
+    `spd_db` is the speed-law part of `gain_db` (dB per control time): below the
+    typical speed a pulse never gets louder than it is at the typical speed.
+    -> (signal, pulse times of phase 0, per-pulse linear gains)."""
+    lo, hi, u0 = tmpl
+    N = max(int(pu["n"]), 1)
+    lv = np.asarray(pu["lvl"], dtype=float)[:N]
+    tm = np.asarray(pu["tim"], dtype=float)[:N]
+    lv = lv - 10.0 * np.log10(np.mean(10.0 ** (lv / 10.0)))  # the pattern keeps the mean power
+    ncyc = int(phase[-1]) + 2
+    idx = np.arange(-1, ncyc + 1)
+    pos = (idx + int(crng.integers(N))) % N
+    cv, tj = min(float(pu["cv"]), 6.0), min(float(pu["tj"]), 0.15)
+    u = _ar1(rng, len(idx), float(pu["rho"]))
+    Lh = None
+    if pu.get("pq") is not None:
+        # the fitted per-cycle peak distribution (heavy-tailed: misfires, strong strokes), by
+        # rank of the correlated sequence (numpy only: no normal quantile function needed)
+        prob = (np.argsort(np.argsort(u)) + 0.5) / len(u)
+        Lr = np.interp(prob, PQ_P, np.asarray(pu["pq"], dtype=float))
+        Lr = Lr - 10.0 * np.log10(np.mean(10.0 ** (Lr / 10.0)))  # mean power 1
+        if pu.get("pqh") is not None:
+            Lh = np.interp(prob, PQ_P, np.asarray(pu["pqh"], dtype=float))
+            Lh = Lh - 10.0 * np.log10(np.mean(10.0 ** (Lh / 10.0)))
+    else:
+        Lr = cv * u - (np.log(10.0) / 20.0) * cv * cv  # mean power 1 (log-normal)
+    dl = tm[pos] + tj * np.clip(rng.standard_normal(len(idx)), -3.0, 3.0)
+    tw = min(float(pu.get("tw", 0.0)), 0.3)
+    if tw > 0.0:
+        # slow timing wander (governor hunting, blade flapping): correlated over ~10 cycles,
+        # slower than the cycle-to-cycle jitter, faster than the speed drift
+        dl = dl + tw * _ar1(rng, len(idx), TW_RHO)
+    # time at which each cycle's phase 0 falls (phase made strictly increasing for the inverse)
+    pp = phase + 1e-9 * np.arange(len(phase))
+    t0 = np.interp(idx.astype(float), pp, ts, left=np.nan, right=np.nan)
+    f_at = np.interp(np.nan_to_num(t0), tc, fc_)
+    f_at = np.maximum(f_at, 1e-3)
+    # cycles before the buffer start or after its end: extrapolate with the edge period
+    first, last = fc_[0], fc_[-1]
+    t0 = np.where(np.isnan(t0) & (idx < 0), ts[0] - (phase[0] - idx) / max(first, 1e-3), t0)
+    t0 = np.where(np.isnan(t0), ts[-1] + (idx - phase[-1]) / max(last, 1e-3), t0)
+    t_ph0 = t0 + dl / f_at
+    r_at = f_at / f_nom
+    # the level of a cycle is read at the cycle's own time t0, not at the moved pulse time:
+    # near standstill dl / f_at is long and would carry a cycle's gain to another speed
+    # (a cycle of a stopped shaft landing, at full level, in the running part)
+    run_at = np.interp(t0, tc, run)
+    law = np.interp(t0, tc, gain_db)
+    # fixed pulse: the line levels scale with the pulse rate, so the law (on line levels)
+    # is undone by 1 / r per pulse; below the typical speed a pulse keeps at most its
+    # typical-speed level (the pulse energy does not grow as the shaft slows: the fitted
+    # laws are floored at 3 dB/oct and would otherwise give +3 dB/oct per pulse and
+    # +20 dB at the start / stop edges)
+    comp = -20.0 * np.log10(np.maximum(r_at, 0.05))
+    if spd_db is not None:
+        sp = np.interp(t0, tc, spd_db)
+        comp = np.where(r_at < 1.0, np.minimum(sp + comp, 0.0) - sp, comp)
+    g_db = lv[pos] + Lr + law + comp
+    tl = np.interp(t0, tc, tilt_c)
+    g = 10.0 ** (g_db / 20.0) * run_at
+    g_lo = g * 10.0 ** (-1.5 * tl / 20.0)
+    g_hi = g * 10.0 ** (1.5 * tl / 20.0)
+    Lt = len(lo)
+    start = np.rint((t_ph0 + u0 / f_nom) * sr).astype(np.int64) + Lt  # the template is fixed in time
+    ok = (start >= 0) & (start < n + 2 * Lt) & (g > 0)
+    L = n + 2 * Lt
+    nf = 1 << int(np.ceil(np.log2(L + Lt)))
+    il = np.bincount(start[ok], weights=g_lo[ok], minlength=L)[:L]
+    ih = np.bincount(start[ok], weights=g_hi[ok], minlength=L)[:L]
+    y = np.fft.irfft(np.fft.rfft(il, nf) * np.fft.rfft(lo, nf) + np.fft.rfft(ih, nf) * np.fft.rfft(hi, nf), nf)
+    g_c = 10.0 ** ((lv[pos] + Lr) / 20.0)
+    return y[Lt : Lt + n], t_ph0, g_c, (10.0 ** ((lv[pos] + Lh) / 20.0) if Lh is not None else g_c)
+
+
 def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: np.random.Generator | None = None,
            speed=None, rpm=None, load=None, ramp: str = "auto", level: float = 1.0, vary: float = 1.0) -> np.ndarray:
     """Render a rotary family: `(n, 2)` float64.
@@ -254,7 +383,9 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     fs = np.interp(ts, tc, fc_)
     ph0 = np.cumsum(fs) / sr
     ncyc = int(ph0[-1]) + 3
-    jit = min(float(p["jit"]), 3.0) / 100.0
+    pu = p.get("pulse")
+    # a firing source times each pulse on its own (pulse["tj"]): no period jitter on top
+    jit = 0.0 if pu else min(float(p["jit"]), 3.0) / 100.0
     jc = 1.0 + jit * np.clip(rng.standard_normal(ncyc), -3, 3)
     phase = np.cumsum(fs * jc[ph0.astype(np.int64)]) / sr
     ncyc = int(phase[-1]) + 3
@@ -280,17 +411,32 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     # steeper coast law; the switch is smoothed over 50 ms
     off = np.convolve(np.r_[np.full(5, 1.0 - gate[0]), 1.0 - gate, np.full(5, 1.0 - gate[-1])], np.ones(11) / 11.0, mode="valid")
     off = off * (tc >= tc[np.argmax(gate > 0)]) if np.any(gate > 0) else off
-    h_law = p["h_gain"] + off * max(COAST_DB_OCT - p["h_gain"], 0.0)
-    n_law = p["noise_oct"] + off * max(COAST_DB_OCT - p["noise_oct"], 0.0)
+    h_law = p["h_gain"] + off * max(float(p.get("coast", COAST_DB_OCT)) - p["h_gain"], 0.0)
+    n_law = p["noise_oct"] + off * max(float(p.get("coast", COAST_DB_OCT)) - p["noise_oct"], 0.0)
     lvl_c = h_law * lr + load_db  # dB, per control time
     tilt_c = p["h_tilt"] * lr + load_tilt + d_tilt  # dB per octave of frequency
     fmax = float(np.max(fc_))
     kmax = int(min(K_MAX, max(1, np.floor(0.45 * sr / max(np.min(fc_[run > 0]) if np.any(run > 0) else fmax, 1.0)))))
     harm = np.zeros(n)
     hlev = np.zeros((min(8, kmax), m))
-    z = np.exp(1j * 2.0 * np.pi * phase)
-    zk = np.ones(n, dtype=complex)
     P_h = 0.0  # power at typical speed, no load (for the level reference)
+    t_ph0 = cyc_lin = None
+    if pu:
+        # firing source: a train of pulses with the cycle-averaged waveform (see `_pulse_train`)
+        kn = int(min(K_MAX, np.floor(0.45 * sr / f_nom)))
+        kk = np.arange(1, kn + 1)
+        L1 = _env_lin(lg, E, kk * f_nom) + S[:kn] + p["c0"] + d_tilt * np.log2(kk * f_nom / 1000.0)
+        amp = 10.0 ** (L1 / 20.0)
+        P_h = float(0.5 * np.sum(amp**2))
+        tmpl = pulse_template(amp, ph[:kn], f_nom, sr)
+        for k in range(1, len(hlev) + 1):
+            hlev[k - 1] = float(L1[k - 1]) + lvl_c + tilt_c * np.log2(k * f_nom / 1000.0)
+        gdb = lvl_c + gmod.mean(axis=0)
+        harm, t_ph0, cyc_lin, cyc_hi = _pulse_train(pu, phase, ts, tc, fc_, sr, n, tmpl, f_nom, gdb, tilt_c, run, rng, crng,
+                                                    spd_db=h_law * lr)
+        kmax = 0
+    z = np.exp(1j * 2.0 * np.pi * phase) if kmax else None
+    zk = np.ones(n, dtype=complex)
     for k in range(1, kmax + 1):
         zk *= z
         fk = k * fc_
@@ -311,8 +457,9 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         Lw = np.mean(hlev, axis=0) + d
         a = 10.0 ** (Lw / 20.0) * run * np.clip((0.45 * sr - o * fc_) / (0.03 * sr), 0.0, 1.0)
         harm += np.interp(ts, tc, a) * np.cos(2.0 * np.pi * o * phase + 2.0 * np.pi * crng.random())
-        P_h += 0.5 * 10.0 ** ((float(np.mean([S[k] for k in range(min(8, kmax))])) + p["c0"] + d) / 10.0)
-    harm *= cyc_gain
+        P_h += 0.5 * 10.0 ** ((float(np.mean([S[k] for k in range(min(8, len(S)))])) + p["c0"] + d) / 10.0)
+    if not pu:
+        harm *= cyc_gain
 
     # -- noise ----------------------------------------------------------------------------
     nb = core.fast_len(n)
@@ -321,7 +468,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     nz = np.asarray(p["nz"], dtype=float) + d_nhr + d_tilt * np.log2(fcb / 1000.0)
     P_n = float(np.sum(10.0 ** (nz[fcb < 0.47 * sr] / 10.0)))
     lfc = np.log2(fcb)
-    sh_oct = NOISE_SHIFT * lr
+    sh_oct = float(p.get("nshift", NOISE_SHIFT)) * lr
     Ln = np.interp((lfc[None, :] - sh_oct[:, None]).ravel(), lfc, nz).reshape(m, len(fcb))
     Ln += (n_law * lr + load_db)[:, None] + (load_tilt[:, None] * np.log2(fcb / 1000.0)[None, :])
     grp = np.searchsorted(GROUP_EDGES, fcb)
@@ -335,6 +482,14 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     gl, gr = np.sqrt(coh), np.sqrt(1.0 - coh)
     YL = np.zeros(nb // 2 + 1, dtype=complex)
     YR = np.zeros(nb // 2 + 1, dtype=complex)
+    if pu:
+        # the noise around and between the pulses: its fitted envelope within the cycle
+        # (four band groups), on the pulses' own clock, scaled by each pulse's level
+        nenv = 10.0 ** (np.asarray(pu["nenv"], dtype=float) / 10.0)
+        nenv = nenv / nenv.mean(axis=1, keepdims=True)
+        nbins = nenv.shape[1]
+        cidx = np.arange(len(t_ph0)) - 1.0
+        tq = t_ph0 + 1e-9 * np.arange(len(t_ph0))
     for b in range(bk.bands):
         if bk.k1[b] <= bk.k0[b] or fcb[b] > 0.47 * sr:
             continue
@@ -343,7 +498,20 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         if not np.any(env > 0):
             continue
         rate = bk.rate(b)
-        if np.any(cyd[b] > 0):
+        if pu:
+            psi = np.interp(tb, tq, cidx)
+            ci = np.clip(np.floor(psi).astype(np.int64) + 1, 0, len(cyc_lin) - 1)
+            fr = (psi - np.floor(psi)) * nbins - 0.5 + nbins  # bin j holds phase (j + 0.5) / nbins
+            # the envelope keeps only the cycle harmonics this band's rate can carry
+            hmax = int(np.clip(np.floor(0.4 * rate / max(fmax, 1.0)), 0, nbins // 2))
+            Fe = np.fft.rfft(nenv[grp[b]])
+            Fe[hmax + 1 :] = 0.0
+            e_g = np.maximum(np.fft.irfft(Fe, nbins), 0.0)
+            j0 =np.floor(fr).astype(np.int64) % nbins
+            wv = fr - np.floor(fr)
+            e2 = e_g[j0] * (1.0 - wv) + e_g[(j0 + 1) % nbins] * wv
+            env = env * np.sqrt(e2) * (cyc_hi if fcb[b] >= GROUP_EDGES[1] else cyc_lin)[ci]
+        elif np.any(cyd[b] > 0):
             pb = np.interp(tb, t8, ph8)
             e2 = np.ones(len(tb))
             for h in range(cyd.shape[1]):
@@ -358,7 +526,8 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     noise_r = bk.synth(YR)[:n]
 
     # -- level: the reference RMS at typical speed, then the edges -----------------------
-    g = core.REF_RMS * float(level) / np.sqrt(max(P_h + P_n, 1e-20))
+    # head_db: the preset's fitted headroom (a static gain <= 0, see orb.fit.rotary.headroom)
+    g = core.REF_RMS * float(level) * 10.0 ** (min(float(p.get("head_db", 0.0)), 0.0) / 20.0) / np.sqrt(max(P_h + P_n, 1e-20))
     out[:, 0] = (harm + noise_l) * g
     out[:, 1] = (harm + noise_r) * g
     e = min(int(EDGE * sr), n // 4)

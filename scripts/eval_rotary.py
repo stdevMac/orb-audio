@@ -29,6 +29,7 @@ The targets below were fixed before any result was seen and are never loosened.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import sys
@@ -75,7 +76,8 @@ COMPARE = {
     "fan": ("fan", ["core:fan"]),
     "drill": ("drill", ["role:drill", "core:drill"]),
     "vacuum": ("vacuum", ["role:vacuum_cleaner", "core:vacuum"]),
-    "motor": ("motor", ["role:washing_machine"]),
+    "motor_hum": ("motor", ["role:washing_machine"]),
+    "motor_small": ("motor", ["role:washing_machine"]),
     "lawn_mower": ("lawn_mower", ["role:lawn_mower"]),
     "chainsaw": ("chainsaw", ["role:chainsaw"]),
     "toothbrush": ("toothbrush", ["role:brushing_teeth"]),
@@ -90,7 +92,8 @@ PROMPTS = {
     "fan": "an electric fan running",
     "drill": "a power drill",
     "vacuum": "a vacuum cleaner",
-    "motor": "a small electric motor whirring",
+    "motor_hum": "an electric motor humming",
+    "motor_small": "a small electric motor whirring",
     "lawn_mower": "a lawn mower",
     "chainsaw": "a chainsaw",
     "toothbrush": "an electric toothbrush",
@@ -157,7 +160,7 @@ def describe(x: np.ndarray, fam: str) -> dict:
     centres = np.arange(R.NF // 2, len(x) - R.NF // 2, R.HOP)
     out = {"f0": float("nan"), "per": 0.0}
     if len(centres) >= 2 and np.any(x):
-        f0, per = R.f0_track(x, SR, lo, hi, centres, fold=(kind == "bed"))
+        f0, per = R.f0_track(x, SR, lo, hi, centres, fold=(kind == "bed"), tracker=R.FAMILIES[fam].get("tracker", "shs"))
         out["per"] = float(np.median(per))
         v = np.isfinite(f0)
         if v.any():
@@ -269,7 +272,7 @@ def family_job(fam: str) -> dict:
     for spec in COMPARE[fam][1]:
         sets[spec] = [comparator_audio(spec, n, 1000 + s) for s in range(N_SYN)]
     dH = [describe(x, fam) for x in H]
-    res = {"family": fam, "n_fit": len(fit), "n_held": len(held), "in_sample": not held, "metrics": {}}
+    res = {"family": fam, "n_fit": len(fit), "n_held": len(held), "in_sample": not held, "thin": R.is_thin(fam), "metrics": {}}
     for k, S in sets.items():
         res["metrics"][k] = set_metrics(S, [describe(x, fam) for x in S], H, dH)
     if F:
@@ -287,10 +290,53 @@ def cost_job(fam: str) -> float:
     return cost(fam)
 
 
+def staged_job(stage: str, fam: str):
+    """family_job and cost_job for one family, kept in `stage` (pickle) so a re-run skips it.
+    The stage holds only files this script wrote (a local scratch directory, never shared input)."""
+    import pickle
+
+    path = os.path.join(stage, f"{fam}.pkl")
+    if os.path.exists(path):
+        with open(path, "rb") as fh:
+            return pickle.load(fh)
+    out = family_job(fam)
+    cpus = os.sched_getaffinity(0)
+    try:
+        c = cost_job(fam)
+    finally:
+        os.sched_setaffinity(0, cpus)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as fh:
+        pickle.dump((out, c), fh)
+    os.replace(tmp, path)
+    return out, c
+
+
 # -- embeddings (main process, <= 4 threads) -------------------------------------
 
 
+EMB_CACHE = os.path.expanduser("~/orb-work/rotary/emb_cache")
+
+
 def embed_all(clips: list[np.ndarray]):
+    """embed_uncached over the clips not embedded before (cache keyed by the audio bytes)."""
+    import hashlib
+
+    os.makedirs(EMB_CACHE, exist_ok=True)
+    keys = [hashlib.sha1(np.ascontiguousarray(x, dtype=np.float32).tobytes()).hexdigest() for x in clips]
+    todo = [i for i, k in enumerate(keys) if not os.path.exists(os.path.join(EMB_CACHE, k + ".json"))]
+    print(f"embedding {len(todo)} new clips ({len(clips) - len(todo)} cached)", flush=True)
+    if todo:
+        A, C, top, ct = embed_uncached([clips[i] for i in todo])
+        for j, i in enumerate(todo):
+            with open(os.path.join(EMB_CACHE, keys[i] + ".json"), "w") as fh:
+                json.dump({"A": A[j].tolist(), "C": C[j].tolist(), "top": top[j], "clap_top": ct[j]}, fh)
+    rows = [json.load(open(os.path.join(EMB_CACHE, k + ".json"))) for k in keys]
+    return (np.array([r["A"] for r in rows], np.float32), np.array([r["C"] for r in rows], np.float32),
+            [r["top"] for r in rows], [r["clap_top"] for r in rows])
+
+
+def embed_uncached(clips: list[np.ndarray]):
     import torch
     from eval_refdist import CLAP_ID, ast_embed
     from transformers import ClapModel, ClapProcessor
@@ -316,6 +362,43 @@ def embed_all(clips: list[np.ndarray]):
     top = [labels[i] for i in P.astype(np.float32).argmax(axis=1)]
     clap_top = [names[i] for i in (C @ T.T).argmax(axis=1)]
     return A, C, top, clap_top
+
+
+# -- reference hygiene ------------------------------------------------------------
+
+
+def fitted_ids(fam: str) -> set[str]:
+    """Every clip id any compared set was fitted from: this family's rotary fit clips and the
+    clips credited by a fitcore comparator preset. They are kept out of the refdist reference."""
+    import importlib
+    import re
+
+    fit, held = R.split(fam)
+    ids = {str(c["id"]) for c in fit}
+    for spec in COMPARE[fam][1]:
+        if spec.startswith("core:"):
+            mod = importlib.import_module(f"orb.render.fits.{spec[5:]}")
+            ids |= {m.group(1) for c in mod.PROVENANCE for m in [re.search(r"clip (\d+)", c)] if m}
+    return ids
+
+
+def excluding_store(ref: str, exclude: set[str]):
+    """A copy of the refdist store whose class ``ref`` lacks the clips in ``exclude`` (keys
+    ``fsd:<id>``). Floors and ceilings stay those of the full class (calibration constants)."""
+    import copy
+
+    from orb.eval.refdist import get_store
+
+    base = get_store()
+    st = copy.copy(base)
+    st.index = copy.deepcopy(base.index)
+    st._refs = {}
+    e = st.index["classes"][ref]
+    keep = [c for c in e["clips"] if base.clips[c]["key"].split(":", 1)[-1] not in exclude
+            or not base.clips[c]["key"].startswith("fsd:")]
+    st.n_excluded = len(e["clips"]) - len(keep)
+    e["clips"], e["n_clips"] = keep, len(keep)
+    return st
 
 
 # -- report -----------------------------------------------------------------------
@@ -367,6 +450,28 @@ def judge(r: dict) -> list[str]:
     return fails
 
 
+CAUSES = (("not evaluable", "not evaluable"), ("spectrum/log-mel/modspec", ("spec ", "logmel ", "modspec ")),
+          ("f0", "f0 err"), ("periodicity", "periodicity"), ("crest", "crest"), ("fused > max", "fused "),
+          ("fused vs comparator", "not below"), ("CLAP", "CLAP"), ("AST", "AST"),
+          ("controls", ("rpm law", "rev peak", "stop tail")), ("hygiene/cost", ("hygiene", "cost")))
+
+
+def causes(results: list[dict]) -> dict[str, list[str]]:
+    """Failure cause -> families failing on it (one failure string can count for one cause only)."""
+    out = {c: [] for c, _ in CAUSES}
+    for r in results:
+        for f in r["fails"]:
+            for c, keys in CAUSES:
+                keys = (keys,) if isinstance(keys, str) else keys
+                if c == "fused > max" and ("not below" in f or not f.startswith("fused ")):
+                    continue
+                if any(k in f for k in keys):
+                    if r["family"] not in out[c]:
+                        out[c].append(r["family"])
+                    break
+    return out
+
+
 def _fmt(v, nd=2):
     return "-" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.{nd}f}"
 
@@ -375,7 +480,8 @@ def table(results: list[dict]) -> str:
     cols = ("spec", "logmel", "modspec", "per", "f0", "crest")
     lines = []
     for r in results:
-        lines.append(f"\n## {r['family']}  (fit {r['n_fit']}, held out {r['n_held']}{', IN-SAMPLE' if r['in_sample'] else ''}; ref {r['ref']})")
+        lines.append(f"\n## {r['family']}  (fit {r['n_fit']}, held out {r['n_held']}{', IN-SAMPLE' if r['in_sample'] else ''}; ref {r['ref']}"
+                     + (f", {r['ref_clips']} ref clips after excluding {r['ref_excluded']} fitted" if "ref_excluded" in r else "") + ")")
         lines.append(f"{'set':22s} " + " ".join(f"{c:>8s}" for c in cols) + f" {'fused':>7s} {'clap':>6s} {'ast_bad':>7s}  ast top-1")
         for k in r["metrics"]:
             mm = r["metrics"][k]
@@ -402,6 +508,10 @@ def main() -> None:
     ap.add_argument("--out", default=os.path.expanduser("~/orb-work/rotary/eval.json"))
     ap.add_argument("--listen", default=None, help="write a listening set (wav + index.md) here")
     ap.add_argument("--no-embed", action="store_true")
+    ap.add_argument("--keep-fit-refs", action="store_true",
+                    help="old behaviour: score against the full reference class, fit clips included")
+    ap.add_argument("--stage", default=None,
+                    help="keep each family's measures here as it finishes and reuse them on a re-run (resumable)")
     a = ap.parse_args()
     from orb.render.fits import rotary as fits
 
@@ -411,9 +521,17 @@ def main() -> None:
         sys.exit(f"no preset for {missing}")
     print("targets (fixed before results):", json.dumps(TARGETS), flush=True)
     ctx = get_context("fork")
-    with ctx.Pool(a.jobs) as pool:
-        outs = pool.map(family_job, fams, chunksize=1)
-        costs = pool.map(cost_job, fams, chunksize=1)
+    if a.stage:
+        # resumable: each family's renders, measures and cost are kept as they finish and
+        # reused by a re-run with the same --stage (delete the directory to start over)
+        os.makedirs(a.stage, exist_ok=True)
+        with ctx.Pool(a.jobs) as pool:
+            done = pool.map(functools.partial(staged_job, a.stage), fams, chunksize=1)
+        outs, costs = [d[0] for d in done], [d[1] for d in done]
+    else:
+        with ctx.Pool(a.jobs) as pool:
+            outs = pool.map(family_job, fams, chunksize=1)
+            costs = pool.map(cost_job, fams, chunksize=1)
     results = [o["res"] for o in outs]
     for r, c in zip(results, costs):
         r["cost"] = c
@@ -433,6 +551,11 @@ def main() -> None:
         for r, o in zip(results, outs):
             fam = r["family"]
             r["fused"], r["clap"], r["ast_bad"], r["ast_top"] = {}, {}, {}, {}
+            store = None
+            if r["ref"] is not None and not a.keep_fit_refs:
+                store = excluding_store(r["ref"], fitted_ids(fam))
+                r["ref_excluded"] = store.n_excluded
+                r["ref_clips"] = store.info(r["ref"])["n_clips"]
             for k, xs in o["audio"].items():
                 idx = [j for j, w in enumerate(where) if w[0] == fam and w[1] == k]
                 key = "real" if k == "held" else k
@@ -445,7 +568,7 @@ def main() -> None:
                 if key == "engine":
                     r["ast_engine_bad"] = sorted({t for t in tops if t in BAD_AST})
                 if r["ref"] is not None and k != "held":
-                    d = distance(xs, r["ref"], SR, embeddings={"clap": C[idx], "ast": A[idx]})
+                    d = distance(xs, r["ref"], SR, store=store, embeddings={"clap": C[idx], "ast": A[idx]})
                     r["fused"][key] = d.get("fused")
                     if "fused_real" in d:
                         r["fused"]["real"] = d["fused_real"]
@@ -456,8 +579,18 @@ def main() -> None:
         json.dump(results, fh, indent=1, default=float)
     if a.listen:
         write_listen(a.listen, outs, results)
-    nf = sum(bool(r["fails"]) for r in results)
-    print(f"\nfamilies failing: {nf}/{len(results)}")
+    main_r = [r for r in results if not r.get("thin")]
+    thin_r = [r for r in results if r.get("thin")]
+    print("\nfailures by cause (main families):")
+    for c, fams_c in causes(main_r).items():
+        print(f"  {c:26s} {len(fams_c):2d}  {', '.join(fams_c)}")
+    if thin_r:
+        # too few uploaders (< 3) or no held-out set: listed, never counted (as in the solids eval)
+        print("\nthin families (not counted):")
+        for r in thin_r:
+            print(f"  {r['family']:14s} {len(r['fails'])} failed: {'; '.join(r['fails'][:4]) or 'met'}")
+    nf = sum(bool(r["fails"]) for r in main_r)
+    print(f"\nfamilies failing: {nf}/{len(main_r)} (+ {len(thin_r)} thin, not counted)")
     print("targets: OK" if nf == 0 else f"targets: {nf} FAILED")
 
 
