@@ -982,7 +982,8 @@ def pool(name: str, stats: dict[str, dict]) -> tuple[dict, dict]:
         if len(fq) >= max(3, len(ok) / 3):
             B = int(np.clip(round(float(np.median(fq)) / f_nom), 2, 12))
             blades = [B, round(float(np.median(ex)), 2)]
-            whine = [w for w in whine if abs(w[0] - B) > 0.3]
+            # a whine nearest the blade order is that line seen off the tracked shaft (fan 2.66)
+            whine = [w for w in whine if abs(w[0] - B) >= 0.5]
         diag["blades"] = {"clips": len(fq), "line_hz_median": float(np.median(fq)) if fq else None, "blades": blades}
     # trajectory statistics
     vals = list(ok.values())
