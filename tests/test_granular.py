@@ -124,16 +124,49 @@ def test_level_law_quantiles_and_bounded_tail():
     assert G.level_top(short, 0.4) < G.level_top(short, 1.0) < lev["hi"]
 
 
-def test_step_cap_rarely_bites():
-    """The joint cap on a step grain (grain level + step level offset) limits
-    at most a few grains in a thousand of the shipped step presets."""
+def test_spread_does_not_pile_levels_at_the_clip():
+    """The spread scales a clipped law: no mass piles at the top (gravel had its
+    grains stacked at `hi`)."""
+    lev = _preset()["lev"]
+    pile = []
+    for s in (1.0, 2.0):
+        v = G.levels(lev, np.random.default_rng(2), 200_000, s)
+        pile.append(np.mean(v >= G.level_top(lev, s) - 1e-9))
+        assert abs(np.median(v)) < 0.3
+    assert pile[1] <= pile[0] + 1e-4  # the share at the top is the law's own, whatever the spread
+
+
+def test_step_levels_are_bounded_by_step_top():
+    """A step grain (grain level + its step's truncated Gaussian offset) never
+    exceeds `step_top`, for every shipped step preset."""
     rng = np.random.default_rng(4)
-    for nm, p in G.PRESETS.items():
-        if p["kind"] != "steps":
-            continue
+    for nm, p in [("test", _preset("steps"))] + [(k, v) for k, v in G.PRESETS.items() if v["kind"] == "steps"]:
         sp, sd = float(p["cal"].get("spread", 1.0)), float(p["steps"].get("sd_db", 2.0))
-        v = G.levels(p["lev"], rng, 2_000_000, sp) + np.clip(rng.normal(0.0, sd, 2_000_000), -3 * sd, 3 * sd)
-        assert np.mean(v > G.step_top(p["lev"], sp, sd)) < 5e-3, nm
+        off = np.clip(rng.normal(0.0, sd, 500_000), -G.STEP_TOP_SD * sd, G.STEP_TOP_SD * sd)
+        v = G.levels(p["lev"], rng, 500_000, sp) + off
+        assert v.max() <= G.step_top(p["lev"], sp, sd) + 1e-9, nm
+
+
+def test_decay_groups_and_ringing_modes():
+    """The decay groups cross over smoothly and sum to one; a grain of an atom
+    with a ringing mode rings at its frequency, the high group of an atom
+    with a short high-band decay dies sooner."""
+    f = np.linspace(0.0, 24000.0, 2001)
+    gm = G.group_masks(f)
+    assert gm.shape == (len(G.T60_EDGES) + 1, len(f)) and np.allclose(gm.sum(axis=0), 1.0)
+    a = {**_atom(np.log2(3000.0), 0.01), "modes": [[1.0, 2500.0, 0.02, 0.0, 0.3]]}
+    h = G.kernel(a, SR, np.random.default_rng(0))
+    assert len(h) >= int(0.3 * SR)
+    tail = h[int(0.06 * SR): int(0.2 * SR)]
+    S = np.abs(np.fft.rfft(tail * np.hanning(len(tail))))
+    fq = np.fft.rfftfreq(len(tail), 1 / SR)
+    assert abs(fq[int(np.argmax(S))] / 2500.0 - 1.0) < 0.1
+    b = {**_atom(np.log2(3000.0), 0.03), "t60b": [1.0, 1.0, 0.3]}
+    c = {**_atom(np.log2(3000.0), 0.03), "t60b": [1.0, 1.0, 1.0]}
+    e = lambda h: float(np.sum(h[int(0.01 * SR): int(0.03 * SR)] ** 2))  # noqa: E731
+    hb = [G.kernel(b, SR, np.random.default_rng(s)) for s in range(4)]
+    hc = [G.kernel(c, SR, np.random.default_rng(s)) for s in range(4)]
+    assert np.mean([e(x) for x in hb]) < 0.8 * np.mean([e(x) for x in hc])
 
 
 def test_controls_act():
@@ -229,6 +262,26 @@ def test_level_law_fit_recovers_a_pareto_tail():
     assert np.allclose(f["q"], lev["q"], atol=0.5)
     assert abs(f["sc"] - 4.0) < 0.8 and abs(f["xi"] - 0.2) < 0.12
     assert f["hi"] <= 30.0
+
+
+def test_mode_fit_recovers_a_ring():
+    """`_modes` finds a damped partial after a click: its frequency, its energy
+    in the ring window re the burst, its t60; and nothing on plain noise."""
+    from orb.fit import granular as fg
+
+    rng = np.random.default_rng(0)
+    n = SR
+    x = 1e-4 * rng.standard_normal(n)
+    on = SR // 2
+    t = np.arange(n - on) / SR
+    x[on: on + 48] += 0.3 * rng.standard_normal(48)
+    x[on:] += 0.05 * np.sin(2 * np.pi * 3100.0 * t) * 10 ** (-3 * t / 0.25)
+    m = fg._modes(x, on, int(0.0065 * SR), SR)
+    assert np.isfinite(m[0]).all()
+    assert abs(m[0, 0] / 3100.0 - 1.0) < 0.01
+    assert 0.12 < m[0, 2] < 0.5
+    noise = rng.standard_normal(n)
+    assert not np.isfinite(fg._modes(noise, on, int(0.0065 * SR), SR)[:, 0]).any()
 
 
 def test_detected_rate_of_a_render_matches_its_process():

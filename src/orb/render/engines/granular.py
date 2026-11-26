@@ -11,11 +11,15 @@ grains    a per-family dictionary of *atoms* (k-means prototypes of the grains
           spectrum on 24 log bands (50 Hz - 20 kHz, dB re the excess over the
           local background at the grain), its spread from grain to grain, the
           decay (t60: median and spread), attack, tonality with its frequency
-          and chirp, the atom's share of the grains and its level offset. A
-          grain is band-shaped noise (plus, for tonal atoms, a chirped partial)
-          under an attack / exponential-decay envelope, normalised so that its
-          first 2 ms carry unit energy: the grain level law is then the level
-          the detector measures.
+          and chirp, the decay of three band groups (under 1 kHz, 1-4 kHz,
+          over 4 kHz) re the grain's, its ringing modes (per rank: the share
+          of grains that ring, frequency law, energy 8-50 ms after the onset
+          re the burst, t60), the atom's share of the grains and its level
+          offset. A grain is band-shaped noise, each band group under its own
+          attack / exponential-decay envelope, plus for tonal atoms a chirped
+          partial and for ringing ones damped partials (glass, metal, key
+          caps, bubbles), normalised so that its first 2 ms carry unit
+          energy: the grain level law is then the level the detector measures.
 arrivals  a point process fitted to the detected onsets: a gamma renewal
           process (inter-onset CV under 1: keyboard, zipper teeth) or a Hawkes
           process with an exponential kernel (rate, branching ratio, decay;
@@ -25,8 +29,8 @@ arrivals  a point process fitted to the detected onsets: a gamma renewal
 levels    the grain level law: an absolute median `a0` (dB, the detector's
           units) and the law in dB re it: fitted quantiles up to 90 %
           and a generalised Pareto tail above (shape, scale), truncated at the
-          largest level seen (at most +30 dB). Heavy tails give the crest of
-          sparse sounds.
+          largest level seen (at most +30 dB), then scaled by the calibrated
+          spread. Heavy tails give the crest of sparse sounds.
 bed       the continuous part under the grains: the texture model (`core`
           noise layer: band levels, level distributions, modulation spectra)
           fitted on the recording with its grains taken out (spectral median
@@ -41,7 +45,11 @@ steps     (footsteps) a compound: steps at the fitted pace (gamma renewal),
           each with a heel and a toe contact envelope fitted on the median
           step of the recordings; the grains of the surface arrive inside the
           step with the envelope as their intensity, over a band-shaped body
-          noise with the step's own spectrum and envelope.
+          noise with the step's own spectrum and envelope. A step's level is a
+          Gaussian offset (the recordings' step-to-step sd, truncated at
+          `STEP_TOP_SD` sd) on its grains and body; the grain level law is the
+          residual within a step (the fit takes the step level and the
+          envelope coupling out of the detected levels).
 
 After the statistics are fitted, a closed loop (`orb.fit.granular.calibrate`)
 renders the preset, measures it with the same detector and thresholds as the
@@ -49,7 +57,9 @@ recordings, and corrects the grain rate (event rate), the grain level (median
 event level), the level spread (level width and crest factor), the clustering
 (inter-onset CV) and the bed or step-body level (bed-to-grain energy ratio, by
 the same median clipping as the recordings); the iterate with the lowest
-event distance is kept. `PRESETS[name]["cal"]` holds those factors. The output
+event distance is kept, then the bed is capped at the recordings' ratio less
+2 dB (lowered, or dropped, until the render is at most there) and the grains
+recalibrated with the bed held. `PRESETS[name]["cal"]` holds those factors. The output
 gain then brings the render to the reference loudness, lowered so that the
 default render peaks at most at 0.4 and a render at the loudest corners of
 the controls at most at 0.7: peaks stay bounded without a limiter, and sparse
@@ -94,7 +104,12 @@ LFC = np.log2(FC)
 LP = (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9)  # level-law quantiles stored below the tail
 TAIL = 0.9  # above this probability the level law is the fitted Pareto tail
 TOP_P = 1e-6  # the tail stops at this exceedance probability: one grain in a million is the loudest drawn
-STEP_TOP_SD = 1.5  # steps: a grain plus its step's level offset stops this many step sd above the grain law's top
+STEP_TOP_SD = 2.0  # steps: a step's level offset is a Gaussian truncated at this many sd
+T60_EDGES = (1000.0, 4000.0)  # decay groups: a grain's noise decays at its own rate below, between and above
+T60B_MAX = 3.0  # a group's decay is at most this factor off the grain's
+NMODES = 3  # ringing modes per grain at most
+RING = (0.008, 0.050)  # s after the onset: the window where the modes are measured and matched
+MODE_T60_MAX = 0.8  # s
 VARIANTS = 6  # hand: kernels drawn per atom and render
 PEAK_MS = 2.0  # a kernel's first 2 ms carry unit energy
 MAX_GRAINS = 400_000  # hand: cost guard per render
@@ -204,25 +219,64 @@ def levels(lev: dict, rng: np.random.Generator, m: int, spread: float = 1.0) -> 
     up = u > TAIL
     if up.any():
         out[up] = q[-1] + _tail(lev, (u[up] - TAIL) / (1.0 - TAIL))
-    return np.clip(out * float(spread), lo, hi)
+    # clipped, then spread: clipping after the spread piled every grain above hi / spread at hi
+    return np.clip(out, lo, hi) * float(spread)
 
 
 def level_top(lev: dict, spread: float = 1.0) -> float:
     """The loudest level (dB re the median) `levels` can draw: the tail at
-    `TOP_P`, scaled by `spread`, clipped at `hi`."""
+    `TOP_P`, clipped at `hi`, scaled by `spread`."""
     top = float(lev["q"][-1]) + float(_tail(lev, 1.0))
-    return float(np.clip(top * float(spread), float(lev["lo"]), float(lev["hi"])))
+    return float(np.clip(top, float(lev["lo"]), float(lev["hi"]))) * float(spread)
 
 
 def step_top(lev: dict, spread: float, sd_db: float) -> float:
     """The loudest grain level of a step (dB re the median, before the
-    envelope coupling and the weight term): a grain level plus its step's
-    Gaussian level offset, capped at the grain law's top plus `STEP_TOP_SD`
-    sd. Adding the two tops (+3 sd) would bound a one-in-a-billion coincidence
-    and leave footsteps 7-12 dB quieter; the cap limits the loudest few
-    grains in a thousand or fewer (`tests/test_granular.py`), and the
-    calibration renders with it."""
+    envelope coupling and the weight term): the grain law's top plus the
+    largest step offset (the Gaussian is truncated at `STEP_TOP_SD` sd).
+    The grain law of steps is the residual within a step (the step-to-step
+    level and the envelope are taken out in the fit), so the two add."""
     return level_top(lev, spread) + STEP_TOP_SD * float(sd_db)
+
+
+def group_masks(f: np.ndarray) -> np.ndarray:
+    """(groups, len(f)): smooth crossover weights (half an octave) of the
+    decay groups split at `T60_EDGES`; they sum to 1 at every frequency."""
+    lf = np.log2(np.maximum(np.asarray(f, dtype=float), 1.0))
+    u = [np.clip((lf - np.log2(e)) / 0.5 + 0.5, 0.0, 1.0) for e in T60_EDGES]
+    out, rest = [], np.ones_like(lf)
+    for v in u:
+        out.append(rest * (1.0 - v))
+        rest = rest * v
+    out.append(rest)
+    return np.stack(out)
+
+
+def _ring(atom: dict, L: int, sr: int, rng: np.random.Generator, size: float, wet: float, shift_oct: float,
+          decay: float, burst: float, t: np.ndarray) -> np.ndarray | None:
+    """The ringing modes of one grain (damped partials), each with its fitted
+    energy in the `RING` window re the energy `burst` of the grain's burst."""
+    md = atom.get("modes")
+    if not md:
+        return None
+    u = rng.uniform()
+    y = np.zeros(L)
+    r0, r1 = int(RING[0] * sr), min(L, int(RING[1] * sr))
+    for p, fm, fsd, db, t6 in md:
+        if u >= p:  # the ranks are nested: a grain with the 2nd mode has the 1st
+            break
+        f0 = float(fm) * 2.0 ** (float(fsd) * rng.standard_normal() - np.log2(size) - shift_oct)
+        if not 20.0 < f0 < 0.45 * sr:
+            continue
+        t60 = float(np.clip(float(t6) * size * decay, 0.005, MODE_T60_MAX))
+        env = (1.0 - np.exp(-t / 3e-4)) * 10.0 ** (-3.0 * t / t60)
+        s = np.sin(core.TAU * f0 * t + rng.uniform(0, core.TAU)) * env
+        em = float(np.sum(s[r0:r1] ** 2))
+        if em <= 0 or r1 <= r0:
+            continue
+        g = float(db) - (4.0 * wet * max(np.log2(f0 / 1000.0), 0.0) if wet > 0 else 0.0)
+        y += s * np.sqrt(10.0 ** (g / 10.0) * burst / em)
+    return y
 
 
 def _shape_db(spec, sd, f: np.ndarray, rng, shift_oct: float, wet: float) -> np.ndarray:
@@ -244,16 +298,30 @@ def kernel(atom: dict, sr: int, rng: np.random.Generator, size: float = 1.0, wet
     t60m, t60s = atom["t60"]
     t60 = float(np.clip(t60m * 10.0 ** (t60s * rng.standard_normal()) * size * (1.0 + wet) * decay, 0.002, 1.5))
     att = float(np.clip(atom.get("att", 0.0005), 5e-5, 0.05))
-    L = min(int((t60 + 3.0 * att) * sr) + 16, int(1.6 * sr))
+    tb = atom.get("t60b")
+    tbm = float(max(tb)) if tb else 1.0
+    L = int((t60 * tbm + 3.0 * att) * sr) + 16
+    if atom.get("modes"):
+        L = max(L, int(max(m[4] for m in atom["modes"]) * size * decay * sr) + 16, int(RING[1] * sr) + 16)
+    L = min(L, int(1.6 * sr))
     t = np.arange(L) / sr
-    env = (1.0 - np.exp(-t / att)) * 10.0 ** (-3.0 * t / t60)
+    rise = 1.0 - np.exp(-t / att)
+    env = rise * 10.0 ** (-3.0 * t / t60)
     nf = core.fast_len(L)
     f = np.fft.rfftfreq(nf, 1.0 / sr)
     g = _shape_db(atom["spec"], float(atom.get("sd", 0.0)), f, rng, float(np.log2(size)) + shift_oct, wet)
     g = 10.0 ** (g / 20.0)
     g[f < 20.0] = 0.0
     g *= np.clip((0.49 * sr - f) / (0.02 * sr), 0.0, 1.0)
-    y = np.fft.irfft(np.fft.rfft(rng.standard_normal(nf)) * g, nf)[:L] * env
+    X = np.fft.rfft(rng.standard_normal(nf))
+    if tb:
+        # each decay group of the noise with its own decay (high bands die sooner in most recordings)
+        gm = group_masks(f * 2.0 ** (np.log2(size) + shift_oct))
+        y = np.zeros(L)
+        for r, m in zip(tb, gm):
+            y += np.fft.irfft(X * g * m, nf)[:L] * rise * 10.0 ** (-3.0 * t / (t60 * float(r)))
+    else:
+        y = np.fft.irfft(X * g, nf)[:L] * env
     ton = float(atom.get("ton", 0.0))
     if ton > 0.02:
         fm, fsd = atom["f"]
@@ -264,6 +332,11 @@ def kernel(atom: dict, sr: int, rng: np.random.Generator, size: float = 1.0, wet
             ey, es = float(np.sqrt(np.sum(y * y))), float(np.sqrt(np.sum(s * s)))
             if ey > 0 and es > 0:
                 y = np.sqrt(1.0 - ton) * y / ey + np.sqrt(ton) * s / es
+    if atom.get("modes"):
+        burst = float(np.sum(y[: int(0.0065 * sr)] ** 2))
+        ring = _ring(atom, L, sr, rng, size, wet, shift_oct, decay, burst, t)
+        if ring is not None:
+            y = y + ring
     k = min(L, max(8, int(PEAK_MS * 1e-3 * sr)))
     pk = float(np.sqrt(np.sum(y[: k + int(3 * att * sr)] ** 2)))
     y = y / max(pk, 1e-12)
@@ -404,7 +477,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         cdf = np.cumsum(e)
         cdf = cdf / max(cdf[-1], 1e-12)
         sd = float(st.get("sd_db", 2.0))
-        sdb = np.clip(rng.normal(0.0, sd, len(T)), -3.0 * sd, 3.0 * sd)  # the step bodies stay bounded too
+        sdb = np.clip(rng.normal(0.0, sd, len(T)), -STEP_TOP_SD * sd, STEP_TOP_SD * sd)
         G = float(st["grains"]) * float(cal.get("rate", 1.0)) * density * intensity * np.sqrt(weight) * (1.0 - 0.5 * wet)
         counts = rng.poisson(G, len(T)) if G > 0 else np.zeros(len(T), int)
         tt = np.concatenate([T[i] + np.interp(rng.uniform(0, 1, c), cdf, tg) for i, c in enumerate(counts)]) if counts.sum() else np.zeros(0)

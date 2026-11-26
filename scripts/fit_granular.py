@@ -31,7 +31,7 @@ from orb.fit import SR, library, pack, segment  # noqa: E402
 from orb.fit import granular as fg  # noqa: E402
 
 STORE = os.path.expanduser("~/orb-work/refs/cache")
-CACHE = os.path.expanduser("~/orb-work/granular/cache")
+CACHE = os.path.expanduser("~/orb-work/granular/cache2")  # 2: ring modes, decay groups, step-relative levels
 OUT = os.path.join(ROOT, "src", "orb", "render", "fits", "granular")
 CAP = 40  # clips analysed per family
 FIT_CAP = 24  # clips a preset is fitted on
@@ -68,7 +68,8 @@ FAMILIES: dict[str, dict] = {
     "zipper": dict(kind="gesture", ref="zipper", bed=True, width=0.3, prompt="a zipper being zipped"),
     "keyboard": dict(kind="bed", ref="keyboard", role="keyboard_typing", bed=False, width=0.5,
                      prompt="typing on a computer keyboard"),
-    "cutlery": dict(kind="bed", ref="cutlery", role="cutlery_clink", bed=True, width=0.6,
+    # no bed: what the median clipping leaves of cutlery is the ring tails, and noise in their place is heard as hiss
+    "cutlery": dict(kind="bed", ref="cutlery", role="cutlery_clink", bed=False, width=0.6,
                     prompt="cutlery and dishes clinking"),
 }
 

@@ -41,12 +41,17 @@ GRAIN_SHARE = 0.85  # the loudest single grain may take this share of `PEAK_BOUN
 # The bed is calibrated this much under the recordings' median bed-to-grain ratio: a bed
 # louder than the real one is heard as hiss (noise is a release blocker), a slightly quieter one is not.
 BED_MARGIN_DB = 2.0
+# with no bed, render events this far under the recording's 10 % level are
+# not counted (`measure`): a recording's floor hides them
+FLOOR_DB = 10.0
 # The bed alone may show at most this share of the recordings' detected event rate: the
 # events are the grains' (calibrated), the bed only breathes (frying's bed made 90 / s by itself).
 BED_EVENTS = 0.1
 BED_DEPTHS = (1.0, 0.7, 0.5, 0.35, 0.25, 0.15, 0.08, 0.0)
 # a calibration iterate worse than the best by this much restarts from the best
 BACKTRACK = 0.15
+COUPLE = 0.5  # steps: a grain's level follows its step's envelope by this share (dB per dB)
+BED_CAP_MIN = 0.02  # a bed the cap must lower below this gain is dropped
 
 
 def norm(x: np.ndarray) -> np.ndarray:
@@ -117,6 +122,49 @@ def bed_split(x: np.ndarray, sr: int = SR) -> np.ndarray:
 
 # -- grains ---------------------------------------------------------------------------------
 
+RING_NFFT = 4096
+MODE_PROM_DB = 15.0  # a ring peak stands this far over the ring's own spectral median
+MODE_OVER_PRE_DB = 10.0  # ... and over the same bin before the onset (no steady tone of the room)
+
+
+def _modes(x: np.ndarray, on: int, win: int, sr: int = SR) -> np.ndarray:
+    """The ringing modes of a grain: (`G.NMODES`, 3) rows of frequency (Hz),
+    energy in the ring window (`G.RING` s after the onset) in dB re the
+    energy of the burst (its first `win` samples), and t60 (s, from the drop
+    between the two halves of the ring window); NaN rows where there is none.
+    A mode is a spectral peak `MODE_PROM_DB` over the ring's spectral median
+    and `MODE_OVER_PRE_DB` over the same bins before the onset."""
+    out = np.full((G.NMODES, 3), np.nan)
+    r0, rl = on + int(G.RING[0] * sr), int((G.RING[1] - G.RING[0]) * sr)
+    if on - rl < 0 or r0 + rl > len(x):
+        return out
+    hw = np.hanning(rl)
+    P = np.abs(np.fft.rfft(x[r0 : r0 + rl] * hw, RING_NFFT)) ** 2
+    Pp = np.abs(np.fft.rfft(x[on - rl : on] * hw, RING_NFFT)) ** 2
+    L = 10 * np.log10(P + 1e-30)
+    base = signal.medfilt(L, 61)
+    fq = np.fft.rfftfreq(RING_NFFT, 1.0 / sr)
+    pk, pr = signal.find_peaks(L - base, height=MODE_PROM_DB, distance=6)
+    pk = pk[(fq[pk] > 150.0) & (fq[pk] < 0.45 * sr)]
+    if not len(pk):
+        return out
+    Pps = np.convolve(Pp, np.ones(5), mode="same")
+    Ps = np.convolve(P, np.ones(5), mode="same")
+    pk = pk[10 * np.log10(Ps[pk] / np.maximum(Pps[pk], 1e-30)) > MODE_OVER_PRE_DB]
+    pk = pk[np.argsort(-Ps[pk])][: G.NMODES]
+    eb = float(np.sum(x[on : on + win] ** 2))
+    if eb <= 0:
+        return out
+    h = rl // 2
+    hh = np.hanning(h)
+    Q1 = np.convolve(np.abs(np.fft.rfft(x[r0 : r0 + h] * hh, RING_NFFT)) ** 2, np.ones(5), mode="same")
+    Q2 = np.convolve(np.abs(np.fft.rfft(x[r0 + h : r0 + 2 * h] * hh, RING_NFFT)) ** 2, np.ones(5), mode="same")
+    for i, j in enumerate(sorted(pk, key=lambda j: -Ps[j])):
+        em = 2.0 * Ps[j] / RING_NFFT / float(np.mean(hw**2))  # the mode's energy over the window (Parseval)
+        drop = 10 * np.log10(max(Q1[j], 1e-30) / max(Q2[j], 1e-30))
+        out[i] = (fq[j], 10 * np.log10(em / eb), float(np.clip(60.0 * (h / sr) / max(drop, 0.3), 0.01, G.MODE_T60_MAX)))
+    return out
+
 
 def grain_features(x: np.ndarray, bed: np.ndarray, det: dict, sr: int = SR, cap: int = 500,
                    rng: np.random.Generator | None = None) -> dict:
@@ -132,7 +180,9 @@ def grain_features(x: np.ndarray, bed: np.ndarray, det: dict, sr: int = SR, cap:
     B = band_matrix(nf, sr)
     fq = np.fft.rfftfreq(nf, 1.0 / sr)
     w = np.r_[np.hanning(2 * pre)[:pre], np.hanning(2 * (win - pre))[win - pre :]]
-    out = {k: [] for k in ("spec", "t60", "att", "ton", "f", "chirp", "a", "t")}
+    hw = np.hanning(win)
+    GM = G.group_masks(fq)  # (groups, bins): the engine's decay groups
+    out = {k: [] for k in ("spec", "t60", "att", "ton", "f", "chirp", "a", "t", "t60b", "modes")}
     for i in idx:
         s = int(t[i] * sr) - pre
         if s < 0 or s + 2 * win >= len(x):
@@ -163,6 +213,19 @@ def grain_features(x: np.ndarray, bed: np.ndarray, det: dict, sr: int = SR, cap:
         pk = int(np.argmax(e))
         lo = np.nonzero(e[:pk] < 0.1 * e[pk])[0]
         rise = (pk - lo[-1]) / sr if len(lo) else pre / sr
+        # decay by band group: the excess energy in a second window of the same length
+        sp_ = lambda v: np.abs(np.fft.rfft(v * hw, nf)) ** 2  # noqa: E731
+        e1 = GM @ np.maximum(sp_(x[s : s + win]) - sp_(bed[s : s + win]), 0.0)
+        e2 = GM @ np.maximum(sp_(x[s + win : s + 2 * win]) - sp_(bed[s + win : s + 2 * win]), 0.0)
+        live_g = e1 > 0.01 * max(float(e1.sum()), 1e-30)
+        tb = np.full(len(GM), np.nan)
+        if live_g.sum() >= 2:
+            drop = 10 * np.log10(np.maximum(e1, 1e-30) / np.maximum(e2, 1e-30))
+            lt = np.log(60.0 * (win / sr) / np.clip(drop, 0.5, 60.0))
+            wg = np.where(live_g, e1, 0.0) / e1[live_g].sum()
+            tb[live_g] = np.exp(lt[live_g] - float(np.sum(wg[live_g] * lt[live_g])))
+        out["t60b"].append(tb)
+        out["modes"].append(_modes(x, s + pre, win, sr))
         out["spec"].append(sp)
         out["t60"].append(float(t60[i]) if np.isfinite(t60[i]) else np.nan)
         out["att"].append(max(rise / 2.3, 5e-5))
@@ -354,7 +417,17 @@ def analyse_steps(x: np.ndarray, sr: int = SR, seed: int = 0) -> dict | None:
         in_step[s : s + L] = True
     dt = det["t"]
     inside = in_step[np.minimum((dt * sr).astype(int), len(x) - 1)]
-    gf = grain_features(x, bed, {**det, "t": dt[inside], "a": det["a"][inside], "t60": det["t60"][inside]}, sr,
+    # the grain levels within their step: the step's own level (its peak re the
+    # clip's median step) and the envelope coupling are the engine's, taken out
+    # here so that the level law is only the residual (they were counted twice)
+    pk_on = np.array([10 * np.log10(max(float(np.max(e[s // k : s // k + 150])) if s // k < nfr else 0.0, 1e-20))
+                      for s in on])
+    own = np.clip(np.searchsorted(on / sr, dt, side="right") - 1, 0, len(on) - 1)
+    rel_t = dt - on[own] / sr
+    ee = np.interp(rel_t, np.arange(len(E)) / fs, E, right=0.0)
+    a_rel = (det["a"] - (pk_on[own] - np.median(pk_on))
+             - COUPLE * 10 * np.log10(np.maximum(ee / max(E.max(), 1e-12), 1e-3)))
+    gf = grain_features(x, bed, {**det, "t": dt[inside], "a": a_rel[inside], "t60": det["t60"][inside]}, sr,
                         rng=np.random.default_rng(seed))
     # the body: what the median clipping leaves inside the steps, over the clip's background
     B = band_matrix(NFFT, sr)
@@ -500,7 +573,7 @@ def atoms(gfs: list[dict], k: int = 6, seed: int = 0, per_clip: int = 200) -> tu
     the median grain, residual levels within the atoms in dB, the median
     grain level)."""
     rng = np.random.default_rng(seed)
-    S, T6, TON, F, CH, A, ATT = [], [], [], [], [], [], []
+    S, T6, TON, F, CH, A, ATT, TB, MO = [], [], [], [], [], [], [], [], []
     for g in gfs:
         m = len(g["a"])
         if m == 0:
@@ -509,7 +582,9 @@ def atoms(gfs: list[dict], k: int = 6, seed: int = 0, per_clip: int = 200) -> tu
         a = g["a"]  # the detector's level, in the units of the clip at RMS 0.1
         S.append(g["spec"][sel]), T6.append(g["t60"][sel]), TON.append(g["ton"][sel]), F.append(g["f"][sel])
         CH.append(g["chirp"][sel]), A.append(a[sel]), ATT.append(g["att"][sel])
-    S, T6, TON, F, CH, A, ATT = (np.concatenate(v) for v in (S, T6, TON, F, CH, A, ATT))
+        TB.append(g["t60b"][sel] if "t60b" in g else np.full((len(sel), len(G.T60_EDGES) + 1), np.nan))
+        MO.append(g["modes"][sel] if "modes" in g else np.full((len(sel), G.NMODES, 3), np.nan))
+    S, T6, TON, F, CH, A, ATT, TB, MO = (np.concatenate(v) for v in (S, T6, TON, F, CH, A, ATT, TB, MO))
     med_t60 = float(np.nanmedian(T6)) if np.isfinite(T6).any() else 0.01
     lt = np.log2(np.where(np.isfinite(T6), T6, med_t60) / med_t60)
     X = np.c_[np.maximum(S, -40.0) / 6.0, np.clip(lt, -3, 3), 3.0 * TON]
@@ -536,11 +611,37 @@ def atoms(gfs: list[dict], k: int = 6, seed: int = 0, per_clip: int = 200) -> tu
                     "att": float(np.median(ATT[sel])), "ton": ton,
                     "f": [float(np.median(fv)), float(np.clip(np.std(np.log2(np.maximum(fv, 20.0))), 0.05, 1.5))],
                     "chirp": float(np.median(CH[sel])) if ton > 0.2 else 0.0})
-    keep = np.isin(lab, [c for c in range(k) if (lab == c).sum() >= 5])
+        tb = TB[sel]
+        if np.isfinite(tb).sum(axis=0).min() >= 5:
+            r = np.exp(np.nanmedian(np.log(tb), axis=0))
+            out[-1]["t60b"] = [float(v) for v in np.clip(r, 1.0 / G.T60B_MAX, G.T60B_MAX)]
+        md = mode_law(MO[sel])
+        if md:
+            out[-1]["modes"] = md
+    keep =np.isin(lab, [c for c in range(k) if (lab == c).sum() >= 5])
     M = float(np.median(A[keep]))
     for a in out:
         a["db"] -= M
     return out, resid[keep], M
+
+
+MODE_MIN_SHARE = 0.15  # a ranked mode enters an atom when at least this share of its grains ring with it
+
+
+def mode_law(mo: np.ndarray) -> list:
+    """The ringing modes of an atom from its grains' `_modes` rows (grains x
+    rank x (f, dB re burst, t60)): per rank, [share of the grains that have
+    it, median frequency, sd of log2 frequency, median dB, median t60]."""
+    out = []
+    for r in range(mo.shape[1] if mo.ndim == 3 else 0):
+        ok = np.isfinite(mo[:, r, 0])
+        if ok.mean() < MODE_MIN_SHARE or ok.sum() < 5:
+            break
+        f, d, t6 = mo[ok, r, 0], mo[ok, r, 1], mo[ok, r, 2]
+        out.append([float(ok.mean()), float(np.exp(np.median(np.log(f)))),
+                    float(np.clip(np.std(np.log2(f)), 0.02, 1.5)), float(np.clip(np.median(d), -40.0, 10.0)),
+                    float(np.exp(np.median(np.log(t6))))])
+    return out
 
 
 def level_law(r: np.ndarray) -> dict:
@@ -589,7 +690,7 @@ def assemble(name: str, kind: str, an: list[dict], cfg: dict, bed_of=None) -> di
                       "heel": np.median([a["heel"] for a in an], axis=0).tolist(),
                       "toe": np.median([a["toe"] for a in an], axis=0).tolist(),
                       "len": float(np.median([a["len"] for a in an])), "grains": float(np.median([a["grains_per_step"] for a in an])),
-                      "sd_db": float(np.median([a["sd_db"] for a in an])), "couple": 0.5, "first": 0.03,
+                      "sd_db": float(np.median([a["sd_db"] for a in an])), "couple": COUPLE, "first": 0.03,
                       "body": {"spec": np.median([a["body_db"] for a in an], axis=0).tolist(), "g": 1.0},
                       "b2g_db": float(np.median([a["b2g_db"] for a in an]))}
     p["b2g_db"] = float(np.median([a["b2g_db"] for a in an]))
@@ -755,15 +856,21 @@ def measure(p: dict, targets: list[dict], split: float, n: int, seeds=(0, 1)) ->
     target - render), the bed-to-grain ratio error (render - `split`, by the
     same median clipping as the recordings), the render's RMS, `events`, the
     distance of `microevents.distance`, and `loss`, what the calibration
-    minimises: `events` + (|split error| + |crest error|) / 20."""
+    minimises: `events` + (|split error| + |crest error|) / 20. With no bed,
+    render events more than `FLOOR_DB` under a recording's 10 % level are
+    not counted."""
     rr, d10, d50, d90, dw, dcv, dcr, ev, rms, sp = [], [], [], [], [], [], [], [], [], []
+    silent = p.get("bed") is None
     for s in seeds:
         y = _render({**p, "gain": 1.0}, n, 100 + s)
         rms.append(float(np.sqrt(np.mean(y**2))))
         sp.append(split_ratio(y, SR) - split)
         for T in targets:
-            sm = microevents.summary(microevents.detect(y, SR, T["thr"]))
             ts = T["sm"]
+            # no bed: the render's floor is silence, where the beating of ring tails
+            # passes the detector as events far under any the recordings' floor lets through
+            fl = ts["aq"][0] - FLOOR_DB if silent and np.isfinite(ts["aq"][0]) else None
+            sm = microevents.summary(microevents.detect(y, SR, T["thr"]), floor=fl)
             rr.append(np.log2(max(ts["rate"], 0.1) / max(sm["rate"], 0.1)))
             ev.append(microevents.distance(ts, sm)["total"])
             if sm["n"] >= 8 and ts["n"] >= 8:
@@ -778,30 +885,20 @@ def measure(p: dict, targets: list[dict], split: float, n: int, seeds=(0, 1)) ->
     return m
 
 
-def calibrate(p: dict, an: list[dict], n: int, iters: int = 10, log=None) -> dict:
-    """Analysis by synthesis, in the recordings' units: render at output gain
-    1, detect with each recording's own thresholds, and correct the grain
-    rate (event rate), the grain level (the bed-to-grain energy ratio, by
-    the same median clipping as the recordings), the spread of the level law
-    (level width and crest factor) and the clustering (Hawkes branching
-    ratio, renewal CV, or step-to-step level spread: inter-onset CV) until
-    they match. The best iterate (lowest `loss`) is kept; an iterate worse
-    than the best by `BACKTRACK` restarts from the best with the step
-    halved (heterogeneous families, e.g. fire, otherwise drift away); then
-    the output gain is set."""
+def _loop(p: dict, T: list[dict], split: float, n: int, iters: int, eta: float, hist: list, log=None,
+          freeze_bed: bool = False) -> dict:
+    """The calibration iterations of `calibrate` from `p`; the best iterate."""
     import copy
 
-    T = _target(an)
-    split = float(np.median([a["split"] for a in an])) - BED_MARGIN_DB
-    p = balance(bed_depth(p, T, n), n)
-    hist, best, eta = [], None, 1.0
+    best = None
     for it in range(iters + 1):
         m = measure(p, T, split, n)
         if p.get("proc") is not None and p.get("bed") is None:
             m["loss"] = m["events"] + abs(m["crest"]) / 20.0  # no bed: the ratio is the recordings' noise floor
         hist.append(m)
         if log:
-            log(f"  cal {it}: " + " ".join(f"{k} {v:.2f}" for k, v in m.items()) + f" eta {eta:.2f}")
+            log(f"  cal {len(hist) - 1}: " + " ".join(f"{k} {v:.2f}" for k, v in m.items()) + f" eta {eta:.2f}"
+                + (" (bed held)" if freeze_bed else ""))
         if best is None or m["loss"] < best[0]:
             best = (m["loss"], copy.deepcopy(p), m)
         elif m["loss"] > best[0] + BACKTRACK:
@@ -813,9 +910,9 @@ def calibrate(p: dict, an: list[dict], n: int, iters: int = 10, log=None) -> dic
         # grain level by the detected event levels (absolute, the recordings'
         # thresholds); the bed (or step body) by the bed-to-grain ratio
         cal["grain"] = float(np.clip(cal["grain"] + eta * 0.7 * m["a50"], -24.0, 24.0))
-        key = "body" if p.get("proc") is None else ("bed" if p.get("bed") is not None else None)
+        key = "body" if p.get("proc") is None else ("bed" if p.get("bed") is not None and not freeze_bed else None)
         if key is not None:
-            cal[key] = float(np.clip(cal[key] * 10.0 ** (-eta * 0.5 * m["split"] / 20.0), 0.1, 10.0))
+            cal[key] = float(np.clip(cal[key] * 10.0 ** (-eta * 0.5 * m["split"] / 20.0), BED_CAP_MIN, 10.0))
         f = 1.0 + eta * (0.03 * m["w"] + 0.02 * m["crest"])
         cal["spread"] = float(np.clip(cal["spread"] * float(np.clip(f, 0.8, 1.25)), 0.4, 2.0))
         pr = p.get("proc")
@@ -824,9 +921,59 @@ def calibrate(p: dict, an: list[dict], n: int, iters: int = 10, log=None) -> dic
                 pr["cv"] = float(np.clip(pr["cv"] * (1.0 + eta * 0.6 * m["cv"]), 0.05, 1.0))
             else:
                 pr["n"] = float(np.clip(pr["n"] + eta * 0.5 * m["cv"] * (1.0 - pr["n"]), 0.0, 0.9))
-        else:
-            st = p["steps"]
-            st["sd_db"] = float(np.clip(st["sd_db"] + eta * 1.0 * m["cv"], 0.0, 8.0))
-    p = best[1]
+        # steps: the step-to-step level spread is the recordings' (`analyse_steps`); driving it
+        # by the inter-onset CV ran gravel's to its bound and piled its grains at the level clip
+    return best[1]
+
+
+def cap_bed(p: dict, split: float, n: int, seeds=(0, 1), rounds: int = 6, log=None) -> dict:
+    """A hard cap on the bed: lower it until the render's bed-to-grain ratio
+    (the median clipping of the recordings) is at most `split` (the
+    recordings' median less `BED_MARGIN_DB`); a bed that must go under
+    `BED_CAP_MIN` is dropped. The loss of `calibrate` weighs the ratio
+    lightly, so a heterogeneous family (fire) could keep a best iterate
+    with its bed several dB too loud: heard as hiss."""
+    if p.get("bed") is None or p.get("proc") is None:
+        return p
+    for _ in range(rounds):
+        e = float(np.median([split_ratio(_render({**p, "gain": 1.0}, n, 100 + s), SR) - split for s in seeds]))
+        if log:
+            log(f"  bed cap: split {e:+.2f} dB re target at bed x{p['cal']['bed']:.3f}")
+        if e <= 0.0:
+            return p
+        p["cal"]["bed"] = float(p["cal"]["bed"]) * 10.0 ** (-(e + 0.5) / 20.0)
+        if p["cal"]["bed"] < BED_CAP_MIN:
+            if log:
+                log("  bed cap: the grains alone are at the ratio; bed dropped")
+            p["bed"], p["cal"]["bed"] = None, 0.0
+            return p
+    e = float(np.median([split_ratio(_render({**p, "gain": 1.0}, n, 100 + s), SR) - split for s in seeds]))
+    if log:
+        log(f"  bed cap: split {e:+.2f} dB re target at bed x{p['cal']['bed']:.3f} (last)")
+    return p
+
+
+def calibrate(p: dict, an: list[dict], n: int, iters: int = 10, log=None, after: int = 3) -> dict:
+    """Analysis by synthesis, in the recordings' units: render at output gain
+    1, detect with each recording's own thresholds, and correct the grain
+    rate (event rate), the grain level (the bed-to-grain energy ratio, by
+    the same median clipping as the recordings), the spread of the level law
+    (level width and crest factor) and the clustering (Hawkes branching
+    ratio or renewal CV: inter-onset CV) until they match. The best iterate
+    (lowest `loss`) is kept; an iterate worse than the best by `BACKTRACK`
+    restarts from the best with the step halved (heterogeneous families,
+    e.g. fire, otherwise drift away). Then the bed is capped (`cap_bed`), the
+    grains recalibrated `after` iterations with the bed held, the cap checked
+    again, and the output gain set."""
+    T = _target(an)
+    split = float(np.median([a["split"] for a in an])) - BED_MARGIN_DB
+    p = balance(bed_depth(p, T, n), n)
+    hist: list = []
+    p = _loop(p, T, split, n, iters, 1.0, hist, log)
+    if p.get("bed") is not None and p.get("proc") is not None:
+        p = cap_bed(p, split, n, log=log)
+        if after > 0:
+            p = _loop(p, T, split, n, after, 0.5, hist, log, freeze_bed=True)
+            p = cap_bed(p, split, n, log=log)
     p["cal_log"] = hist
     return set_gain(p, n)
