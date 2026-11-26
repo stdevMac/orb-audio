@@ -213,22 +213,50 @@ def acf_f0(x: np.ndarray, lo: float, hi: float) -> float:
     return SR / (j + d)
 
 
+def comb_fine(y: np.ndarray, f0: float) -> np.ndarray:
+    """Fine spectral structure on a 1/1200-octave grid from 0.4 f0 (>= 20 Hz) to 6 kHz:
+    the level (dB) minus its third-octave running mean (the fixed body removed)."""
+    from scipy.ndimage import uniform_filter1d
+
+    X = np.abs(np.fft.rfft(y * np.hanning(len(y)))) ** 2
+    fr = np.fft.rfftfreq(len(y), 1 / SR)
+    g = np.arange(np.log2(max(20.0, 0.4 * f0)), np.log2(min(6000.0, 0.45 * SR)), 1 / 1200)
+    L = 10 * np.log10(np.interp(2**g, fr, X) + 1e-12 * X.max())
+    return L - uniform_filter1d(L, 400, mode="nearest")
+
+
+def comb_shift(a: np.ndarray, b: np.ndarray, max_oct: float = 1.2) -> float:
+    """Octaves by which fine structure `a` sits above `b` (log-frequency cross-correlation peak)."""
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    c = np.fft.irfft(np.fft.rfft(a - a.mean(), 2 * n) * np.conj(np.fft.rfft(b - b.mean(), 2 * n)), 2 * n)
+    lags = np.r_[np.arange(n), np.arange(-n, 0)]
+    ok = np.abs(lags) <= int(max_oct * 1200)
+    return float(lags[ok][np.argmax(c[ok])] / 1200)
+
+
 def controls(fam: str) -> dict:
+    """rpm law: how far the whole harmonic comb moves (log-frequency cross-correlation of
+    the fine structure against rpm 1.0; each rpm its own seed), slope of that shift
+    against log2 rpm, and monotonic. A whole-comb measure: a single-period tracker
+    (acf_f0, kept in the report as rpm_f0_acf) hops octaves on combs whose strongest
+    period is not the shaft's and failed families whose law is right."""
     lo, hi = R.FAMILIES[fam]["lo"], R.FAMILIES[fam]["hi"]
-    f = []
-    for r in RPMS:
-        y = _fit(E.render(fam, 3 * SR, SR, np.random.default_rng(1), rpm=r, ramp="steady", vary=0.0), 3 * SR)[SR:]
-        f.append(acf_f0(y, lo * r, hi * r))
-    f = np.array(f)
-    ok = np.isfinite(f).all()
-    slope = float(np.polyfit(np.log2(RPMS), np.log2(f), 1)[0]) if ok else float("nan")
-    mono = bool(ok and np.all(np.diff(f) > 0))
+    f0 = float(E.PRESETS[fam]["f0"])
+    ren = {r: _fit(E.render(fam, 3 * SR, SR, np.random.default_rng(1 + int(100 * r)), rpm=r, ramp="steady", vary=0.0), 3 * SR)[SR:]
+           for r in RPMS}
+    fa = np.array([acf_f0(ren[r], lo * r, hi * r) for r in RPMS])
+    ref = comb_fine(ren[1.0], f0)
+    sh = np.array([comb_shift(comb_fine(ren[r], f0), ref) for r in RPMS])
+    f = f0 * 2.0**sh
+    slope = float(np.polyfit(np.log2(RPMS), sh, 1)[0])
+    mono = bool(np.all(np.diff(sh) > 0))
     _, rr = E.speed_track(fam, 4 * SR, SR, np.random.default_rng(0), ramp="rev")
     n = 4 * SR
     y = _fit(E.render(fam, n, SR, np.random.default_rng(0), ramp="start_stop", vary=0.0), n)
     mid = np.sqrt(np.mean(y[n // 3 : n // 2] ** 2))
     tail = np.sqrt(np.mean(y[-n // 20 :] ** 2))
-    return {"rpm_f0": f.round(2).tolist(), "rpm_slope": slope, "rpm_mono": mono, "rev_peak": float(rr.max()),
+    return {"rpm_f0": f.round(2).tolist(), "rpm_f0_acf": fa.round(2).tolist(), "rpm_slope": slope, "rpm_mono": mono, "rev_peak": float(rr.max()),
             "stop_tail_db": float(20 * np.log10(tail / (mid + 1e-12) + 1e-12))}
 
 
@@ -491,7 +519,8 @@ def table(results: list[dict]) -> str:
                 + f" {_fmt(r.get('ast_bad', {}).get(k)):>7s}  {r.get('ast_top', {}).get(k, '')}"
             )
         c = r["controls"]
-        lines.append(f"controls: rpm f0 {c['rpm_f0']} slope {_fmt(c['rpm_slope'], 3)} mono {c['rpm_mono']}; "
+        lines.append(f"controls: rpm f0 (comb shift) {c['rpm_f0']} slope {_fmt(c['rpm_slope'], 3)} mono {c['rpm_mono']} "
+                     f"(acf {c.get('rpm_f0_acf')}); "
                      f"rev peak {_fmt(c['rev_peak'])}; stop tail {_fmt(c['stop_tail_db'], 1)} dB")
         lines.append(f"hygiene: {r['hygiene']}; cost {_fmt(r['cost'], 3)}x real time (1 core)")
         beats = [k for k in r["metrics"] if k not in ("engine", "real") and r.get("fused", {}).get(k) is not None
