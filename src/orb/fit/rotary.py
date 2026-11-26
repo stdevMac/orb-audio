@@ -1095,6 +1095,7 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
     out["lines_target"] = ln_t
     jit_t, drift_t = float(preset.get("jit", 0.0)), float(preset["drift"][0])
     out["jit_target"], out["drift_target"] = jit_t, drift_t
+    dscale = 1.0
     gm = gm0 = float("nan")
     best = None
     if preset.get("pulse") is not None:
@@ -1143,6 +1144,10 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
                 tj_t, cv_t = pu_t
                 pu["tj"] = float(np.sqrt(np.clip(pu["tj"] ** 2 + tj_t**2 - pm["tj"] ** 2, 0.0, 0.15**2)))
                 pu["cv"] = float(np.sqrt(np.clip(pu["cv"] ** 2 + cv_t**2 - pm["cv"] ** 2, 0.0, 6.0**2)))
+        if ln_t is not None:
+            ln_m = np.nanmedian(np.array([line_db(x_, SR) for x_ in xs]), axis=0)
+            out[f"it{it}"]["lines"] = ln_m.tolist()
+            out[f"it{it}"]["drift_scale"] = dscale
         if "jit" in a:
             out[f"it{it}"].update({"jit": a["jit"], "shim": a["shim"], "cyc": a.get("cyc"), "drift_c": a["drift"][0]})
             if pu is None and it < iters:
@@ -1154,10 +1159,14 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
                 jm = float(np.median([r["jit"] for r in reads if "jit" in r]))
                 dm = float(np.median([r["drift"][0] for r in reads if "drift" in r]))
                 preset["jit"] = float(np.sqrt(np.clip(preset["jit"] ** 2 + jit_t**2 - jm**2, 0.0, 5.0**2)))
-                d0 = float(np.sqrt(np.clip(preset["drift"][0] ** 2 + drift_t**2 - dm**2, 0.0, 200.0**2)))
+                # where the render's lines above 1.5 kHz stay far under the clips' (circular_saw:
+                # floor vs -9 dB at drift 83 c read on the clips, -15 dB with no drift), the clips'
+                # drift is not the random wander the engine draws (a slow coherent change keeps
+                # lines a random one smears): the drift target shrinks by steps until they show
+                if ln_t is not None and it > 0 and np.isfinite(ln_t[1]) and np.isfinite(ln_m[1]) and ln_m[1] < ln_t[1] - 12.0:
+                    dscale *= 0.6
+                d0 = float(np.sqrt(np.clip(preset["drift"][0] ** 2 + (dscale * drift_t) ** 2 - dm**2, 0.0, 200.0**2)))
                 preset["drift"] = [d0, float(preset["drift"][1])]
-        if ln_t is not None:
-            out[f"it{it}"]["lines"] = np.nanmedian(np.array([line_db(x_, SR) for x_ in xs]), axis=0).tolist()
         if np.isfinite(gr_t):
             gm = float(np.nanmedian([grain(x_, SR) for x_ in xs]))
             out[f"it{it}"]["grain"] = gm
