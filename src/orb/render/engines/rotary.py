@@ -508,6 +508,11 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         kmax = 0
     z = np.exp(1j * 2.0 * np.pi * phase) if kmax else None
     zk = np.ones(n, dtype=complex)
+    # blade pass ("blades": [order, dB]): the comb's harmonic at that order is replaced by
+    # its own line (below), at the level of the first harmonics plus the fitted excess
+    bl = p.get("blades") if not pu else None
+    kb = int(bl[0]) if bl else 0
+    zb = None
     for k in range(1, kmax + 1):
         zk *= z
         fk = k * fc_
@@ -517,6 +522,9 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
             hlev[k - 1] = L
         a = 10.0 ** (L / 20.0) * run * np.clip((0.45 * sr - fk) / (0.03 * sr), 0.0, 1.0)
         L1 = float(_env_lin(lg, E, np.array([k * f_nom]))[0] + S[k - 1] + p["c0"] + d_tilt * np.log2(max(k * f_nom, 1.0) / 1000.0))
+        if k == kb:
+            zb = zk.copy()
+            continue
         if k * f_nom < 0.45 * sr:
             P_h += 0.5 * 10.0 ** (L1 / 10.0)
         if not np.any(a > 0):
@@ -534,6 +542,13 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         harm += np.interp(ts, tc, a) * np.cos(2.0 * np.pi * o * phase + 2.0 * np.pi * crng.random())
         if o * f_nom < 0.45 * sr:
             P_h += 0.5 * 10.0 ** ((Lw0 + d) / 10.0)
+    if zb is not None:
+        Lb = np.mean(hlev, axis=0) + float(bl[1])
+        a = 10.0 ** (Lb / 20.0) * run * np.clip((0.45 * sr - kb * fc_) / (0.03 * sr), 0.0, 1.0)
+        c, s_ = np.cos(ph[kb - 1]), np.sin(ph[kb - 1])
+        harm += np.interp(ts, tc, a) * (zb.real * c - zb.imag * s_)
+        if kb * f_nom < 0.45 * sr:
+            P_h += 0.5 * 10.0 ** ((Lw0 + float(bl[1])) / 10.0)
     if not pu:
         harm *= cyc_gain
 

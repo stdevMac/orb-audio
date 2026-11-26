@@ -32,6 +32,7 @@ renders it. Offline only: scipy and files are allowed here.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -82,7 +83,7 @@ MOD_RATES = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)  # octave bands of modulation 
 FAMILIES: dict[str, dict] = {
     "engine_idle": {"classes": ["engine_idle"], "lo": 12.0, "hi": 160.0, "kind": "bed", "source": "pulse", "tracker": "acf"},
     "engine_rev": {"classes": ["engine_rev"], "lo": 15.0, "hi": 400.0, "kind": "event", "source": "pulse", "tracker": "acf"},
-    "fan": {"classes": ["fan"], "lo": 12.0, "hi": 400.0, "kind": "bed", "tracker": "acf"},
+    "fan": {"classes": ["fan"], "lo": 12.0, "hi": 400.0, "kind": "bed", "tracker": "acf", "blades": True},
     "drill": {"classes": ["drill"], "lo": 25.0, "hi": 900.0, "kind": "event", "source": "auto"},
     "vacuum": {"classes": ["vacuum"], "lo": 30.0, "hi": 1000.0, "kind": "bed"},
     # "motor" was a mixed bag (fused 0.93): split by `scripts/cluster_rotary.py motor` (k-means on
@@ -946,6 +947,35 @@ def pool(name: str, stats: dict[str, dict]) -> tuple[dict, dict]:
                 o2 = round(float(np.median([s[0] for s in sec])), 2)
                 if abs(o2 - whine[0][0]) > 0.3:
                     whine.append((o2, float(np.median([s[1] for s in sec]))))
+    # blade pass (FAMILIES[...]["blades"]): a fan's strongest line is the blade rate, blade
+    # count x shaft, standing over the shaft's own comb. Per clip, the strongest harmonic order
+    # of its harmonic samples (present in >= 30 % of its frames) and its level over the mean of
+    # the other first eight; the family's blade order is the median of those lines in Hz over
+    # the family shaft rate, its level the median excess. The engine renders that order as its
+    # own line in place of the comb's harmonic there.
+    blades = None
+    if FAMILIES.get(name, {}).get("blades"):
+        fq, ex = [], []
+        for v in ok.values():
+            hr = np.asarray(v.get("hrows", np.zeros((0, 3))), dtype=float)
+            if len(hr) < 8:
+                continue
+            nfr = len(np.unique(hr[:, 0]))
+            ks = hr[:, 1].astype(int)
+            lev = {k: float(np.median(hr[ks == k, 2])) for k in range(1, 13) if np.sum(ks == k) >= max(3, 0.3 * nfr)}
+            if len(lev) < 3:
+                continue
+            kb = max(lev, key=lev.get)
+            oth = [lev[k] for k in range(1, 9) if k != kb and k in lev]
+            if len(oth) < 2:
+                continue
+            fq.append(kb * float(v["f0_med"]))
+            ex.append(lev[kb] - float(np.mean(oth)))
+        if len(fq) >= max(3, len(ok) / 3):
+            B = int(np.clip(round(float(np.median(fq)) / f_nom), 2, 12))
+            blades = [B, round(float(np.median(ex)), 2)]
+            whine = [w for w in whine if abs(w[0] - B) > 0.3]
+        diag["blades"] = {"clips": len(fq), "line_hz_median": float(np.median(fq)) if fq else None, "blades": blades}
     # trajectory statistics
     vals = list(ok.values())
     p_start = _med([v.get("start") for v in vals], 0.0) if vals else 0.0
@@ -1010,6 +1040,8 @@ def pool(name: str, stats: dict[str, dict]) -> tuple[dict, dict]:
         preset["coast"] = float(np.clip(np.median(co), 3.0, 30.0))
     else:
         handset.append("coast")
+    if blades is not None:
+        preset["blades"] = blades
     preset["handset"] = handset
     preset["thin"] = 1 if is_thin(name) else 0
     diag.update({"nshift_clips": len(ns_), "coast_clips": len(co), "handset": handset})
@@ -1025,6 +1057,7 @@ def pool(name: str, stats: dict[str, dict]) -> tuple[dict, dict]:
 
 
 CAL_SEEDS = 3  # renders per calibration read-back (median)
+CAL_KEYS = ("nz", "c0", "grain", "pulse", "jit", "drift")  # the state calibrate steps (kept at its best read)
 GRAIN_ON = 1.25  # the grain is fitted where the clips' grain exceeds the plain engine's by this factor
 GRAIN_SLOPE = 0.4  # first guess of render grain per dB^2 of grain variance (engine_idle: 0.38)
 GRAIN_MAX = 60.0  # = engines.rotary.GRAIN_MAX
@@ -1049,7 +1082,12 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
     out["per_target"] = per_t
     gr_t = float(preset.get("_grain", np.nan))
     out["grain_target"] = gr_t
+    ln_t = preset.get("_lines")
+    out["lines_target"] = ln_t
+    jit_t, drift_t = float(preset.get("jit", 0.0)), float(preset["drift"][0])
+    out["jit_target"], out["drift_target"] = jit_t, drift_t
     gm = gm0 = float("nan")
+    best = None
     if preset.get("pulse") is not None:
         preset["pulse"] = dict(preset["pulse"])
         pu_t = (float(preset["pulse"]["tj"]), float(preset["pulse"]["cv"]))
@@ -1081,6 +1119,13 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
                           "f0_err_oct": float(np.log2(a["f0_med"] / preset["f0"])), "per": float(np.nanmedian(pers)),
                           "per_spread": float(np.nanmax(pers) - np.nanmin(pers))}
         pu, pm = preset.get("pulse"), a.get("pulse") or {}
+        # the pulse statistics as the median of the reads too: one read's tj swings 0.009-0.06
+        # (engine_idle) and the quadrature step followed it, so tj (and the periodicity, the
+        # tracked f0: chainsaw renders read 23-43 Hz at f0 83) wandered from step to step
+        pms = [r["pulse"] for r in reads if isinstance(r.get("pulse"), dict) and "tj" in r["pulse"]]
+        if pms:
+            pm = {"tj": float(np.median([q["tj"] for q in pms])), "cv": float(np.median([q["cv"] for q in pms])),
+                  "n": int(np.median([q.get("n", 0) for q in pms]))}
         if pu is not None and "tj" in pm:
             # the pulse statistics as the same analysis reads them back: the estimator's own
             # spread (lag and level errors on noisy cycles) adds in quadrature, so take it off
@@ -1091,9 +1136,31 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
                 pu["cv"] = float(np.sqrt(np.clip(pu["cv"] ** 2 + cv_t**2 - pm["cv"] ** 2, 0.0, 6.0**2)))
         if "jit" in a:
             out[f"it{it}"].update({"jit": a["jit"], "shim": a["shim"], "cyc": a.get("cyc"), "drift_c": a["drift"][0]})
+            if pu is None and it < iters:
+                # period jitter and speed drift as the same analysis reads them back: on a noisy
+                # render the harmonic layer's own spread adds in quadrature, so the clips' values
+                # (read the same way) overstate the motion. Taken off here, as for the pulse
+                # statistics: rendered as read, vacuum (jit 2.1 %, drift 25 c) and circular_saw
+                # (1.6 %, 83 c) smear their motor lines above 1.5 kHz into the floor.
+                jm = float(np.median([r["jit"] for r in reads if "jit" in r]))
+                dm = float(np.median([r["drift"][0] for r in reads if "drift" in r]))
+                preset["jit"] = float(np.sqrt(np.clip(preset["jit"] ** 2 + jit_t**2 - jm**2, 0.0, 5.0**2)))
+                d0 = float(np.sqrt(np.clip(preset["drift"][0] ** 2 + drift_t**2 - dm**2, 0.0, 200.0**2)))
+                preset["drift"] = [d0, float(preset["drift"][1])]
+        if ln_t is not None:
+            out[f"it{it}"]["lines"] = np.nanmedian(np.array([line_db(x_, SR) for x_ in xs]), axis=0).tolist()
         if np.isfinite(gr_t):
             gm = float(np.nanmedian([grain(x_, SR) for x_ in xs]))
             out[f"it{it}"]["grain"] = gm
+        # keep the state whose read-back is closest: the steps follow noisy reads (engine_idle
+        # read 0.61 then 0.85 at the last step, vacuum 0.52 then 0.0), so the last state is not
+        # the best one. Score: periodicity error, then band and harmonic level errors (/10 dB).
+        per_e = abs(per_t - out[f"it{it}"]["per"]) if np.isfinite(per_t) and np.isfinite(out[f"it{it}"]["per"]) else 0.0
+        sc = per_e + out[f"it{it}"]["noise_rms_db"] / 10.0 + abs(dh) / 10.0
+        out[f"it{it}"]["score"] = float(sc)
+        if best is None or sc < best[0]:
+            best = (sc, it, {k: copy.deepcopy(preset[k]) for k in CAL_KEYS if k in preset},
+                    [k for k in CAL_KEYS if k not in preset], a)
         if it == iters:
             break
         # grain read back as the clips had it: switched on only where the engine alone is
@@ -1133,6 +1200,11 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
             out[f"it{it}"]["tw"] = float((pu or {}).get("tw", 0.0))
         preset["nz"] = np.asarray(preset["nz"], dtype=float) + 0.8 * np.clip(dn, -10.0, 10.0)
         preset["c0"] = float(preset["c0"] + 0.8 * np.clip(dh, -10.0, 10.0))
+    if best is not None:
+        _, out["best_it"], keep, gone, a = best
+        preset.update(keep)
+        for k in gone:
+            preset.pop(k, None)
     if a is not None and "mod" in a:
         preset["mod"] = np.maximum(mod_t - a["mod"], 0.0)
         out["mod_engine"] = a["mod"]
@@ -1220,6 +1292,58 @@ def grain_many(clips: list[dict], stats: dict, jobs: int = 4) -> list[float]:
     return [_grain_clip(w) for w in work]
 
 
+LINE_EDGES = (300.0, 1500.0, 5000.0)  # the band groups (Hz) whose tonal lines the fit holds
+LINE_FLOOR = -60.0  # dB: "no line" (the read of a band with nothing over its floor)
+
+
+def line_db(x: np.ndarray, sr: int, dur: float = GRAIN_DUR) -> np.ndarray:
+    """Tonal lines over the floor (dB) of the long-term spectrum, per LINE_EDGES group, on the
+    middle `dur` seconds: the measure `scripts/eval_rotary_sweep.py` calls hnr_g1 / hnr_g2
+    (frames of 2048, the floor the running median over 31 bins, a line what stands over twice it)."""
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    x = np.asarray(x, dtype=float)
+    n = int(dur * sr)
+    if len(x) > n:
+        s = (len(x) - n) // 2
+        x = x[s : s + n]
+    nf, hop = 2048, sr // 200
+    out = np.full(len(LINE_EDGES) - 1, np.nan)
+    if len(x) < 2 * 8192 or not np.any(x):
+        return out
+    m = 1 + (len(x) - nf) // hop
+    Pm = (np.abs(np.fft.rfft(sliding_window_view(x, nf)[::hop][:m] * np.hanning(nf), axis=1)) ** 2).mean(0)
+    f = np.fft.rfftfreq(nf, 1.0 / sr)
+    fl = np.minimum(np.median(sliding_window_view(np.r_[np.full(15, Pm[0]), Pm, np.full(15, Pm[-1])], 31), axis=1), Pm)
+    ln = np.maximum(Pm - 2.0 * fl, 0.0)
+    for g, (a, b) in enumerate(zip(LINE_EDGES[:-1], LINE_EDGES[1:])):
+        s_ = (f >= a) & (f < b)
+        out[g] = max(float(10 * np.log10(ln[s_].sum() / (fl[s_].sum() + 1e-30) + 1e-6)), LINE_FLOOR)
+    return out
+
+
+def _lines_clip(args) -> np.ndarray:
+    clip, span = args
+    try:
+        x = segment.load(clip["path"], SR)
+        if span is not None and span[1] - span[0] >= 4 * SR:
+            x = x[int(span[0]) : int(span[1])]
+        return line_db(x, SR)
+    except Exception:  # one bad file must not stop a run
+        return np.full(len(LINE_EDGES) - 1, np.nan)
+
+
+def lines_many(clips: list[dict], stats: dict, jobs: int = 4) -> np.ndarray:
+    """line_db of each clip on its steadiest window -> (clips x groups)."""
+    work = [(c, stats.get(str(c["id"]), {}).get("steady_span")) for c in clips]
+    if jobs > 1 and len(work) > 1:
+        import multiprocessing as mp
+
+        with mp.get_context("fork").Pool(jobs) as pool_:
+            return np.array(pool_.map(_lines_clip, work, chunksize=1))
+    return np.array([_lines_clip(w) for w in work])
+
+
 def per_many(clips: list[dict], lo: float, hi: float, jobs: int = 4) -> list[float]:
     work = [(c, lo, hi) for c in clips]
     if jobs > 1 and len(work) > 1:
@@ -1232,7 +1356,8 @@ def per_many(clips: list[dict], lo: float, hi: float, jobs: int = 4) -> list[flo
 
 HEAD_PEAK = 0.8  # the largest sample a preset may reach over the headroom probe renders
 HEAD_PROBE = (({"ramp": "steady"}, 0.0), ({"ramp": "rev"}, 0.0), ({"rpm": 1.6, "ramp": "steady"}, 0.0),
-              ({"rpm": 0.6, "ramp": "steady"}, 0.0), ({"ramp": "auto"}, 1.0), ({"ramp": "start_stop"}, 1.0))
+              ({"rpm": 0.6, "ramp": "steady"}, 0.0), ({"ramp": "auto"}, 1.0), ({"ramp": "start_stop"}, 1.0),
+              ({"ramp": "steady"}, 2.0))
 
 
 def headroom(preset: dict, secs: float = 3.0, seeds: int = 4) -> tuple[float, float]:
@@ -1271,12 +1396,16 @@ def build(name: str, jobs: int = 4, man: list[dict] | None = None, out_dir: str 
     grs = grain_many([c for c in fit if str(c["id"]) in ok_ids], stats, jobs)
     preset["_grain"] = float(np.nanmedian(grs)) if np.isfinite(grs).any() else float("nan")
     diag["grain_clips"] = preset["_grain"]
+    lns = lines_many([c for c in fit if str(c["id"]) in ok_ids], stats, jobs)
+    preset["_lines"] = np.nanmedian(lns, axis=0).tolist() if len(lns) and np.isfinite(lns).any() else None
+    diag["lines_clips"] = preset["_lines"]
     preset["event"] = 1 if spec["kind"] == "event" else 0
     diag["calib"] = calibrate(preset, spec["lo"], spec["hi"], fold, tracker=tracker)
     diag["tracker"] = tracker
     preset.pop("_hb", None)
     preset.pop("_per", None)
     preset.pop("_grain", None)
+    preset.pop("_lines", None)
     preset["head_db"], diag["head_peak"] = headroom(preset)
     diag["head_db"] = preset["head_db"]
     used = [c for c in fit if str(c["id"]) in stats and "error" not in stats[str(c["id"])] and "f0_med" in stats[str(c["id"])]]

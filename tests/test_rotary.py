@@ -270,3 +270,27 @@ def test_grain_only_where_the_preset_has_it():
     p["grain"] = 10.0
     c = rotary.render(p, SR, SR, np.random.default_rng(5), ramp="steady")
     assert np.all(np.isfinite(c)) and not np.array_equal(a, c)
+
+
+def _band_share(x: np.ndarray, f: float) -> float:
+    """dB of the power within +-8 % of f over the power of the whole spectrum."""
+    X = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    fr = np.fft.rfftfreq(len(x), 1 / SR)
+    s = (fr > f / 1.08) & (fr < f * 1.08)
+    return float(10 * np.log10(X[s].sum() / X.sum()))
+
+
+def test_blade_pass_is_its_own_order():
+    # "blades": [B, dB] takes the comb's harmonic B out and renders it as its own line at the
+    # level of the first harmonics plus dB: up with a positive excess, gone with a large negative one
+    name = next(nm for nm in NAMES if not rotary.PRESETS[nm].get("pulse"))
+    p = dict(rotary.PRESETS[name])
+    p.pop("blades", None)
+    f = 3 * float(p["f0"])
+    render = lambda q: rotary.render(q, 2 * SR, SR, np.random.default_rng(3), ramp="steady", vary=0.0).mean(axis=1)
+    base = _band_share(render(p), f)
+    up = _band_share(render(dict(p, blades=[3, 15.0])), f)
+    down = _band_share(render(dict(p, blades=[3, -60.0])), f)
+    assert up > base + 3.0
+    assert down < base
+    assert np.array_equal(render(p), render(dict(p)))  # no "blades": the comb as it was
