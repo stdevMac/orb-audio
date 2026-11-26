@@ -256,9 +256,11 @@ def _sparse_mix(seconds: float = 8.0, every: float = 0.5, tail: float = 0.0) -> 
 def test_limited_by_names_a_stop_that_was_measured():
     # Dry hits over silence cannot be at -14 LUFS under -1 dBTP inside the
     # dynamics budget. The report says so, and it is true: the gain is at the
-    # cap, and a pass at that gain is what was measured.
+    # cap, and a pass at that gain is what was measured. (The reduction
+    # allowances on their own here; the reshaping allowance is the next test.)
     x = _sparse_mix()
-    y, rep = M.master(x, "streaming")
+    free = {"shape_max_db": None}
+    y, rep = M.master(x, "streaming", **free)
     p = M.PRESETS["streaming"]
     assert rep["mode"] == "integrated"
     assert rep["limited_by"] == "dynamics_budget" and rep["reached"] is None and not rep["on_target"]
@@ -270,12 +272,12 @@ def test_limited_by_names_a_stop_that_was_measured():
     assert _fft_true_peak(y) <= -1.0 + 1e-6
     # More room for the limiter buys these hits nothing: each is over inside
     # the limiter's hold, so it is turned down whole and comes out the same.
-    _, more = M.master(x, "streaming", max_gr_db=p.programme_max_gr_db + 6.0)
+    _, more = M.master(x, "streaming", max_gr_db=p.programme_max_gr_db + 6.0, **free)
     assert more["limited_by"] == "dynamics_budget" and more["error_lu"] == pytest.approx(rep["error_lu"], abs=0.1)
     # With something between the hits it does, so the stop that was named is the real one.
     ring = _sparse_mix(every=1.0, tail=0.3)
-    _, a = M.master(ring, "streaming", compressor=None, max_gr_db=3.0, floor_guard=False)
-    _, b = M.master(ring, "streaming", compressor=None, max_gr_db=9.0, floor_guard=False)
+    _, a = M.master(ring, "streaming", compressor=None, max_gr_db=3.0, floor_guard=False, **free)
+    _, b = M.master(ring, "streaming", compressor=None, max_gr_db=9.0, floor_guard=False, **free)
     assert a["limited_by"] == "dynamics_budget" and b["error_lu"] > a["error_lu"] + 0.5
     # a quiet target is reached, and then nothing is named
     _, quiet = M.master(x, "ebu")
@@ -286,10 +288,43 @@ def test_limited_by_names_a_stop_that_was_measured():
         assert (r["limited_by"] is None) == (abs(r["error_lu"]) <= 0.2)
 
 
+def test_the_dynamics_do_not_reshape_a_sound_past_the_shape_allowance():
+    # Hits over their own short tails under a loud preset: the reduction
+    # allowances would take the hits down against the tails by more than 2 dB
+    # RMS. The gain stops where the reshaping reaches its allowance, and the
+    # report names the dynamics as the stop.
+    x = _sparse_mix(every=1.0, tail=0.3)
+    y, rep = M.master(x, "streaming")
+    _, free = M.master(x, "streaming", shape_max_db=None)
+    # Hits over tails move in level: the smaller allowance.
+    assert M._level_spread_db(x, M.SAMPLE_RATE) > M.STEADY_MAX_DB
+    assert free["shape_db"] > M.SHAPE_MAX_DB + 1.0
+    assert rep["shape_db"] <= M.SHAPE_MAX_DB + 1e-3
+    assert rep["gain_db"] < free["gain_db"] and rep["error_lu"] < free["error_lu"]
+    assert rep["limited_by"] == "dynamics_budget" and not rep["on_target"]
+    assert _fft_true_peak(y) <= -1.0 + 1e-6
+    # A tighter allowance stops earlier.
+    _, tight = M.master(x, "streaming", shape_max_db=0.1)
+    assert tight["shape_db"] <= 0.1 + 1e-3 and tight["error_lu"] < rep["error_lu"]
+    # With long tails the limiter alone gets there inside the allowance (the
+    # compressor starts reshaping 6 dB under the ceiling, the limiter at it).
+    _, long = M.master(_sparse_mix(tail=1.2), "streaming", shape_max_db=0.4)
+    assert long["on_target"] and long["compression_db"] == 0.0 and long["shape_db"] <= 0.4 + 1e-3
+    # A dense bed is steady, is not reshaped and lands.
+    assert M._level_spread_db(_bed(6.0), M.SAMPLE_RATE) <= M.STEADY_MAX_DB
+    _, bed = M.master(_bed(6.0), "streaming")
+    assert bed["on_target"] and bed["shape_db"] <= M.STEADY_SHAPE_MAX_DB + 1e-3
+    # A one-shot keeps its peak rule: the gain still brings its peak to the
+    # ceiling before any reshaping is counted.
+    _, hit = M.master(_hit(), "streaming")
+    assert hit["on_target"] and hit["shape_db"] <= M.SHAPE_MAX_DB + 1e-3
+
+
 def test_the_compressor_works_on_programme_only_and_buys_loudness_from_the_tails():
+    # The compressor's mechanics, with the reduction allowances only.
     x = _sparse_mix(tail=1.2)
-    with_c, rep_c = M.master(x, "streaming")
-    without, rep_l = M.master(x, "streaming", compressor=None)
+    with_c, rep_c = M.master(x, "streaming", shape_max_db=None)
+    without, rep_l = M.master(x, "streaming", compressor=None, shape_max_db=None)
     assert rep_c["mode"] == "integrated" and rep_c["compression_db"] > 0.5
     assert rep_l["compression_db"] == 0.0
     assert rep_c["error_lu"] >= rep_l["error_lu"] - 0.05

@@ -86,7 +86,8 @@ the peak ceiling, whichever comes first. It is **on target** when
 * its loudest 400 ms is within 0.2 LU of the preset's loudness
   (``reached = "loudness"``), or
 * its true peak is at the preset's ceiling (within 0.3 dB) with the
-  limiter's allowance (``max_gr_db``, 6 dB) used and the loudness still under
+  limiter's allowance (``max_gr_db``, 6 dB, or the reshaping it may do,
+  below) used and the loudness still under
   the target (``reached = "peak"``, ``limited_by = "ceiling"``). ``error_lu``
   still says how far under the loudness it is.
 
@@ -129,6 +130,39 @@ mastered with :func:`master_set` instead.
   *not* on target. That is where dry, sparse hits end up under a loud
   preset: their loudness is the loudness of the hits themselves, and with
   the peak fixed it only rises if the hits are reshaped.
+
+The dynamics have a second budget, for both kinds: how much they may
+**reshape** the sound (``shape_max_db``: :data:`SHAPE_MAX_DB`, 0.4 dB, and
+:data:`STEADY_SHAPE_MAX_DB`, 0.6 dB, for programme whose level is steady
+while it sounds, :func:`_level_spread_db` at most :data:`STEADY_MAX_DB`). A
+reduction that is the same wherever the sound is, is a change of level; one
+that takes the hits down and leaves the rest up is a change of shape, and
+:func:`_shape_db` measures it: the spread (dB RMS) of the chain's reduction
+over the clip's energy. The gain stops where that spread reaches the
+allowance, even with reduction allowance left, and the report names the stop as the
+dynamics' (``"dynamics_budget"``, or ``"ceiling"`` for a one-shot, which is
+then on target by its peak). The compressor starts reshaping 6 dB under
+the ceiling, the limiter only at it, so on programme that the reshaping
+stops, the limiter alone is run as well and the louder of the two is kept.
+This is what keeps mastering from moving a
+sound away from real recordings of it: under -14 LUFS the full allowances
+(9 dB of compression, 6 dB of limiting) made paper rustle, a skateboard
+roll, fireworks, an engine, applause and snow footsteps measurably less like
+the real thing (their ``orb.eval.refdist`` score worse by up to 0.43 of the
+real-vs-real floor, where ``scripts/eval_master.py`` allows 0.10), and a
+sparse texture turns less real with as little as 3 dB of limiting. Measured
+over every role with a referent and thirteen settings of the two
+allowances (1326 results), none whose spread stayed under the allowance was
+worse by more than 0.07 (one-shots under 0.4 dB: 0.04, programme under
+0.6 dB: 0.07); one-shots at 0.5 dB went to 0.09, programme at 0.7 dB to
+0.09, and over 1 dB the results were worse by up to 0.43. A steady bed
+gets the larger allowance because it must still land (the sci-fi bed needs
+0.6 dB under -14 LUFS) and a level that does not move has little shape to
+lose; programme that moves does not: a skateboard roll (its 100 ms levels
+spread by 2.5 to 3.1 dB, texture beds by 0.9 to 1.4) at 0.6 dB was worse
+by 0.11. A dense bed is barely reshaped by any
+reduction and keeps the full allowances; a sparse cue under a loud preset
+is delivered short, which is what it is.
 
 Two more stops, for both kinds:
 
@@ -844,6 +878,58 @@ def _chain(
     return x * (g * 10.0 ** (-lim / 20.0))[:, None], float(lim.max()), float(red.max())
 
 
+def _reduction_curve(
+    on: np.ndarray,
+    between: np.ndarray,
+    gain: float,
+    ceiling_dbtp: float,
+    sr: float,
+    settings: LimiterSettings,
+    comp: CompressorSettings | None,
+) -> np.ndarray:
+    """What :func:`_chain` takes off at ``gain``, per sample: compressor plus limiter, dB >= 0."""
+    red = _compress_db(on, between, gain, ceiling_dbtp, sr, comp) if comp is not None else None
+    if red is None:
+        red = np.zeros(len(on))
+    g = gain * 10.0 ** (-red / 20.0)
+    on_c, between_c = on * g, between * g
+    if not len(on) or float(max(on_c.max(), between_c.max())) <= 10.0 ** (ceiling_dbtp / 20.0):
+        return red
+    target = 10.0 ** ((ceiling_dbtp - settings.margin_db) / 20.0)
+    return red + _reduction_db(_need_db(on_c, between_c, target), sr, settings)
+
+
+def _shape_db(red_db: np.ndarray, w: np.ndarray) -> float:
+    """How much a gain reduction reshapes a clip: its spread (dB RMS) over the clip's energy.
+
+    ``w`` is the clip's energy per sample, summing to 1. A reduction that is
+    the same wherever the sound is, is a change of level and reshapes
+    nothing (0 dB); one that takes the hits down and leaves the rest is a
+    change of shape, and this is how much.
+    """
+    mu = float(np.dot(w, red_db))
+    return float(np.sqrt(max(float(np.dot(w, (red_db - mu) ** 2)), 0.0)))
+
+
+def _level_spread_db(x: np.ndarray, sr: float) -> float:
+    """How much a clip's level moves while it sounds: the spread (dB) of its 100 ms levels.
+
+    Over the blocks within :data:`STEADY_RANGE_DB` of its loud end (the 95th
+    percentile), so the silence around a sound does not count. A texture bed
+    sits within about 1 dB; a roll, a walk or a run of hits moves by 2.5 dB
+    and more.
+    """
+    x = _as_2d(x)
+    k = max(1, int(round(0.1 * sr)))
+    n = x.shape[0] // k
+    if n < 3:
+        return float("inf")
+    e = (x[: n * k] ** 2).mean(axis=1).reshape(n, k).mean(axis=1)
+    db = 10.0 * np.log10(e + 1e-20)
+    live = db[db > np.percentile(db, 95) - STEADY_RANGE_DB]
+    return float(live.std()) if len(live) >= 3 else float("inf")
+
+
 # -- loudness targeting ------------------------------------------------------
 
 # Most gain reduction the limiter may apply to any clip of a set (master_set).
@@ -861,6 +947,16 @@ FLOOR_BELOW_LU = 20.0
 # ... at which the clip rests: this many 100 ms blocks in a row within this many dB of each other.
 FLOOR_MIN_BLOCKS = 6
 FLOOR_WINDOW_DB = 3.0
+# Most the dynamics may reshape a clip (:func:`_shape_db`, dB RMS of their
+# reduction over the clip's energy), and the bisection steps that find the
+# gain where they reach it; programme whose level is steady while it sounds
+# (:func:`_level_spread_db` at most STEADY_MAX_DB, over the 100 ms blocks
+# within STEADY_RANGE_DB of its loud end) gets the larger allowance.
+SHAPE_MAX_DB = 0.4
+STEADY_SHAPE_MAX_DB = 0.6
+STEADY_MAX_DB = 1.5
+STEADY_RANGE_DB = 20.0
+SHAPE_STEPS = 12
 # Corner of the DC blocker at the head of the mastering chain (first order).
 DC_BLOCK_HZ = 2.5
 # Smoothing of the offset correction on a programme (:func:`_unbias`), ms.
@@ -1046,6 +1142,42 @@ def _gain_cap(tp_in_db: float, p: Preset, max_gr_db: float, max_gain_db: float, 
     return min(max_gain_db, lo - tp_in_db)
 
 
+def _shape_cap(
+    on: np.ndarray,
+    between: np.ndarray,
+    w: np.ndarray,
+    tp_in_db: float,
+    hi_db: float,
+    p: Preset,
+    sr: float,
+    s: LimiterSettings,
+    comp: CompressorSettings | None,
+    limit_db: float,
+) -> float | None:
+    """Largest gain (dB, at most ``hi_db``) at which the dynamics reshape the clip by at most ``limit_db``.
+
+    :func:`_shape_db` of the chain's reduction at that gain; ``None`` when
+    ``hi_db`` itself is within it. Found by bisection from the gain at which
+    the dynamics do nothing at all.
+    """
+    start = p.ceiling_dbtp if comp is None else min(p.ceiling_dbtp, p.ceiling_dbtp + comp.threshold_db - 0.5 * comp.knee_db)
+    lo = start - tp_in_db
+
+    def shape(g_db: float) -> float:
+        return _shape_db(_reduction_curve(on, between, 10.0 ** (g_db / 20.0), p.ceiling_dbtp, sr, s, comp), w)
+
+    if hi_db <= lo or shape(hi_db) <= limit_db:
+        return None
+    hi = hi_db
+    for _ in range(SHAPE_STEPS):
+        mid = 0.5 * (lo + hi)
+        if shape(mid) <= limit_db:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 def background_dbfs(audio: np.ndarray, sr: float = SAMPLE_RATE, programme_lufs: float | None = None) -> float | None:
     """Level (dBFS RMS, channels averaged) of the floor a clip rests on, or ``None``.
 
@@ -1101,6 +1233,7 @@ def master(
     settings: LimiterSettings = DEFAULT_LIMITER,
     compressor: CompressorSettings | None = DEFAULT_COMPRESSOR,
     floor_guard: bool = True,
+    shape_max_db: float | None | str = "default",
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Bring ``audio`` to a delivery preset. Returns ``(audio, report)``.
 
@@ -1115,7 +1248,11 @@ def master(
     ``preset`` ``None`` / ``"none"`` returns the input array itself.
     ``max_gr_db`` overrides the limiter's allowance; ``compressor=None``
     takes the compressor out of the programme chain; ``floor_guard=False``
-    lets the gain lift the background past :data:`FLOOR_MAX_DBFS`.
+    lets the gain lift the background past :data:`FLOOR_MAX_DBFS`;
+    ``shape_max_db`` is the reshaping the dynamics are allowed (``"default"``:
+    :data:`SHAPE_MAX_DB`, or :data:`STEADY_SHAPE_MAX_DB` for programme whose
+    level is steady; a number: that, for both; ``None``: only their reduction
+    allowances count).
 
     The report: ``preset``, ``target_lufs``, ``ceiling_dbtp``, ``mode``
     (``integrated`` | ``momentary`` | ``silent`` | ``none``), ``lufs`` /
@@ -1131,6 +1268,7 @@ def master(
     target: ``None``, ``"ceiling"`` for a one-shot, ``"dynamics_budget"`` or
     ``"noise_floor"`` for programme, ``"max_gain"``; ``"passes"`` only if the
     final ceiling trim itself took a result off the target), ``passes``,
+    ``shape_db`` (how much the dynamics reshaped the clip, :func:`_shape_db`),
     ``background_dbfs`` (of the result; ``None`` if the clip has none), and
     the full meter readings as ``input`` and ``output``.
     """
@@ -1151,14 +1289,36 @@ def master(
     else:
         cap_gr = p.programme_max_gr_db if programme else p.max_gr_db
     target = p.target_lufs + (0.0 if programme else short_offset_lu)
-    caps = {
-        "max_gain": float(max_gain_db),
-        ("dynamics_budget" if programme else "ceiling"): _gain_cap(m_in["true_peak_dbtp"], p, cap_gr, max_gain_db, settings, comp),
-    }
+    dyn_name = "dynamics_budget" if programme else "ceiling"
+    if shape_max_db == "default":
+        steady = programme and _level_spread_db(x, sr) <= STEADY_MAX_DB
+        shape_max_db = STEADY_SHAPE_MAX_DB if steady else SHAPE_MAX_DB
+    caps = {"max_gain": float(max_gain_db)}
     if floor_guard:
         fc = _floor_cap(x, m_in, sr)
         if fc is not None:
             caps["noise_floor"] = fc
+    energy = (x**2).sum(axis=1)
+    w = energy / max(float(energy.sum()), 1e-300)
+
+    shaped: list[bool] = []
+
+    def dynamics_cap(c: CompressorSettings | None, hi_db: float) -> float:
+        # The dynamics' budget: their reduction allowances, and the
+        # reshaping they may do (the smaller of the two).
+        g = _gain_cap(m_in["true_peak_dbtp"], p, cap_gr, max_gain_db, settings, c)
+        if shape_max_db is not None:
+            sc = _shape_cap(on, between, w, m_in["true_peak_dbtp"], min(g, hi_db), p, sr, settings, c, shape_max_db)
+            if sc is not None:
+                g = sc
+            shaped.append(sc is not None)
+        return g
+
+    caps[dyn_name] = dynamics_cap(comp, min(caps.values()))
+    # The compressor reshapes from 6 dB under the ceiling, the limiter only
+    # at it: when the reshaping is what stops the chain, the limiter alone
+    # may get further, and is tried (below).
+    shape_bound = bool(shaped) and shaped[0] and caps[dyn_name] <= min(caps.values())
     cap_name = min(caps, key=lambda k: caps[k])
     cap = caps[cap_name]
 
@@ -1205,18 +1365,28 @@ def master(
         y, gr, cr, err = run(gain_db)
         if err < kept[3]:
             y, gr, cr, err, gain_db = kept  # the earlier pass was the louder one
-    if comp is not None and at_cap and err < -tolerance_lu and cap_name != "dynamics_budget":
+    if comp is not None and at_cap and err < -tolerance_lu and (cap_name != "dynamics_budget" or shape_bound):
         # Stopped by the floor or by the make-up cap, not by the dynamics: the
         # compressor has no gain to make room for and only takes the hits
         # down. Without it the same gain (or what the limiter alone allows)
-        # is louder, unless the limiter then runs out first.
-        alone = _gain_cap(m_in["true_peak_dbtp"], p, cap_gr, max_gain_db, settings, None)
-        y2, gr2, cr2, err2 = run(min(cap, alone), None)
+        # is louder, unless the limiter then runs out first. Stopped by the
+        # reshaping: the limiter alone reshapes nothing until the peaks reach
+        # the ceiling, so it may be louder at the same spread.
+        others = {k: v for k, v in caps.items() if k != dyn_name}
+        if shape_bound:
+            alone = dynamics_cap(None, min(others.values()))
+            g2 = min(alone, *others.values())
+        else:
+            alone = dynamics_cap(None, cap)
+            g2 = min(cap, alone)
+        y2, gr2, cr2, err2 = run(g2, None)
         passes += 1
         if err2 > err:
-            y, gr, cr, err, gain_db = y2, gr2, cr2, err2, min(cap, alone)
+            y, gr, cr, err, gain_db = y2, gr2, cr2, err2, g2
             alone_used = True
-            if alone < cap:
+            if shape_bound:
+                cap_name = dyn_name if alone <= min(others.values()) else min(others, key=lambda k: others[k])
+            elif alone < cap:
                 cap_name = "dynamics_budget"
     down = 0.0
     if err > 1e-3:
@@ -1253,6 +1423,8 @@ def master(
         "on_target": reached is not None,
         "limited_by": limited_by,
         "passes": passes,
+        "shape_db": round(_shape_db(_reduction_curve(on, between, 10.0 ** (gain_db / 20.0), p.ceiling_dbtp, sr, settings,
+                                                     None if alone_used else comp), w), 3),
         "background_dbfs": (lambda b: None if b is None else round(b, 2))(background_dbfs(out, sr, _programme(m_out, mode))),
         "input": _round(m_in),
         "output": _round(m_out),
