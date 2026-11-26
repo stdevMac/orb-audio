@@ -291,6 +291,43 @@ def test_fit_recovers_the_bubble_radius_and_rate():
     assert b["ton"] > 0.5
 
 
+@pytest.mark.parametrize("xi", [0.0, 0.6])
+def test_fit_reads_the_rise_of_the_bubbles(xi):
+    from orb.fit import liquids as fl
+
+    p = _preset("bed", ("rate",))
+    p["protos"][0]["bed"] = _bed(-80.0)
+    p["protos"][0]["bub"] = {**_bub(3e-3, 12.0, xi=xi), "asd": 1.0}
+    y = L.render(p, 10 * SR, SR, np.random.default_rng(0), channels=1, vary=0.0)
+    b = fl.analyse(y, "bed")["bub"]
+    assert b is not None and b["n_xi"] >= 20
+    # what is heard is the rise rate (df / dt) / f0 = xi kd d(r): the fit's radius and kd
+    # absorb some of the room, so the product is what must come back
+    rise = b["xi"] * b["kd"] * L.damping(np.exp(b["r"][0]))
+    true = xi * L.damping(3e-3)
+    if xi == 0.0:
+        assert rise < 8.0
+    else:
+        assert 0.7 * true < rise < 1.4 * true
+
+
+def test_prototypes_are_drawn_by_weight_and_play_at_one_loudness():
+    from orb.fit import liquids as fl
+
+    p = _preset("bed", ("rate",))
+    p["protos"][0].pop("bub")
+    p["protos"].append({**p["protos"][0], "bed": _bed(-62.0)})
+    p["weights"] = [1.0, 0.0]
+    loud = _rms(L.render(p, SR // 2, SR, np.random.default_rng(1), proto=0, vary=0.0))
+    for s in range(12):  # weight 0: never drawn (it is 22 dB quieter)
+        y = L.render(p, SR // 2, SR, np.random.default_rng(1), crng=np.random.default_rng(s), vary=0.0)
+        assert abs(20 * np.log10(_rms(y) / loud)) < 3.0
+    g = fl.set_gain({**p, "weights": [0.5, 0.5]})
+    # 22 dB apart as fitted, one loudness as shipped; the default peaks within the headroom
+    assert abs(g["levels"][0] - g["levels"][1]) < 1.0
+    assert g["peaks"][0] <= fl.HEADROOM + 1e-6 and g["peaks"][1] <= fl.PEAK_BOUND + 1e-6
+
+
 def test_fit_reads_a_renewal_drip():
     from orb.fit import liquids as fl
 

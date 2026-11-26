@@ -57,8 +57,9 @@ and the envelopes (`orb.fit.liquids.calibrate`).
 Controls (keyword only; unknown ones raise TypeError, and so does one that
 means nothing for the family):
 
-size      bubble and drop radius x size (pitch / size), louder by the fitted
-          level law; a splash: a bigger object (lower, longer, louder).
+size      bubble and drop radius x size (pitch / size), every layer louder
+          by 10 log10(size) dB (hand: the energy of a bigger body); a
+          splash: a bigger object (lower, longer, louder).
 rate      event rate x rate (drops, bubbles: 0-8).
 flow      flowing families (stream, trickle, tap, bath, shower, drain, pour,
           fill, flush): bubble rate x flow, bed power x flow (0.1-4).
@@ -73,6 +74,13 @@ vary      0..1 scale of the prototype-to-prototype variation (1 = as fitted).
 proto     pick one prototype (default: drawn with `crng`).
 loop      continuous families: the output is exactly periodic in n samples.
 level     linear output gain.
+
+Levels of the events are drawn from a two-piece normal (the fitted spread
+under and over the median, `asd` and `asu`: the detected levels of a
+recording are skewed), clipped at 2.5 sd. Every prototype carries its own
+output trim `g` (dB, set by the fit: the prototypes of a family play at one
+loudness) and is drawn with the fitted share of the clips it stands for
+(`weights`).
 
 Hand-set constants: the control mappings above, the stereo width and
 coherence, the kernel bank resolution, the vessel's assumed end correction
@@ -95,6 +103,7 @@ NG = len(GROUP_EDGES) + 1
 NB = 24  # log bands of the tick / splat spectra (50 Hz - 20 kHz)
 FC24 = np.sqrt(np.geomspace(50.0, 20000.0, NB + 1)[:-1] * np.geomspace(50.0, 20000.0, NB + 1)[1:])
 ENV_RATE = 200.0  # Hz, the grid of the modulation and shape envelopes
+ZCLIP = 2.5  # sd: the level draws of the events are clipped here
 R_MIN, R_MAX = 0.12e-3, 25e-3  # m: bubbles outside this range are not drawn
 KER_STEP = 1.0 / 24.0  # octaves of radius between the kernels of the bank
 MAX_EVENTS = 300_000  # cost guard per render
@@ -392,6 +401,13 @@ def _radius_bank(lr_lo: float, lr_hi: float) -> np.ndarray:
     return np.linspace(lr_lo, lr_hi, n)
 
 
+def two_piece(rng: np.random.Generator, m: int, lo: float, hi: float | None = None) -> np.ndarray:
+    """`m` draws (dB about the median) of a two-piece normal: spread `lo`
+    under the median, `hi` over it (default `lo`), clipped at `ZCLIP` sd."""
+    z = np.clip(rng.standard_normal(m), -ZCLIP, ZCLIP)
+    return z * np.where(z > 0.0, float(lo if hi is None else hi), float(lo))
+
+
 def bubbles(b: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.random.Generator, *,
             size: float = 1.0, rate: float = 1.0, width: float = 0.6, prof=None, wrap: bool = False,
             gain_db: float = 0.0, times=None, base=None) -> int:
@@ -411,12 +427,12 @@ def bubbles(b: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: n
     # the level law: a0 at the median radius, alpha * 6 dB per doubling of the radius
     alpha = float(b.get("alpha", 1.0))
     a0 = float(b["a0"]) if base is None else np.asarray(base, dtype=float)
-    lev = (a0 + alpha * 20.0 * np.log10(np.exp(lr - lr_med)) + alpha * 20.0 * np.log10(size)
-           + float(b.get("asd", 3.0)) * np.clip(rng.standard_normal(m), -3.0, 3.0) + gain_db)
+    lev = (a0 + alpha * 20.0 * np.log10(np.exp(lr - lr_med)) + 10.0 * np.log10(size)
+           + two_piece(rng, m, b.get("asd", 3.0), b.get("asu")) + gain_db)
     sp = b.get("splat")
     if sp and (~ton).any() and "a0" in sp:  # splats: their own level (louder for a bigger body)
         ns = int((~ton).sum())
-        lev[~ton] = (float(sp["a0"]) + float(sp.get("asd", 3.0)) * np.clip(rng.standard_normal(ns), -3.0, 3.0)
+        lev[~ton] = (float(sp["a0"]) + two_piece(rng, ns, sp.get("asd", 3.0), sp.get("asu"))
                      + 10.0 * np.log10(size) + gain_db)
     amp = 10.0 ** (lev / 20.0)
     pan = rng.uniform(-1.0, 1.0, m) * width
@@ -466,7 +482,7 @@ def drops(d: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.
     kers = [noise_kernel(tk["spec"], float(tm) * 10.0 ** (float(tsd) * float(np.clip(crng.standard_normal(), -2, 2))) * size**0.5,
                          sr, crng, att=float(tk.get("att", 0.0002)), shift_oct=-0.5 * np.log2(size)) for _ in range(nv)]
     lev_m, lev_sd = d["lev"]
-    lev = float(lev_m) + float(lev_sd) * np.clip(rng.standard_normal(m), -3.0, 3.0) + 10.0 * np.log10(size)
+    lev = float(lev_m) + two_piece(rng, m, lev_sd, d.get("lsu")) + 10.0 * np.log10(size)
     pan_c = (crng.uniform(-1.0, 1.0) * width) if d.get("fixed_pan", True) else 0.0
     pan = np.clip(pan_c + rng.normal(0.0, 0.1 * width, m), -1.0, 1.0)
     idx = np.minimum((np.asarray(t) * sr).astype(np.int64), N - 1)
@@ -481,9 +497,12 @@ def drops(d: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.
             # each bubble follows its own drop's level, plus the fitted bubble-over-tick gap; its
             # own spread is what is left of the bubbles' spread (the drops' spread is in `lev`)
             asd = float(np.sqrt(max(float(b.get("asd", 3.0)) ** 2 - float(lev_sd) ** 2, 1.0)))
-            bb = {**b, "rate": 1.0, "ton": 1.0, "asd": asd}
+            asu = float(np.sqrt(max(float(b.get("asu", b.get("asd", 3.0))) ** 2 - float(d.get("lsu", lev_sd)) ** 2, 1.0)))
+            bb = {**b, "rate": 1.0, "ton": 1.0, "asd": asd, "asu": asu}
             sub = np.zeros_like(out)
-            bubbles(bb, sub, sr, rng, crng, size=size, width=0.0, wrap=wrap, times=tb, base=lev[hit] + float(d.get("gap", 0.0)))
+            bubbles(bb, sub, sr, rng, crng, size=size, width=0.0, wrap=wrap, times=tb,
+                    # (`lev` already holds the size's level, which `bubbles` adds again)
+                    base=lev[hit] + float(d.get("gap", 0.0)) - 10.0 * np.log10(size))
             if out.shape[0] == 2:  # at the drop's position
                 pc = float(np.mean(pan[hit]))
                 sub[0] *= np.cos((pc + 1.0) * np.pi / 4.0) * np.sqrt(2.0)
@@ -563,9 +582,17 @@ def _check(name: str, v, fam: str) -> float:
 
 
 def _pick(p: dict, crng: np.random.Generator, proto, vary: float) -> dict:
-    """One prototype of the family, with the fitted spreads drawn (x vary)."""
+    """One prototype of the family (drawn with the fitted weights), with the
+    fitted spreads drawn (x vary)."""
     protos = p["protos"]
-    i = int(crng.integers(0, len(protos))) if proto is None else int(proto) % len(protos)
+    if proto is None:
+        w = np.asarray(p.get("weights") or [1.0] * len(protos), dtype=float)[: len(protos)]
+        if len(w) != len(protos) or w.sum() <= 0 or np.allclose(w, w[0]):
+            i = int(crng.integers(0, len(protos)))  # equal shares: the draw of before
+        else:
+            i = int(min(np.searchsorted(np.cumsum(w / w.sum()), crng.uniform()), len(protos) - 1))
+    else:
+        i = int(proto) % len(protos)
     q = protos[i]
     var = p.get("var", {})
     out = dict(q)
@@ -685,7 +712,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
             if v is not None:
                 _check(nm, v, fam)
 
-    out *= float(p.get("gain", 1.0)) * level
+    out *= float(p.get("gain", 1.0)) * 10.0 ** (float(q.get("g", 0.0)) / 20.0) * level
     if not loop:
         e = min(N, max(2, int(0.002 * sr)))
         out[:, :e] *= core._ramp(e)

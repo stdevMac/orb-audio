@@ -16,9 +16,11 @@ bubbles    the micro-events of `microevents.detect` (the detector the proof
            uses), each with its spectral detail (`microevents._one`): a
            tonal event is a bubble, its frequency gives its radius by
            Minnaert's law (r = 3.26 / f), its decay over van den Doel's
-           damping gives `kd`, its chirp over the damping gives the rise
-           `xi` (f = f0 (1 + xi d t)), its level against its radius the
-           level law `alpha` (and the spread `asd`); a non-tonal event is a
+           damping gives `kd`, its pitch rise (`chirp_of`: the slope of the
+           instantaneous frequency of the tone) over the damping gives `xi`
+           (f = f0 (1 + xi d t)), its level against its radius the level law
+           `alpha` (and the spreads under and over it, `asd` and `asu`); a
+           non-tonal event is a
            splat, with its median spectrum and decay. The rate (corrected
            for the detector's dead time), the share of tonal events, and the
            log-normal burstiness of the counts (sd and correlation time).
@@ -52,7 +54,12 @@ across recordings (the `heat` control). Then `calibrate`: every prototype is
 rendered, measured exactly as its recording was (with the recording's
 detector thresholds) and corrected (bed spectrum, bubble or drop rate and
 level, splat / tick spectra, modulation depths, envelopes) for a few damped
-iterations; the iteration closest to the recording is kept.
+iterations; the iteration closest to the recording is kept. The level of the
+events is corrected before their rate (a rate corrected while the events are
+too quiet to be detected runs away), the rates stay within `RATE_SPAN` /
+`PERIOD_SPAN` of the analysed ones, and a drip's bed keeps the modulation of
+its floor. Last (`set_gain`), every prototype gets a trim that brings it to
+the family's one loudness, and the family a gain that bounds the peaks.
 """
 
 from __future__ import annotations
@@ -73,6 +80,13 @@ T_LOG = tuple(float(v) for v in np.r_[np.geomspace(0.004, 2.0, 18), 3.0])  # spl
 T_NORM = (0.0, 0.01, 0.025, 0.05) + tuple(float(v) for v in np.linspace(0.08, 1.0, 20))  # gestures (x duration)
 HEADROOM = 0.45  # default render: peak at most here
 PEAK_BOUND = 0.85  # loudest corner of the controls: peak at most here (no limiter)
+MOD_DROPS = 6.0  # dB: the most slow modulation a drip's floor is given
+RENEWAL_MIN = 3.0  # x CLUSTER: the shortest median interval read as a regular drip
+PEAK_DRAWS = 8  # draws of the spreads per prototype the peaks are bounded over
+MOD_MAX = (12.0, 10.0)  # dB: the most slow / fast group modulation the calibration may set
+RATE_SPAN = (0.25, 8.0)  # the calibrated bubble rate stays within these factors of the analysed one
+PERIOD_SPAN = (0.5, 2.0)  # the calibrated drip period / rate: these factors of the analysed one
+LEVEL_FIRST = 4.0  # dB: while the render's median event level is this far off, only the level is corrected
 
 
 def norm(x: np.ndarray) -> np.ndarray:
@@ -281,8 +295,49 @@ def _rsd(v) -> float:
 # -- per-clip analysis -------------------------------------------------------------------------
 
 
+def chirp_of(x: np.ndarray, s: int, f0: float, t60: float, sr: int = SR) -> float:
+    """The pitch rise of the tone near `f0` Hz whose peak is at sample `s`, as
+    (df / dt) / f(0), 1/s: the instantaneous frequency of its analytic signal
+    (a band from 0.3 octave under `f0` to 1.5 over it, zero phase), fitted by a line in time,
+    weighted by the power, over the part within 20 dB of the tone's peak.
+    nan where it cannot be told. (The difference of two half-window spectral
+    peaks, `microevents._one`'s chirp, cannot resolve the rise of a bubble:
+    a few per cent within a window that holds a few hundred cycles.)"""
+    k = int(np.clip(1.5 * t60, 0.004, 0.12) * sr)
+    a = s - int(0.0015 * sr)
+    if f0 <= 0 or a < 0 or a + k > len(x) or k < 64:
+        return float("nan")
+    nf = core.fast_len(2 * k)
+    fr = np.fft.fftfreq(nf, 1.0 / sr)
+    # flat from 0.3 octave under `f0` to 1.5 over it (a rise of xi d t can double the pitch
+    # within the ring), a raised-cosine skirt 0.3 octave wide: a sloped passband would pull
+    # the instantaneous frequency of a damped (broad-lined) tone towards its centre
+    lo = np.log2(np.maximum(np.abs(fr), 1.0) / f0)
+    out = np.maximum(np.maximum(-0.3 - lo, lo - 1.5), 0.0)
+    w = np.where(fr > 0, 0.5 + 0.5 * np.cos(np.pi * np.clip(out / 0.3, 0.0, 1.0)), 0.0)
+    z = np.fft.ifft(np.fft.fft(x[a : a + k], nf) * w * 2.0)[:k]
+    amp = np.abs(z)
+    j0 = int(np.argmax(amp))
+    above = amp >= 0.1 * amp[j0]
+    j1 = j0
+    while j1 + 1 < k and above[j1 + 1]:
+        j1 += 1
+    if j1 - j0 < max(16, int(3.0 * sr / f0)):  # at least three cycles
+        return float("nan")
+    ph = np.unwrap(np.angle(z[j0 : j1 + 1]))
+    inst = np.diff(ph) * sr / core.TAU
+    t = np.arange(len(inst)) / sr
+    wt = amp[j0 + 1 : j1 + 1] ** 2
+    ok = (inst > 0.6 * f0) & (inst < 3.4 * f0)
+    if ok.sum() < 16:
+        return float("nan")
+    sl, ic = np.polyfit(t[ok], inst[ok], 1, w=np.sqrt(wt[ok]))
+    return float(sl / ic) if ic > 0 else float("nan")
+
+
 def _details(x: np.ndarray, det: dict, cap: int = 1500):
-    """Per detected event: (t, a, t60, 40-band profile dB or None, f, tonal, chirp)."""
+    """Per detected event: (t, a, t60, 40-band profile dB or None, f, tonal, rise).
+    The rise of a tonal event is `chirp_of`'s (df / dt) / f0, 1/s."""
     n = len(det["t"])
     sel = np.arange(n) if n <= cap else np.linspace(0, n - 1, cap).astype(int)
     out = []
@@ -292,7 +347,8 @@ def _details(x: np.ndarray, det: dict, cap: int = 1500):
         r = microevents._one(x, SR, s, t60)
         if r is None:
             continue
-        bp, f, tonal, chirp = r
+        bp, f, tonal, _ = r
+        chirp = chirp_of(x, s, f, t60) if tonal else float("nan")
         out.append((float(det["t"][i]), float(det["a"][i]), float(det["t60"][i]), 10 * np.log10(bp + 1e-14), float(f),
                     bool(tonal), float(chirp)))
     return out
@@ -312,21 +368,36 @@ def bubble_stats(ev: list) -> dict | None:
     t60 = np.array([e[2] for e in ton])
     ok = np.isfinite(t60) & (t60 > 0)
     kd = float(np.clip(np.median((6.91 / t60[ok]) / d[ok]), 0.3, 8.0)) if ok.sum() >= 4 else 1.0
+    # the rise: f = f0 (1 + xi d t) with the engine's damping d (kd included), so the
+    # measured (df / dt) / f0 over d is xi
     ch = np.array([e[6] for e in ton])
     okc = np.isfinite(ch)
-    xi_i = ch[okc] * np.log(2.0) / (kd * d[okc]) if okc.any() else np.zeros(0)
-    xi = float(np.clip(np.median(xi_i), 0.0, 2.0)) if len(xi_i) >= 4 else 0.1
-    xsd = float(np.clip(_rsd(np.log2(np.maximum(xi_i, 0.01))), 0.0, 1.5)) if len(xi_i) >= 6 else 0.5
+    xi_i = ch[okc] / (kd * d[okc]) if okc.any() else np.zeros(0)
+    xi = float(np.clip(np.median(xi_i), 0.0, 3.0)) if len(xi_i) >= 4 else 0.1
+    pos = xi_i[xi_i > 0]
+    xsd = float(np.clip(_rsd(np.log2(pos)), 0.0, 1.5)) if len(pos) >= 6 else 0.5
     u = 20 * np.log10(np.exp(lr - lr_med))
-    alpha, asd = 1.0, 4.0
+    alpha = 1.0
+    res = a - np.median(a)
     if len(ton) >= 10 and np.std(u) > 0.5:
         A = np.polyfit(u, a, 1)
         alpha = float(np.clip(A[0], -1.0, 3.0))
-        asd = float(np.clip(np.std(a - np.polyval([alpha, A[1]], u)), 1.0, 9.0))
-    else:
-        asd = float(np.clip(np.std(a), 1.0, 9.0))
+        res = a - np.polyval([alpha, A[1]], u)
+    asd, asu = two_sd(res)
     return {"r": [lr_med, float(np.clip(_rsd(lr), 0.05, 1.5))], "a0": float(np.median(a)) + 3.0, "alpha": alpha,
-            "asd": asd, "xi": xi, "xsd": xsd, "kd": kd, "n": len(ton)}
+            "asd": asd, "asu": asu, "xi": xi, "xsd": xsd, "kd": kd, "n": len(ton), "n_xi": int(len(xi_i))}
+
+
+def two_sd(v, lo: float = 1.0, hi: float = 9.0) -> tuple[float, float]:
+    """(under, over) spread of `v` about its median, dB: the 10-50 and 50-90 %
+    quantile distances over 1.2816 (the two pieces of a two-piece normal)."""
+    v = np.asarray(v, dtype=float)
+    v = v[np.isfinite(v)]
+    if len(v) < 6:
+        s = float(np.clip(np.std(v), lo, hi)) if len(v) >= 2 else 3.0
+        return s, s
+    q10, q50, q90 = np.percentile(v, [10, 50, 90])
+    return float(np.clip((q50 - q10) / 1.2816, lo, hi)), float(np.clip((q90 - q50) / 1.2816, lo, hi))
 
 
 def splat_stats(ev: list) -> dict | None:
@@ -341,8 +412,8 @@ def splat_stats(ev: list) -> dict | None:
     tm = float(np.clip(np.median(t), 0.002, 1.0)) if len(t) >= 4 else 0.01
     tsd = float(np.clip(_rsd(np.log10(t)), 0.05, 0.6)) if len(t) >= 6 else 0.2
     a = np.array([e[1] for e in non])
-    return {"spec": spec.tolist(), "t60": [tm, tsd], "a0": float(np.median(a)), "asd": float(np.clip(np.std(a), 1.0, 9.0)),
-            "n": len(non)}
+    asd, asu = two_sd(a)
+    return {"spec": spec.tolist(), "t60": [tm, tsd], "a0": float(np.median(a)), "asd": asd, "asu": asu, "n": len(non)}
 
 
 def burstiness(t: np.ndarray, dur: float) -> tuple[float, float]:
@@ -404,14 +475,18 @@ def drop_stats(ev: list, dur: float) -> dict | None:
                                            float(np.clip(_rsd(np.log10(tt)), 0.05, 0.5)) if len(tt) >= 5 else 0.15],
             "att": 0.0002}
     ioi = np.diff(t0)
-    if len(ioi) >= 6 and np.std(ioi) / max(np.mean(ioi), 1e-9) < 0.5:
+    # regular only well clear of the clustering: no two clusters start within CLUSTER, so the
+    # intervals of dense dripping pile up just over it with a small spread whatever their
+    # true law (a drip "every 0.05 s" is that floor, and renders as a buzz)
+    if len(ioi) >= 6 and np.std(ioi) / max(np.mean(ioi), 1e-9) < 0.5 and np.median(ioi) >= RENEWAL_MIN * CLUSTER:
         proc = {"type": "renewal", "period": float(np.median(ioi)), "cv": float(np.clip(np.std(ioi) / np.mean(ioi), 0.03, 0.5))}
     else:
         sd, tau = burstiness(t0, dur)
         proc = {"type": "poisson", "rate": float(len(cl) / max(dur, 1e-6)), "burst": [sd, tau]}
     bst = bubble_stats(bubs) if len(bubs) >= 6 else None
     p = len(bubs) / len(cl)
-    return {"proc": proc, "tick": tick, "lev": [float(np.median(lev)), float(np.clip(np.std(lev), 1.0, 9.0))],
+    lsd, lsu = two_sd(lev)
+    return {"proc": proc, "tick": tick, "lev": [float(np.median(lev)), lsd], "lsu": lsu,
             "p": float(p if bst else 0.0), "delay": [float(np.median(delays)) if len(delays) >= 3 else 0.004,
                                                     float(np.clip(_rsd(np.log10(delays)), 0.05, 0.5)) if len(delays) >= 5 else 0.2],
             "gap": gap, "bub": bst, "n": len(cl)}
@@ -623,7 +698,10 @@ def proto_of(a: dict, kind: str) -> dict:
                                          "rf": m["rf"]}}
     if kind == "drops":
         q["drop"] = {k: v for k, v in a["drop"].items() if k != "n"}
-        q["bed"]["mod"] = {"s": [0.5 * v for v in m["s"]], "f": [0.0] * L.NG, "ts": m["ts"], "rho": m["rho"], "rf": 0.0}
+        # the slow modulation of a drip recording's groups is its drops: the floor between them
+        # only breathes (at most MOD_DROPS dB), and the calibration leaves it be
+        q["bed"]["mod"] = {"s": [min(0.5 * v, MOD_DROPS) for v in m["s"]], "f": [0.0] * L.NG, "ts": m["ts"],
+                           "rho": m["rho"], "rf": 0.0}
     elif a.get("bub"):
         q["bub"] = {k: v for k, v in a["bub"].items() if k != "n"}
         if "splat" in q["bub"]:
@@ -758,26 +836,35 @@ def _step(q: dict, a: dict, m: dict, kind: str, damp: float = 0.7) -> dict:
     d[fc < 25.0] = 0.0
     q["bed"] = dict(q["bed"])
     q["bed"]["lv"] = (np.asarray(q["bed"]["lv"]) + damp * d).tolist()
-    # modulation depths: model variance + (target - measured) variance
+    # modulation depths: model variance + (target - measured) variance (not for drips: their
+    # recordings' group modulation is the drops themselves, which the drop layer renders)
     mo = dict(q["bed"]["mod"])
-    for key in ("s", "f"):
+    for key, top in zip(("s", "f"), MOD_MAX):
+        if kind == "drops":
+            break
         cur = np.asarray(mo[key], dtype=float)
         tgt, gm = np.asarray(a["mod"][key]), np.asarray(m["mod"][key])
-        new = np.sqrt(np.clip(cur**2 + damp * (tgt**2 - gm**2), 0.0, 400.0))
+        new = np.sqrt(np.clip(cur**2 + damp * (tgt**2 - gm**2), 0.0, top * top))
         new[~np.asarray(a["mod"]["live"])] = 0.0
         mo[key] = new.tolist()
     q["bed"]["mod"] = mo
-    # event rate and level
+    # event level, then rate: while the render's events are much louder or quieter than the
+    # recording's, the detector misses or adds events for that reason alone, and a rate
+    # corrected on that count runs away (thousands of inaudible bubbles, a drip at 50 / s)
     ra, rg = a["ev"]["lam"], m["ev"]["lam"]
     fr = float(np.clip((max(ra, 0.05) / max(rg, 0.05)) ** damp, 0.33, 3.0)) if ra > 0.2 else 1.0
-    da = 0.0
+    da, off = 0.0, 0.0
     if np.isfinite(a["ev"]["aq"][1]) and np.isfinite(m["ev"]["aq"][1]):
-        da = float(np.clip(a["ev"]["aq"][1] - m["ev"]["aq"][1], -10.0, 10.0)) * damp
+        off = float(a["ev"]["aq"][1] - m["ev"]["aq"][1])
+        da = float(np.clip(off, -10.0, 10.0)) * damp
     elif m["ev"]["n"] < 8 <= a["ev"]["n"]:
-        da = 4.0  # the render has (almost) no detectable events: louder
+        da, off = 4.0, 99.0  # the render has (almost) no detectable events: louder
+    if abs(off) > LEVEL_FIRST:
+        fr = 1.0
     if q.get("bub"):
         b = dict(q["bub"])
-        b["rate"] = float(np.clip(b["rate"] * fr, 0.01, 4000.0))
+        r0 = max(float((a.get("bub") or {}).get("rate", b["rate"])), 0.05)
+        b["rate"] = float(np.clip(b["rate"] * fr, r0 * RATE_SPAN[0], r0 * RATE_SPAN[1]))
         b["a0"] = float(b["a0"] + da)
         if b.get("splat"):
             sp = dict(b["splat"])
@@ -791,10 +878,13 @@ def _step(q: dict, a: dict, m: dict, kind: str, damp: float = 0.7) -> dict:
     if q.get("drop"):
         dd = dict(q["drop"])
         pr = dict(dd["proc"])
+        p0 = a["drop"]["proc"] if a.get("drop") else pr
         if pr["type"] == "renewal":
-            pr["period"] = float(np.clip(pr["period"] / fr, 0.02, 30.0))
+            t0 = float(p0.get("period", pr["period"]))
+            pr["period"] = float(np.clip(pr["period"] / fr, max(0.02, t0 * PERIOD_SPAN[0]), t0 * PERIOD_SPAN[1]))
         else:
-            pr["rate"] = float(np.clip(pr["rate"] * fr, 0.01, 200.0))
+            r0 = float(p0.get("rate", pr["rate"]))
+            pr["rate"] = float(np.clip(pr["rate"] * fr, r0 / PERIOD_SPAN[1], min(200.0, r0 / PERIOD_SPAN[0])))
         dd["proc"] = pr
         dd["lev"] = [float(dd["lev"][0] + da), float(dd["lev"][1])]
         if m.get("ev_d") is not None and a.get("ev_non") is not None:
@@ -871,24 +961,65 @@ def extremes(p: dict) -> list[dict]:
     return g
 
 
+def active_rms(y: np.ndarray, top_db: float = 30.0) -> float:
+    """RMS over the 50 ms frames within `top_db` of the loudest (both channels):
+    the level of what sounds, not of the silence after a splash."""
+    y = np.asarray(y, dtype=float)
+    y = y[:, None] if y.ndim == 1 else y
+    k = int(0.05 * SR)
+    nf = len(y) // k
+    if nf < 1:
+        return float(np.sqrt(np.mean(y**2)))
+    e = np.mean(y[: nf * k].reshape(nf, k, -1) ** 2, axis=(1, 2))
+    act = e >= e.max() * 10.0 ** (-top_db / 10.0)
+    return float(np.sqrt(np.mean(e[act])))
+
+
 def set_gain(p: dict, seeds=(0, 1, 2)) -> dict:
-    """The output gain: the default render peaks at most `HEADROOM`, the loudest
-    corner of the controls at most `PEAK_BOUND` (no limiter anywhere)."""
-    p = {**p, "gain": 1.0}
-    n = int(6 * SR)
-    pk0 = 0.0
-    for j in range(len(p["protos"])):
+    """The prototypes' trims and the output gain. Every prototype is brought to
+    one loudness (the active RMS of `active_rms`): the median over the
+    prototypes of the loudness each reaches with its default render peaking
+    at `HEADROOM`; one that peaks before it stays under (no limiter). Then
+    the gain keeps the loudest corner of the controls at most `PEAK_BOUND`.
+    Peaks are taken over 6, 2 and 1 s renders (a 1 s one may reach
+    `PEAK_BOUND`, the others `HEADROOM`) and `PEAK_DRAWS` draws of the
+    prototype's spreads (a shaped family fits its whole event into the length
+    asked, so a short one is denser; and a drawn spread can be the loud one)."""
+    protos = [{**q, "g": 0.0} for q in p["protos"]]
+    p = {**p, "gain": 1.0, "protos": protos}
+    n, short = int(6 * SR), (int(2 * SR), int(1 * SR))
+    rms, pk = [], []
+    for j in range(len(protos)):
+        e, m, m1 = [], 0.0, 0.0
         for s in seeds:
             y = L.render(p, n, SR, np.random.default_rng(s), crng=np.random.default_rng(s + 1), proto=j)
-            pk0 = max(pk0, float(np.abs(y).max()))
+            e.append(active_rms(y) ** 2)
+            m = max(m, float(np.abs(y).max()))
+        for s in range(PEAK_DRAWS):
+            for nn in short:
+                y = L.render(p, nn, SR, np.random.default_rng(100 + s), crng=np.random.default_rng(200 + s), proto=j)
+                if nn == short[-1]:
+                    m1 = max(m1, float(np.abs(y).max()))
+                else:
+                    m = max(m, float(np.abs(y).max()))
+        rms.append(max(float(np.sqrt(np.mean(e))), 1e-12))
+        # 6 s and 2 s within HEADROOM; a 1 s render (a whole splash in a second) within PEAK_BOUND
+        pk.append(max(m, m1 * HEADROOM / PEAK_BOUND, 1e-12))
+    ceil = [HEADROOM * r / m for r, m in zip(rms, pk)]
+    target = float(np.median(ceil))
+    g = [min(target, c) / r for c, r in zip(ceil, rms)]
+    p["protos"] = [{**q, "g": round(float(20.0 * np.log10(gj)), 3)} for q, gj in zip(protos, g)]
+    pk0 = max(m * gj for m, gj in zip(pk, g))
     pk1 = 0.0
-    for g in extremes(p):
+    for c in extremes(p):
         for s in seeds[:2]:
-            y = L.render(p, n, SR, np.random.default_rng(50 + s), **g)
-            pk1 = max(pk1, float(np.abs(y).max()))
-    gain = min(HEADROOM / max(pk0, 1e-9), PEAK_BOUND / max(pk1, 1e-9))
+            for nn in (n, *short):
+                y = L.render(p, nn, SR, np.random.default_rng(50 + s), **c)
+                pk1 = max(pk1, float(np.abs(y).max()))
+    gain = min(1.0, PEAK_BOUND / max(pk1, 1e-9))
     p["gain"] = float(gain)
     p["peaks"] = [round(pk0 * gain, 3), round(pk1 * gain, 3)]
+    p["levels"] = [round(float(20.0 * np.log10(r * gj * gain)), 1) for r, gj in zip(rms, g)]
     return p
 
 

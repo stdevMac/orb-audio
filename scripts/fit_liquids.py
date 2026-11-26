@@ -49,8 +49,12 @@ SOURCES: dict[str, dict] = {
     "boiling": dict(kind="bed", sel=lambda L, C: "Boiling" in L),
     "stream": dict(kind="bed", sel=lambda L, C: "Stream" in L),
     "trickle": dict(kind="bed", sel=lambda L, C: "Trickle_and_dribble" in L),
-    "tap_running": dict(kind="bed", sel=lambda L, C: "tap_running" in C),
-    "bathtub": dict(kind="bed", sel=lambda L, C: "Bathtub_(filling_or_washing)" in L),
+    # bath, shower and tap share many clips in FSD50K (a shower is labelled Bathtub or tap, a
+    # bath Water_tap): each family keeps only the clips that are not also one of the others,
+    # so that a prototype is not the same recording in two families
+    "tap_running": dict(kind="bed", sel=lambda L, C: "tap_running" in C and "shower" not in C
+                        and "Bathtub_(filling_or_washing)" not in L),
+    "bathtub": dict(kind="bed", sel=lambda L, C: "Bathtub_(filling_or_washing)" in L and "shower" not in C),
     "shower": dict(kind="bed", sel=lambda L, C: "shower" in C),
 }
 
@@ -255,7 +259,7 @@ def main() -> None:
         for name, p, dt in ex.map(_fit_job, jobs):
             an = dict(jobs)[name]
             path = write(name, p, an)
-            log(f"{name}: wrote {path} ({dt:.0f} s); cal {p['cal']} peaks {p.get('peaks')}")
+            log(f"{name}: wrote {path} ({dt:.0f} s); cal {p['cal']} peaks {p.get('peaks')} levels {p.get('levels')}")
 
 
 if __name__ == "__main__":
