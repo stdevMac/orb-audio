@@ -562,7 +562,7 @@ def listen(out_dir: str, audio: dict, rows: list[dict]) -> None:
     os.makedirs(out_dir, exist_ok=True)
     idx = ["# Granular engine: listening set (not committed)", "",
            "Per family, the first held-out recording of fold 0 (the engine was fitted without its uploader) and the "
-           "candidates at the same length, all at RMS 0.1, mono. `real-other` is another uploader's recording.", "",
+           "candidates at the same length, each peak-normalised to 0.5, mono. `real-other` is another uploader's recording.", "",
            "| family | ref (held out) | engine | shipped | role | fitcore | real-other |", "|---|---|---|---|---|---|---|"]
     first: dict[str, str] = {}
     for r in rows:
