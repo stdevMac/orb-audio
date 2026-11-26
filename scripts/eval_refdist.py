@@ -237,12 +237,20 @@ def build_embed(
     for model in ("ast", "clap"):
         rows: dict = {}
         prob: dict = {}
+        want = set(order)
         for p in sorted(parts.glob(f"{model}_*.npz")):
+            # Read each array once and copy the rows out: z["e"][i] re-reads the whole array per key, and a
+            # view keeps that copy alive, which ran out of memory on an 8 GB box at 14k clips.
             with np.load(p) as z:
+                e = z["e"]
+                pr = z["probs"] if model == "ast" else None
                 for i, k in enumerate(z["keys"]):
-                    rows[str(k)] = z["e"][i]
-                    if model == "ast":
-                        prob[str(k)] = z["probs"][i]
+                    k = str(k)
+                    if k not in want:  # a clip pruned from the corpus
+                        continue
+                    rows[k] = e[i].copy()
+                    if pr is not None:
+                        prob[k] = pr[i].copy()
         if model == "ast" and prob:
             nan = np.full(len(next(iter(prob.values()))), np.nan, np.float16)
             out["probs"] = np.stack([prob.get(k, nan) for k in order])
