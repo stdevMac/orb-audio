@@ -27,9 +27,9 @@ built from the physical description of the space, in nine octave bands
   field; an open field has the ground and nothing else.
 * **The listener** is a rigid-sphere head (Brown & Duda 1998: Woodworth ITD
   and a one-pole/one-zero head shadow), diffuse-field equalised. The diffuse
-  field reaches the ears with the interaural coherence measured in rooms
-  (Lindevald & Benade 1986): coherent at low frequencies, independent above
-  about 1 kHz.
+  field reaches the ears with the interaural coherence of that sphere under
+  waves from all directions (`coherence`): coherent at low frequencies,
+  independent above about 1 kHz.
 * **Distance** is geometry, not a curve: the direct sound falls as 1/r and
   loses highs to the air, the reverberant level stays (so the
   direct-to-reverberant ratio falls as the room dictates: critical distance
@@ -181,6 +181,14 @@ SPACE_NAMES = tuple(n for n in SPACES if not n.startswith("_"))
 # 16 kHz continues the trend). Applies to at most 200 m of path.
 _FOLIAGE_DB_M = np.array([0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.09, 0.12, 0.15])
 _N_IMAGES = 20000  # image sources per impulse response (sets the specular horizon)
+MODAL_MAX = 300.0  # Hz: the modal model's upper limit (the mode count grows as f^3)
+# A closed, rigid box holds the pressure of whatever volume is pushed into it:
+# under its first mode the response to a source rises 12 dB per octave towards
+# DC. No real room and no recording does that (light partitions move with the
+# air, doors leak, microphones and recorders are high-passed at about 20 Hz),
+# so the reflected field is taken through that high-pass. The direct sound is
+# not: it is the dry sound, delayed and scaled.
+RECEIVER_HP = 20.0
 
 
 # -- air, head, bands ---------------------------------------------------------
@@ -228,10 +236,36 @@ _HEAD_NORM_B = _diffuse_norm(FC)
 _EARS = np.array([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])  # the listener faces +y
 
 
+_COHERENCE: list = []
+
+
 def coherence(f):
-    """Interaural coherence of a diffuse field (Lindevald & Benade 1986)."""
-    f = np.asarray(f, dtype=np.float64)
-    return np.sinc(f / 550.0) / np.sqrt(1.0 + (f / 2700.0) ** 4)
+    """Interaural coherence of a diffuse field: of the pressures at the two ends
+    of a diameter of a rigid sphere of the head's radius a, under plane waves
+    from all directions.
+
+    The pressure on the sphere at the angle theta from the wave's direction is
+    p = x^-2 sum i^(m+1) (2m + 1) P_m(cos theta) / h_m'(x), x = ka (Morse &
+    Ingard, Theoretical Acoustics, sec. 8.2). Averaged over all directions the
+    products of two points an angle Theta apart keep, by the addition theorem
+    of the Legendre polynomials, sum (2m + 1) P_m(cos Theta) / |h_m'|^2; for
+    the two ears P_m(-1) = (-1)^m, so the coherence is
+    sum (2m + 1) (-1)^m / |h_m'|^2 over sum (2m + 1) / |h_m'|^2. At low
+    frequencies it is sin(kd) / (kd) with d = 3a (the sphere's low-frequency
+    interaural delay is 3a / c); the first zero is at 598 Hz. Tabulated every
+    25 Hz."""
+    if not _COHERENCE:
+        fg = 25.0 * np.arange(1, 961)
+        x = 2.0 * np.pi * fg * HEAD_A / C
+        h_prev = -1j * np.exp(1j * x) / x  # h_0
+        h = -np.exp(1j * x) * (x + 1j) / x**2  # h_1
+        num = den = 1.0 / np.abs(h) ** 2  # m = 0: h_0' = -h_1
+        for m in range(1, int(x.max()) + 25):
+            w = (2 * m + 1) * (1.0 / np.abs(h_prev - (m + 1.0) / x * h)) ** 2
+            num, den = num + (-1.0) ** m * w, den + w
+            h_prev, h = h, (2 * m + 1.0) / x * h - h_prev
+        _COHERENCE.append((np.concatenate([[0.0], fg]), np.concatenate([[1.0], num / den])))
+    return np.interp(np.abs(np.asarray(f, dtype=np.float64)), *_COHERENCE[0])
 
 
 def _band_filters(nfft: int) -> np.ndarray:
@@ -246,6 +280,20 @@ def _band_filters(nfft: int) -> np.ndarray:
 
 def _pow2(n: int) -> int:
     return 1 << max(4, int(n - 1).bit_length())
+
+
+def _fft_len(n: int, step: int) -> int:
+    """The shortest transform of at least n samples that is `step` times a
+    product of 2, 3 and 5 (as fast as a power of two, and up to half as long)."""
+    m = -(-n // step)
+    while True:
+        k = m
+        for p in (2, 3, 5):
+            while k % p == 0:
+                k //= p
+        if k == 1:
+            return m * step
+        m += 1
 
 
 def _interp_bands(f, values):
@@ -285,8 +333,14 @@ def room_stats(name: str, seed: int = 0) -> dict:
     rc = np.sqrt(a_eyr / (16.0 * np.pi))
     # Specular horizon: the radius that holds _N_IMAGES images, at most 1 s.
     t_ism = min(1.0, (3.0 * v * _N_IMAGES / (4.0 * np.pi)) ** (1.0 / 3.0) / C)
+    # Below the Schroeder frequency 2000 sqrt(T / V) the field is a handful of modes, not a
+    # diffuse one: the tail there is the modal sum (`_low_field`). Not for an enclosure
+    # with an open side (its modes are not those of a closed box), and at most MODAL_MAX Hz.
+    fx = min(2000.0 * math.sqrt(float(t60[0]) / v), MODAL_MAX)
+    if float(alpha[:, 0].max()) > 0.6 or fx < 25.0:
+        fx = 0.0
     return dict(dims=dims, areas=areas, alpha=alpha, alpha_img=alpha_img, V=v, S=s, A=a_eyr, abar=abar, t60=t60,
-                t60_sabine=4.0 * _LN1E6 / C * v / (a_surf + 4.0 * m_air * v), scatter=sc, rc=rc,
+                t60_sabine=4.0 * _LN1E6 / C * v / (a_surf + 4.0 * m_air * v), scatter=sc, rc=rc, fx=fx,
                 mfp=4.0 * v / s, t_ism=t_ism,
                 # Mixing time: the later of the two published estimates, 20 V/S + 12 ms (Lindau,
                 # Kosanke & Weinzierl 2012) and sqrt(V) ms (Polack 1993).
@@ -342,7 +396,16 @@ def drr_theory(name: str, distance: float, seed: int = 0, gap: float = 0.0, floo
 
 # -- the diffuse field --------------------------------------------------------
 
-def _band_noise(name: str, seed: int, n: int) -> np.ndarray:
+def _stat_weight(f, fx: float) -> np.ndarray:
+    """Energy share of the statistical field at frequency f: 0 under fx / sqrt(2),
+    1 over fx sqrt(2). The modal sum takes the rest."""
+    if fx <= 0.0:
+        return np.ones_like(np.asarray(f, dtype=np.float64))
+    x = np.clip(np.log2(np.maximum(np.asarray(f, dtype=np.float64), 1e-3) / fx) + 0.5, 0.0, 1.0)
+    return np.sin(0.5 * np.pi * x) ** 2
+
+
+def _band_noise(name: str, seed: int, n: int, fx: float = 0.0) -> np.ndarray:
     """One Gaussian noise per ear, split into the nine bands: (2, NB, n).
 
     The two ears share the noise as far as `coherence` says, and all bands of
@@ -354,7 +417,7 @@ def _band_noise(name: str, seed: int, n: int) -> np.ndarray:
     f = np.fft.rfftfreq(nfft, 1.0 / SR)
     g = coherence(f)
     hp = f**2 / (f**2 + 30.0**2)  # nothing radiates at DC
-    bands = _band_filters(nfft) * hp
+    bands = _band_filters(nfft) * hp * np.sqrt(_stat_weight(f, fx))
     # Symmetric mix: both ears get the same spectrum and the coherence g.
     a, b = np.sqrt(0.5 * (1.0 + g)), np.sqrt(0.5 * (1.0 - g))
     out = np.empty((2, NB, n), dtype=np.float32)
@@ -388,10 +451,393 @@ def _late_field(name: str, seed: int) -> np.ndarray:
         env = np.sqrt(diffuse_envelope(st, np.arange(n) / SR) / SR)
         k = int(0.08 * n)
         env[:, n - k:] *= np.cos(0.5 * np.pi * np.arange(k) / k) ** 2
-        noise = _band_noise(name, seed, n)
+        noise = _band_noise(name, seed, n, st["fx"])
         return np.stack([(env * noise[e]).sum(axis=0) for e in range(2)], axis=1)
 
     return _cached(_LATE, (name, seed), build, 3)
+
+
+# -- below the Schroeder frequency: the modes of the room -------------------------
+
+def room_modes(st: dict, fmax: float):
+    """Modes of the rigid shoebox under `fmax`: indices (m, 3), frequencies (Hz)
+    and damping constants delta (1/s; the amplitude decays as exp(-delta t)).
+
+    f = c/2 sqrt((nx/Lx)^2 + (ny/Ly)^2 + (nz/Lz)^2). A mode loses energy to a
+    wall in proportion to its mean square pressure on it: twice the volume
+    mean on the walls it bounces between, once on the walls it runs along
+    (index 0 on that axis). With the absorption exponent a = -ln(1 - alpha)
+    of each wall the loss of a mode is proportional to sum(eps_i S_i a_i),
+    eps = 2 or 1: an axial mode between two hard walls rings longer than an
+    oblique one (Morse & Bolt 1944; Kuttruff, Room Acoustics, sec. 3.2 - 3.3).
+
+    The coefficients of the walls are random-incidence figures, measured as
+    the decay of a band, so they fix the decay of a band and not of one mode:
+    the modes within half an octave of a mode share the design decay
+    (delta = 6.91 / T) out between them in those proportions, so that their
+    mean decay time is the design's. A room with one kind of mode in a band
+    (the first axial mode of a closet) decays there as designed."""
+    dims = np.asarray(st["dims"], dtype=np.float64)
+    top = [int(2.0 * fmax * d / C) + 1 for d in dims]
+    idx = np.stack(np.meshgrid(*[np.arange(t + 1) for t in top], indexing="ij"), axis=-1).reshape(-1, 3)
+    f = 0.5 * C * np.sqrt(((idx / dims) ** 2).sum(axis=1))
+    keep = (f > 0.0) & (f < fmax)
+    idx, f = idx[keep], f[keep]
+    order = np.argsort(f, kind="stable")
+    idx, f = idx[order], f[order]
+    a = np.stack([_interp_bands(f, -np.log(1.0 - st["alpha_img"][i])) for i in range(6)], axis=1)  # (m, 6)
+    eps = np.repeat(np.where(idx > 0, 2.0, 1.0), 2, axis=1)  # walls x0 x1 y0 y1 z0 z1
+    loss = (eps * a * st["areas"][None, :]).sum(axis=1) / np.maximum(2.0 * (a * st["areas"][None, :]).sum(axis=1), 1e-12)
+    # Mean decay time (1 / loss) of the neighbours, half an octave either way.
+    cum = np.concatenate([[0.0], np.cumsum(1.0 / loss)])
+    lo, hi = np.searchsorted(f, f / math.sqrt(2.0), "left"), np.searchsorted(f, f * math.sqrt(2.0), "right")
+    share = loss * (cum[hi] - cum[lo]) / (hi - lo)
+    delta = 0.5 * _LN1E6 * _interp_bands(f, 1.0 / st["t60"]) * share
+    return idx, f, delta
+
+
+def _decay_trim(st: dict, f: np.ndarray, delta: np.ndarray, power: np.ndarray, rest: dict, aim: np.ndarray):
+    """Per mode, the factor on its damping that puts the reverberation time of
+    each octave band (T20: the slope of the backward-integrated decay from -5
+    to -25 dB, as it is measured) on `aim` (s per band); and, per band,
+    whether the modes decide its decay at all (`held`) and whether they are
+    at the end of their range (`full`).
+
+    A few modes of different damping do not decay as one exponential: the
+    slow ones are what is left at -25 dB, and a band measured that way rings
+    longer than the mean of its modes; and the modes are not alone in the
+    band: the images under them add in phase at these wavelengths and carry
+    more than their statistical share. So the band is the response itself:
+    `rest` is everything but the modes (images and statistical field of this
+    source and listener behind the direct sound from the default distance:
+    `energy` per sample and band in blocks at the room times `t`, with `gain`
+    the squared weight of the modal sum there); a band with `aim` 0 is left
+    alone; `power` is the
+    squared amplitude of each mode at this source and these ears. The modes
+    of the band being fitted go in as sixteen groups of like damping."""
+    inside = [(f >= FC[b] / math.sqrt(2.0)) & (f < FC[b] * math.sqrt(2.0)) & (power > 0.0) for b in range(NB)]
+    # A band centred over the crossover is the statistical field's: its few modes keep their damping.
+    have = [b for b in range(NB) if inside[b].any() and FC[b] < st["fx"] * math.sqrt(2.0) and aim[b] > 0.0]
+    km = np.ones_like(delta)
+    held, full = np.zeros(NB, dtype=bool), np.zeros(NB, dtype=bool)
+    t_all = rest["t"]
+    pre = {}
+    for b in have:
+        g = _octave_gain(f, FC[b]) ** 2 * power
+        m = int(np.searchsorted(t_all - t_all[0], 2.0 * float(st["t60"][b]))) + 1
+        t = t_all[:m]
+        spec = (1.0 - float(st["scatter"][b])) ** (C * t / st["mfp"]) * _specular_taper(t, st["t_ism"])
+        ins = np.flatnonzero(inside[b] & (g > 0.0))
+        ins = ins[np.argsort(delta[ins], kind="stable")]
+        groups = np.array_split(ins, min(16, len(ins)))
+        gi = np.array([g[p].sum() for p in groups])
+        di = np.array([(g[p] * delta[p]).sum() for p in groups]) / gi
+        # A mode of amplitude w per sample carries w^2 / 2 per sample.
+        pre[b] = dict(g=g, out=np.flatnonzero(~inside[b] & (g > 0.0)), t=t, gi=gi, dt=-2.0 * di[:, None] * t[None, :],
+                      w=0.5 * (1.0 - spec) * rest["gain"][: len(t)], base=rest["energy"][b, : len(t)])
+
+    def t20(b, k):
+        p = pre[b]
+        return _blocks_t20(p["fixed"] + (p["gi"] @ np.exp(k * p["dt"])) * p["w"], rest["hop"], b)
+
+    # Twice over the bands, low to high: the skirts of a band reach its neighbours.
+    for _ in range(2):
+        for b in have:
+            p = pre[b]
+            o = p["out"]
+            p["fixed"] = p["base"] + (p["g"][o] @ np.exp(-2.0 * (km[o] * delta[o])[:, None] * p["t"][None, :])) * p["w"]
+            lo, hi = TRIM_RANGE
+            # Where the modes do not decide the decay of the band (one mode
+            # under the images of a closet at 63 Hz) they keep their damping.
+            t_hi, t_lo = t20(b, hi), t20(b, lo)
+            if not 0.0 < t_hi < t_lo / 1.15:
+                km[inside[b]], held[b], full[b] = 1.0, False, False
+                continue
+            held[b], full[b] = True, not t_hi < aim[b] < t_lo
+            if full[b]:  # as far as the modes can take it
+                km[inside[b]] = hi if aim[b] <= t_hi else lo
+                continue
+            lo, hi = math.log(lo), math.log(hi)
+            for _ in range(8):  # the decay time falls as the damping rises
+                if t20(b, math.exp(0.5 * (lo + hi))) > aim[b]:
+                    lo = 0.5 * (lo + hi)
+                else:
+                    hi = 0.5 * (lo + hi)
+            km[inside[b]] = math.exp(0.5 * (lo + hi))
+    return km, held, full
+
+
+TRIM_RANGE = (0.4, 4.0)  # factor on the damping of a mode
+TRIM_TRIALS = 4  # the decay under the crossover is measured four times and corrected up to three
+OCTAVE_RING = 16.7  # T20 of the measuring octave's own response, times its centre frequency
+BAND_TRIM = (-0.3, 1.5)  # extra decay of what is not modal in a band, in units of its design decay
+LOW_DEC = 32  # the response under the crossover is worked on at SR / 32: the modes end by 424 Hz
+
+
+def _design_t20(t60: np.ndarray, b: int) -> float:
+    """The designed decay of octave band b as a measurement sees it: the room is
+    designed at the band centres with a crossfade between them (`_band_filters`),
+    so an octave holds a mixture of its neighbours' decays wherever the
+    reverberation time changes with frequency. The T20 of that mixture."""
+    f = FC[b] * 2.0 ** np.linspace(-0.6, 0.6, 97)
+    x = np.log2(f / FC[0])
+    hk = np.cos(0.5 * np.pi * np.clip(x[None, :] - np.arange(NB)[:, None], -1.0, 1.0)) ** 2
+    hk[0, x < 0] = 1.0
+    hk[-1, x > NB - 1] = 1.0
+    used = hk.max(axis=1) > 0.0
+    t = np.linspace(0.0, 1.6 * float(t60[used].max()), 1500)
+    amp = np.einsum("kf,kt->ft", hk[used], np.exp(-0.5 * _LN1E6 * t[None, :] / t60[used, None]))
+    e = (_octave_gain(f, FC[b]) ** 2 * f) @ amp**2  # f: the grid is logarithmic
+    edc = np.cumsum(e[::-1])[::-1]
+    db = 10.0 * np.log10(edc / edc[0] + 1e-30)
+    i0, i1 = int(np.argmax(db <= -5.0)), int(np.argmax(db <= -25.0))
+    return float(-60.0 / np.polyfit(t[i0:i1], db[i0:i1], 1)[0])
+
+
+def _blocks_t20(energy: np.ndarray, hop: int, b: int) -> float:
+    """T20 of a band from its energy per sample in blocks of `hop` samples
+    (the direct sound in the first of them); 0 if the decay is too short to
+    tell."""
+    edc = np.cumsum(energy[::-1])[::-1]
+    db = 10.0 * np.log10(edc / edc[0] + 1e-30)
+    i0, i1 = int(np.argmax(db <= -5.0)), int(np.argmax(db <= -25.0))
+    if i1 <= i0 + 4:
+        return 0.0
+    x = np.arange(i0, i1) - 0.5 * (i0 + i1 - 1)
+    y = db[i0:i1]
+    slope = float((x * (y - y.mean())).sum() / (x * x).sum()) * SR / hop  # dB per second
+    return -60.0 / slope if slope < 0.0 else 0.0
+
+
+def _octave_gain(f, fc: float) -> np.ndarray:
+    """An octave band for measuring: flat inside, raised-cosine skirts a sixth of
+    an octave wide (a sharper edge rings longer than a small room does)."""
+    f = np.maximum(np.asarray(f, dtype=np.float64), 1e-9)
+    edge = 2.0 ** (1.0 / 12.0)
+    up = np.clip(np.log(f * edge * math.sqrt(2.0) / fc) / np.log(edge * edge), 0.0, 1.0)
+    dn = np.clip(np.log(fc * math.sqrt(2.0) * edge / f) / np.log(edge * edge), 0.0, 1.0)
+    return np.sin(0.5 * np.pi * up) * np.sin(0.5 * np.pi * dn)
+
+
+def _modes_at(st: dict, src: np.ndarray, ears: np.ndarray, t: np.ndarray, env: np.ndarray) -> dict:
+    """The modes under the crossover for one source and two ears, ready to be
+    summed at the times `t` (s after emission) under the envelope `env`:
+    frequencies `f`, dampings `delta`, mean squared amplitudes `power`, and
+    their undamped sum per ear on a `ladder` of dampings (`rungs`).
+
+    For a source whose direct sound is d0 / r the Green's function of the
+    closed room is 4 pi d0 c^2 / V * sum psi_n(s) psi_n(r) / Lambda_n *
+    exp(-delta_n t) sin(w_n t) / w_n, psi = product of cos(n pi x / L),
+    Lambda = the mean of psi^2 (Morse & Ingard, Theoretical Acoustics,
+    sec. 9.4). The uniform mode n = 0 (the pressure a sealed, rigid box would
+    hold) is left out: see `RECEIVER_HP`. The sum is weighted in time like the
+    scattered field (it takes over as the images are tapered out) and in
+    frequency against the statistical field. A mode with a node at the source
+    or the ears, 40 dB under the mean of its neighbours, is left out."""
+    idx, f, delta = room_modes(st, st["fx"] * math.sqrt(2.0))
+    dims = np.asarray(st["dims"], dtype=np.float64)
+    lam = np.prod(np.where(idx > 0, 0.5, 1.0), axis=1)
+    psi_s = np.prod(np.cos(np.pi * idx * (src / dims)[None, :]), axis=1)
+    wgt = 4.0 * np.pi * C * C / (st["V"] * SR) * psi_s / lam * np.sqrt(1.0 - _stat_weight(f, st["fx"])) / (2.0 * np.pi * f)
+    amp = wgt[None, :] * np.stack([np.prod(np.cos(np.pi * idx * (ears[e] / dims)[None, :]), axis=1) for e in range(2)])
+    power = (amp * amp).mean(axis=0)
+    cum = np.concatenate([[0.0], np.cumsum(power)])
+    lo, hi = np.searchsorted(f, f / math.sqrt(2.0), "left"), np.searchsorted(f, f * math.sqrt(2.0), "right")
+    keep = power > MODE_FLOOR * (cum[hi] - cum[lo]) / np.maximum(hi - lo, 1)
+    f, delta, amp, power = f[keep], delta[keep], amp[:, keep], power[keep]
+    # By octave, and in it by damping: the modes of an octave are summed, undamped, onto a ladder
+    # of dampings (each mode shared between the two rungs around its own, a straight line in
+    # between: within 5e-4 of its amplitude), and the ladder is damped when the sum is asked for.
+    octave = np.floor(np.log2(f / FC[0]) + 0.5).astype(int)
+    order = np.lexsort((delta, octave))
+    f, delta, amp, power, octave = f[order], delta[order], amp[:, order], power[order], octave[order]
+    rung = np.zeros(len(f), dtype=int)  # the rung under each mode
+    part = np.zeros(len(f))  # how much of the mode goes to the rung over it
+    rungs, lead = [], []  # damping of each rung; a mode of its octave
+    for g in np.unique(octave):
+        sel = np.flatnonzero(octave == g)
+        lo = float(delta[sel[0]])
+        hi = max(float(delta[sel[-1]]), lo * DAMP_STEP)
+        k = int(math.ceil(math.log(hi / lo) / math.log(DAMP_STEP) - 1e-9))
+        lv = lo * (hi / lo) ** (np.arange(k + 1) / k)
+        i = np.clip(np.searchsorted(lv, delta[sel], "right") - 1, 0, k - 1)
+        rung[sel] = len(rungs) + i
+        part[sel] = np.clip((delta[sel] - lv[i]) / (lv[i + 1] - lv[i]), 0.0, 1.0)
+        rungs += lv.tolist()
+        lead += [int(sel[0])] * (k + 1)
+    sc = np.log(1.0 - np.clip(_interp_bands(f, st["scatter"]), 0.0, 0.95)) * C / st["mfp"]
+    # The weight in time depends on the mode through its scattering only: on 33 values of it, and
+    # between them a straight line (within 1e-4 of the weight itself).
+    lv = np.linspace(float(sc.min()), float(sc.max()) + 1e-9, 33) if len(sc) else np.zeros(33)
+    wl = (np.sqrt(1.0 - np.exp(lv[:, None] * t[None, :]) * _specular_taper(t, st["t_ism"])[None, :]) * env[None, :]).astype(np.float32)
+    pos = (sc - lv[0]) / (lv[1] - lv[0])
+    i0 = np.clip(pos.astype(int), 0, 31)
+    w1 = (pos - i0).astype(np.float32)[:, None]
+    a32 = amp.astype(np.float32)
+    up = part.astype(np.float32)
+    ladder = np.zeros((len(rungs), 2, len(t)), dtype=np.float32)
+    for r in np.unique(rung):
+        sel = np.flatnonzero(rung == r)
+        for i in range(0, len(sel), 128):
+            j = sel[i : i + 128]
+            ph = np.outer(f[j], t)  # in double: the phase runs to thousands of cycles
+            ph -= np.rint(ph)
+            s = ph.astype(np.float32)
+            s *= np.float32(2.0 * np.pi)
+            np.sin(s, out=s)
+            s *= wl[i0[j]] * (1.0 - w1[j]) + wl[i0[j] + 1] * w1[j]
+            both = np.concatenate([a32[:, j] * (1.0 - up[j]), a32[:, j] * up[j]]) @ s
+            ladder[r] += both[:2]
+            ladder[r + 1] += both[2:]
+    return dict(f=f, delta=delta, power=power, t=t.astype(np.float32), ladder=ladder,
+                rungs=np.array(rungs), lead=np.array(lead, dtype=int))
+
+
+MODE_FLOOR = 1e-4  # power of a mode re the mean of the modes within half an octave: under it, left out
+
+
+DAMP_STEP = 1.08  # from one damping to the next on the ladder the modes of an octave are summed on
+
+
+def _modal_sum(md: dict, km: np.ndarray) -> np.ndarray:
+    """The modes of `_modes_at` summed, (len(t), 2), their dampings times `km`
+    (per mode, one value through an octave)."""
+    if not len(md["rungs"]):
+        return np.zeros((len(md["t"]), 2))
+    d = (md["rungs"] * km[md["lead"]]).astype(np.float32)
+    return np.einsum("rt,ret->te", np.exp(-d[:, None] * md["t"][None, :]), md["ladder"]).astype(np.float64)
+
+
+def _low_field(st: dict, base: np.ndarray, nl: int, n: int, off: int, d0: float, ramp: np.ndarray,
+               src: np.ndarray, ears: np.ndarray) -> np.ndarray:
+    """What is added to the response under the crossover, at SR / LOW_DEC, (nl, 2):
+    the modal sum, and a correction to the decay of the lowest bands.
+
+    `base` is the spectrum of the reflected field without the modes at that
+    rate. The decay of each low octave is measured as a reverberation time is
+    (T20 behind the direct sound) and brought to the design in `TRIM_TRIALS`
+    rounds: where the modes decide it, by their damping (`_decay_trim`: its
+    model takes the modes of a band for incoherent, which the few of a small
+    room are not, so its aim is corrected); where they do not, or not far
+    enough (a closet at 63 Hz: reflections between hard walls that outlast
+    the design before any mode is heard; a hall, whose 63 Hz octave is all
+    images and statistical field), by an exponential on everything else in
+    that band, exp(-gamma t) from the direct sound on, gamma within
+    `BAND_TRIM`. A step of gamma that leaves the band further from the
+    design than it was is taken back, and of the rounds the one that
+    measures nearest the design is kept (no round is trusted unmeasured)."""
+    ml = (n + LOW_DEC - 1) // LOW_DEC
+    low = [b for b in range(NB) if FC[b] < st["fx"] * math.sqrt(2.0)]
+    trim = sorted({0} | {b for b in low if b < 3})
+    cal = sorted(set(low) | set(trim))
+    want = {b: _design_t20(st["t60"], b) for b in cal}
+    hop_l = max(1, ml // 500)
+    nb, hop = ml // hop_l, hop_l * LOW_DEC
+    fr = np.fft.rfftfreq(nl, LOW_DEC / SR)
+    filt = {b: _octave_gain(fr, FC[b])[:, None] for b in cal}
+
+    # ... behind the direct sound from the default distance (unit gain), which rings in the octave too.
+    front = np.exp(-2j * np.pi * fr * LAT / SR)[:, None] / LOW_DEC
+    # The reflected field as it leaves: the receiver's high-pass turns it by 80 to 40 degrees
+    # across the 63 Hz octave against the direct sound, and their sum is what is measured.
+    hp = receiver_hp(fr)[:, None]
+
+    def energy(spec):
+        out = np.zeros((NB, nb))
+        for b in cal:
+            y = np.fft.irfft((spec * hp + front) * filt[b], nl, axis=0)[: nb * hop_l]
+            out[b] = (y * y).mean(axis=1).reshape(nb, hop_l).mean(axis=1)
+        return out
+
+    # The design bands of the reflected field (`_band_filters`), each on its own.
+    x = np.log2(np.maximum(fr, 1e-3) / FC[0])
+    piece = {}
+    for b in trim:
+        h = np.cos(0.5 * np.pi * np.clip(x - b, -1.0, 1.0)) ** 2
+        if b == 0:
+            h[x < 0] = 1.0
+        piece[b] = np.fft.irfft(base * h[:, None], nl, axis=0)[:ml]
+    ramp_l = np.zeros(ml)
+    ramp_l[: len(ramp[::LOW_DEC])] = ramp[::LOW_DEC]
+    tau = np.maximum(np.arange(ml) * LOW_DEC - LAT, 0) / SR  # since the direct sound
+    md, rest = None, {}
+    if st["fx"] > 0.0:
+        k = max(2, int(0.08 * ml))
+        env = d0 * ramp_l
+        env[ml - k:] *= np.cos(0.5 * np.pi * np.arange(k) / k) ** 2
+        md = _modes_at(st, src, ears, (off + np.arange(ml) * LOW_DEC) / SR, env)
+        rest = dict(hop=hop, t=(off + (np.arange(nb) + 0.5) * hop) / SR,
+                    gain=d0 * d0 * (ramp_l[: nb * hop_l] ** 2).reshape(nb, hop_l).mean(axis=1))
+    gam = {b: 0.0 for b in trim}
+    last = {}  # band -> (gamma, error, 1 / T20) before its latest step
+    aim = np.array(st["t60"], dtype=np.float64)
+    for b in cal:
+        aim[b] = want[b]
+    # An octave whose own ringing outlasts the room's decay (63 Hz in a closet or a car: the filter
+    # alone reads T20 = `OCTAVE_RING` / fc) measures itself: there the modes keep the damping of
+    # their walls and the band is left as designed.
+    blind = {b for b in cal if want[b] < 1.25 * OCTAVE_RING / FC[b]}
+    for b in blind:
+        aim[b] = 0.0
+    done = set(blind)
+    held = full = np.zeros(NB, dtype=bool)
+    best = None
+    for trial in range(TRIM_TRIALS):
+        add = np.zeros((nl, 2))
+        for b, g in gam.items():
+            if g != 0.0:
+                add[:ml] += piece[b] * np.expm1(-g * tau)[:, None]
+        if md is not None:
+            rest["energy"] = energy(base + np.fft.rfft(add, axis=0))
+            km, held, full = _decay_trim(st, md["f"], md["delta"], md["power"], rest, aim)
+            add[:ml] += _modal_sum(md, km)
+        got = energy(base + np.fft.rfft(add, axis=0))
+        read = {b: _blocks_t20(got[b], hop, b) for b in cal if b not in blind}
+        read = {b: v for b, v in read.items() if v > 0.0}
+        off_by = sum(math.log(v / want[b]) ** 2 for b, v in read.items())
+        if best is None or off_by < best[0]:  # the round nearest the design is the one that is kept
+            best = (off_by, add)
+        if trial == TRIM_TRIALS - 1:
+            break
+        if all(abs(math.log(v / want[b])) < 0.02 for b, v in read.items()):
+            break  # as designed, within two percent
+        read = {b: v for b, v in read.items() if b not in done}
+        for b, t20 in read.items():
+            err = abs(math.log(t20 / want[b]))
+            if held[b] and not full[b] and b not in last:
+                aim[b] *= float(np.clip(want[b] / t20, 0.7, 1.4))
+            elif b in gam:
+                if b in last and err > last[b][1]:
+                    gam[b] = last[b][0]
+                    done.add(b)
+                    continue
+                aim[b] = want[b]
+                # The decay rate of the band follows gamma one for one if the band is all of
+                # that kind; after a step, at the rate it was seen to follow (at least a quarter).
+                rate = 1.0
+                if b in last and (gam[b] - last[b][0]) * (1.0 / t20 - last[b][2]) > 0.0:
+                    rate = float(np.clip(0.5 * _LN1E6 * (1.0 / t20 - last[b][2]) / (gam[b] - last[b][0]), 0.25, 1.0))
+                last[b] = (gam[b], err, 1.0 / t20)
+                unit = 0.5 * _LN1E6 / want[b]
+                gam[b] = float(np.clip(gam[b] + 0.5 * _LN1E6 * (1.0 / want[b] - 1.0 / t20) / rate,
+                                       BAND_TRIM[0] * unit, BAND_TRIM[1] * unit))
+    add = best[1]
+    if _TRACE is not None:
+        got = energy(base + np.fft.rfft(add, axis=0))
+        _TRACE.append(dict(gam=dict(gam), held=held.copy(), full=full.copy(), aim=aim.copy(), want=dict(want),
+                           t20={b: _blocks_t20(got[b], hop, b) for b in cal}))
+    return add
+
+
+_TRACE = None  # a list, to see what `_low_field` settled on
+
+
+def receiver_hp(f) -> np.ndarray:
+    """What of the room reaches the recording: nothing at DC. A fourth-order
+    high-pass at RECEIVER_HP (two Butterworth sections, causal)."""
+    s = 1j * np.asarray(f, dtype=np.float64) / RECEIVER_HP
+    h = s * s / (s * s + math.sqrt(2.0) * s + 1.0)
+    return h * h
 
 
 # -- image sources ------------------------------------------------------------
@@ -538,9 +984,12 @@ def _room_ir(name: str, distance: float, azimuth: float, seed: int, src_h, recei
     ir = np.zeros((n, 2))
     t0 = d / C + lead
     n_early = min(n, int((st["t_ism"] - d / C) * SR) + LAT + 64)
+    nfft = _pow2(n_early + 2048)
+    bands = _band_filters(nfft)
     for e in range(2):
         idx = (delay[e, keep] - t0) * SR + LAT
-        ir[:n_early, e] = _bands_to_signal(_deposit(n_early, idx, amp[e, keep]))
+        spec = np.fft.rfft(_deposit(n_early, idx, amp[e, keep]), nfft, axis=1) * bands
+        ir[:n_early, e] = np.fft.irfft(spec.sum(axis=0), nfft)[:n_early]
     # The scattered field starts with the first reflection, not before it.
     first = int((float(dist.min()) - d) / C * SR) + LAT
     ramp = np.ones(n)
@@ -548,6 +997,18 @@ def _room_ir(name: str, distance: float, azimuth: float, seed: int, src_h, recei
     ramp[:first] = 0.0
     ramp[first : first + k] = np.sin(0.5 * np.pi * np.arange(min(k, n - first)) / k) ** 2
     ir += late[max(off, 0) : max(off, 0) + n] * (d0 * ramp)[:, None]
+    # Under the crossover: the modes of the room, and the decay of the low octaves.
+    nf = _fft_len(n + SR // 2, 2 * LOW_DEC)
+    nl = nf // LOW_DEC
+    spec = np.fft.rfft(ir, nf, axis=0)
+    base = spec[: nl // 2 + 1] / LOW_DEC
+    base[-1] = 0.0
+    add = _low_field(st, base, nl, n, max(off, 0), d0, ramp, src, lis[None, :] + HEAD_A * _EARS)
+    spec[: nl // 2] += LOW_DEC * np.fft.rfft(add, axis=0)[: nl // 2]
+    # The reflected field through the receiver's high-pass: it has no mean.
+    ir = np.fft.irfft(spec * receiver_hp(np.fft.rfftfreq(nf, 1.0 / SR))[:, None], nf, axis=0)[:n]
+    k = min(n, int(0.02 * SR))
+    ir[n - k:] *= (np.cos(0.5 * np.pi * np.arange(k) / k) ** 2)[:, None]
     ir[: len(direct)] += direct
     info = dict(space=name, distance=d, d0=d0, gap=(float(dist.min()) - d) / C, lis=lis, src=src)
     return ir, direct, info
@@ -568,16 +1029,23 @@ def _faddeeva(z: np.ndarray, n: int = 32) -> np.ndarray:
     return 2.0 * np.polyval(a, zz) / (ll - 1j * z) ** 2 + (1.0 / math.sqrt(np.pi)) / (ll - 1j * z)
 
 
+def ground_admittance(f, sigma: float) -> np.ndarray:
+    """Normalised admittance rho c / Z of a ground of flow resistivity `sigma`
+    (kPa s/m2 = cgs rayl/cm): Delany & Bazley (1970),
+    Z / rho c = 1 + 9.08 (f / sigma)^-0.75 + 11.9 i (f / sigma)^-0.73 (exp(-iwt))."""
+    x = np.maximum(np.asarray(f, dtype=np.float64), 1.0) / sigma
+    return 1.0 / (1.0 + 9.08 * x**-0.75 + 11.9j * x**-0.73)
+
+
 def ground_reflection(f, sigma: float, r2: float, cos_t: float) -> np.ndarray:
     """Spherical-wave reflection coefficient Q of an impedance ground (exp(-iwt)).
 
-    Delany & Bazley (1970) impedance for flow resistivity `sigma` (kPa s/m2);
-    Q = Rp + (1 - Rp) F(w) with the boundary-loss factor F of the numerical
+    Q = Rp + (1 - Rp) F(w) with the plane-wave coefficient Rp of the
+    `ground_admittance` and the boundary-loss factor F of the numerical
     distance w (Chien & Soroka 1975; Embleton, Piercy & Daigle 1983).
     `r2` is the reflected path length and `cos_t` the cosine of incidence."""
     f = np.maximum(np.asarray(f, dtype=np.float64), 1.0)
-    x = f / sigma
-    beta = 1.0 / (1.0 + 9.08 * x**-0.75 + 11.9j * x**-0.73)
+    beta = ground_admittance(f, sigma)
     rp = (cos_t - beta) / (cos_t + beta)
     w = np.sqrt(0.5 * (2.0 * np.pi * f / C) * r2) * np.exp(0.25j * np.pi) * (beta + cos_t)
     return rp + (1.0 - rp) * (1.0 + 1j * math.sqrt(np.pi) * w * _faddeeva(w))
@@ -707,6 +1175,16 @@ def _outdoor_ir(name: str, distance: float, azimuth: float, seed: int, src_h, re
 
 # -- the next room ------------------------------------------------------------
 
+def mass_law_db(m: float, f) -> np.ndarray:
+    """Field-incidence transmission loss of a limp wall of `m` kg/m2, dB.
+
+    Normal incidence: 10 log10(1 + (pi f m / rho c)^2), which for a wall worth
+    the name is 20 log10(f m) - 42.4 dB (rho c = 413 Pa s/m at 20 C); the
+    field-incidence figure is 5 dB less (Beranek, Noise and Vibration Control,
+    ch. 11): 20 log10(f m) - 47 dB."""
+    return 20.0 * np.log10(m * np.asarray(f, dtype=np.float64)) - 47.0
+
+
 def _coupled_ir(name: str, distance: float, azimuth: float, seed: int, src_h, receiver: str):
     """A source in the next room. Its direct sound never arrives: the partition
     is driven by that room's reverberant field and radiates into the
@@ -717,7 +1195,7 @@ def _coupled_ir(name: str, distance: float, azimuth: float, seed: int, src_h, re
     sp = SPACES[name]
     st1 = room_stats(sp["source"], seed)
     # Area-weighted transmission of the partition's parts, each a field-incidence mass law with a ceiling.
-    tau_s = sum(sw * 10.0 ** (-np.minimum(20.0 * np.log10(m * FC) - 47.0, cap) / 10.0) for m, sw, cap in sp["partition"])
+    tau_s = sum(sw * 10.0 ** (-np.minimum(mass_law_db(m, FC), cap) / 10.0) for m, sw, cap in sp["partition"])
     # The source room's whole reflected field (specular share included) as one diffuse decay.
     n1 = int(min(4.0, 1.2 * float(st1["t60"][:6].max()) + 0.05) * SR)
     t = np.arange(n1) / SR
@@ -761,8 +1239,33 @@ def impulse_response(name: str, distance: float | None = None, azimuth: float = 
         raise ValueError(f"unknown space {name!r} (one of {', '.join(SPACE_NAMES)})")
     d, az = quantize(distance, azimuth, name)
     key = (name, d, az, int(seed), src_h, receiver)
-    build = {"room": _room_ir, "outdoor": _outdoor_ir, "coupled": _coupled_ir}[SPACES[name]["kind"]]
-    return _cached(_IRS, key, lambda: build(name, d, az, int(seed), src_h, receiver), 12)
+    kind = SPACES[name]["kind"]
+    build = {"room": _room_ir, "outdoor": _outdoor_ir, "coupled": _coupled_ir}[kind]
+
+    def make():
+        ir, direct, info = build(name, d, az, int(seed), src_h, receiver)
+        # No space at all (`_free`) is the dry sound, delayed and scaled, and stays that.
+        return (ir if name == "_free" else _no_dc(ir)), direct, info
+
+    return _cached(_IRS, key, make, 12)
+
+
+DC_WINDOW = 0.25  # s
+
+
+def _no_dc(ir: np.ndarray) -> np.ndarray:
+    """The response with a mean of exactly zero: no place hands on a steady
+    pressure. Each ear's sum is taken back out over a raised cosine DC_WINDOW
+    long (the response is made that long if it is shorter): a notch at 0 Hz,
+    4 Hz wide, within 0.3 dB of nothing from 10 Hz up."""
+    k = int(DC_WINDOW * SR)
+    if len(ir) < k:
+        ir = np.concatenate([ir, np.zeros((k - len(ir), ir.shape[1]))])
+    else:
+        ir = ir.copy()
+    w = 1.0 - np.cos(2.0 * np.pi * (np.arange(k) + 0.5) / k)
+    ir[:k] -= (w / w.sum())[:, None] * ir.sum(axis=0)[None, :]
+    return ir
 
 
 def side_gain(distance: float, d0: float) -> float:
@@ -775,6 +1278,67 @@ def convolve(x: np.ndarray, h: np.ndarray) -> np.ndarray:
     n = len(x) + len(h) - 1
     nf = _pow2(n)
     return np.fft.irfft(np.fft.rfft(x, nf)[:, None] * np.fft.rfft(h, nf, axis=0), nf, axis=0)[:n]
+
+
+AMBIENCE_EQ_DB = 9.0  # the most the room may colour a bed, either way
+
+
+def ambience_response(name: str, f, seed: int = 0):
+    """What a room does to a sound that fills it (a bed), at frequencies `f`:
+    ``(gain, coherence)``, or ``None`` where there is no enclosure.
+
+    A source spread over the room excites its diffuse field, whose steady
+    energy is W T / (13.8 V) per band: the bed takes the colour of the
+    reverberation time, relative to 1 kHz. And a diffuse field reaches the two
+    ears with the coherence of `coherence`. No early reflections: a field of
+    sources has no one path to comb."""
+    sp = SPACES.get(name)
+    if sp is None or sp["kind"] != "room":
+        return None
+    t60 = room_stats(name, seed)["t60"]
+    lim = 10.0 ** (AMBIENCE_EQ_DB / 10.0)
+    gain = np.sqrt(np.clip(_interp_bands(np.asarray(f, dtype=np.float64), t60 / t60[4]), 1.0 / lim, lim))
+    return gain, coherence(f)
+
+
+def ambience(bed: np.ndarray, name: str, seed: int = 0) -> np.ndarray:
+    """A stereo bed (n, 2) as the ambience of the space: `ambience_response`.
+
+    The colour is a zero-phase equaliser. The coherence is set whatever the
+    bed's own width: L, R = a M +- b X with M the bed's mid signal, X a signal
+    of the same power unrelated to it, a^2 = (1 + g) / 2, b^2 = (1 - g) / 2,
+    which has coherence g. X is the bed's own side signal as far as it goes
+    (scaled down if the bed is wider than a diffuse field can be) and, for
+    what is missing, the mid through an all-pass of random group delay
+    (0 - 20 ms, a new draw every 60 Hz). So a mono bed is opened to the width
+    of the room, a wide one keeps its own left and right above 1 kHz, and
+    under 300 Hz, where the two ears hear one pressure, every bed is nearly
+    mono. Outdoors and through a wall the bed is returned as it is."""
+    n = len(bed)
+    if n == 0 or ambience_response(name, [1000.0], seed) is None:
+        return bed
+    x = np.asarray(bed, dtype=np.float64)
+    m, s = 0.5 * (x[:, 0] + x[:, 1]), 0.5 * (x[:, 0] - x[:, 1])
+    pm, ps = float(np.mean(m * m)), float(np.mean(s * s))
+    if pm <= 1e-9 * (pm + ps) or pm <= 0.0:
+        return bed  # no mid signal to speak of: nothing to build on
+    pad = int(0.1 * SR)
+    nf = _pow2(n + pad)
+    f = np.fft.rfftfreq(nf, 1.0 / SR)
+    gain, g = ambience_response(name, f, seed)
+    mid, side = np.fft.rfft(m, nf), np.fft.rfft(s, nf)
+    if ps >= pm:
+        other = side * math.sqrt(pm / ps)
+    else:
+        step = 60.0
+        knots = _seeded(name, seed, 6).uniform(0.0, 0.020, int(f[-1] / step) + 2)
+        tau = np.interp(f, np.arange(len(knots)) * step, knots)
+        phase = -2.0 * np.pi * np.cumsum(tau) * (f[1] - f[0])
+        other = side + math.sqrt(1.0 - ps / pm) * mid * np.exp(1j * phase)
+    a, b = np.sqrt(0.5 * (1.0 + g)), np.sqrt(0.5 * (1.0 - g))
+    left = np.fft.irfft(gain * (a * mid + b * other), nf)[:n]
+    right = np.fft.irfft(gain * (a * mid - b * other), nf)[:n]
+    return np.stack([left, right], axis=1)
 
 
 def place(clip: np.ndarray, name: str, distance: float | None, pan: float, seed: int = 0,
