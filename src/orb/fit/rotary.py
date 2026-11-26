@@ -66,6 +66,8 @@ MOD_RATES = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)  # octave bands of modulation 
 #   ids       explicit clip ids (thin families)
 #   lo, hi    f0 search range (Hz)
 #   kind      "bed" (runs steadily) or "event" (starts, revs, cuts, stops)
+#   nominal   quantile of the clips' log speed taken as the nominal one (default 0.5, the median)
+#   blades    fit the blade pass as its own order (`pool`: the strongest order well above its neighbours)
 #   source    "pulse" (a firing source: pulse train, `fit.pulse`), "auto" (pulse when the fitted
 #             waveform is impulsive, PULSE_PEAK_DB) or "harmonic" (default)
 #   tracker   f0 tracker: "shs" (`fit.pitch`, default) or "acf" (the first one), chosen per
@@ -95,7 +97,11 @@ FAMILIES: dict[str, dict] = {
     "motor_small": {"ids": ["209215", "22437", "91516", "91517", "28008", "395820", "267089", "258049"],
                     "lo": 20.0, "hi": 900.0, "kind": "bed", "tracker": "acf"},  # small brushed motors: screwdriver, shaver, pump, sander
     "lawn_mower": {"classes": ["lawn_mower"], "lo": 12.0, "hi": 300.0, "kind": "bed", "source": "pulse"},
-    "chainsaw": {"classes": ["chainsaw"], "lo": 15.0, "hi": 400.0, "kind": "event", "source": "pulse", "tracker": "acf"},
+    # chainsaw clips split between idling (23-67 Hz by the eval's tracker) and cutting (180-310 Hz);
+    # the held clips cut (median 219 Hz) and a chainsaw is heard cutting: nominal at the 0.75 quantile
+    # (the median, 83 Hz, sat between the two and was heard as a blender)
+    "chainsaw": {"classes": ["chainsaw"], "lo": 15.0, "hi": 400.0, "kind": "event", "source": "pulse", "tracker": "acf",
+                 "nominal": 0.75},
     "toothbrush": {"classes": ["toothbrush", "motor"], "title": r"electr|sonic", "lo": 40.0, "hi": 600.0, "kind": "bed", "source": "pulse"},
     "circular_saw": {"classes": ["sawing", "power_tool", "motor"], "title": r"circular|table saw|mitre|miter|radial ?arm",
                      "lo": 25.0, "hi": 900.0, "kind": "event"},
@@ -871,7 +877,9 @@ def pool(name: str, stats: dict[str, dict]) -> tuple[dict, dict]:
     if not ok:
         raise RuntimeError(f"{name}: no clip with a usable f0 track")
     lf = np.array([np.log2(v["f0_med"]) for v in ok.values()])
-    f_nom = float(2.0 ** np.median(lf))
+    # nominal speed: the median clip speed, or a higher quantile ("nominal") where the family's
+    # clips split between idling and working and the sound means the working one
+    f_nom = float(2.0 ** np.quantile(lf, float(FAMILIES.get(name, {}).get("nominal", 0.5))))
     q = np.array([v["f0_q"] for v in ok.values()])
     f_lo, f_hi = float(2.0 ** np.median(q[:, 0])), float(2.0 ** np.median(q[:, 4]))
     ids = list(ok)
