@@ -214,3 +214,28 @@ def test_pitch_tracker_on_missing_fundamental():
         v = np.isfinite(tr)
         assert v.mean() > 0.8
         assert np.mean(np.abs(np.log2(tr[v] / f[c[v]])) < 0.2) > 0.95
+
+
+def test_grain_mask_passes_unity_and_wavers_bands():
+    n = 3 * SR
+    x = np.random.default_rng(3).standard_normal(n)
+    tc = np.arange(int(np.ceil(n / SR * rotary.CR)) + 2) / rotary.CR
+    m = rotary._grain_mask(np.random.default_rng(0), n, SR, tc, 1e-12)
+    assert np.allclose(rotary._apply_mask(x, np.ones_like(m)), x, atol=1e-9)
+    m = rotary._grain_mask(np.random.default_rng(0), n, SR, tc, 12.0)
+    d = 20 * np.log10(m)
+    assert 2.0 < float(np.std(d[:, 5])) < 5.0  # a low bin wavers by about sqrt(12) dB
+    k = int(np.searchsorted(np.fft.rfftfreq(rotary.GRAIN_NF, 1 / SR), rotary.GRAIN_TOP * 2 ** 0.5))
+    assert k >= m.shape[1]  # the mask stops above GRAIN_TOP: higher bins pass
+
+
+def test_grain_only_where_the_preset_has_it():
+    name = NAMES[0]
+    p = dict(rotary.PRESETS[name])
+    p.pop("grain", None)
+    a = rotary.render(p, SR, SR, np.random.default_rng(5), ramp="steady")
+    b = rotary.render(dict(p), SR, SR, np.random.default_rng(5), ramp="steady")
+    assert np.array_equal(a, b)
+    p["grain"] = 10.0
+    c = rotary.render(p, SR, SR, np.random.default_rng(5), ramp="steady")
+    assert np.all(np.isfinite(c)) and not np.array_equal(a, c)

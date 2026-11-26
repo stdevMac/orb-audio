@@ -70,9 +70,15 @@ MOD_RATES = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)  # octave bands of modulation 
 #   tracker   f0 tracker: "shs" (`fit.pitch`, default) or "acf" (the first one), chosen per
 #             family by octave disagreement with the careful offline estimate on real clips
 #             (`scripts/eval_pitch.py`, old/new): engine_idle .28/.30, engine_rev .35/.36,
-#             fan .29/.31, motor .23/.49, chainsaw .20/.35, hair_dryer .00/.04 keep ACF;
+#             motor .23/.49, chainsaw .20/.35, hair_dryer .00/.04 keep ACF;
 #             drill .42/.33, vacuum .48/.23, lawn_mower .27/.26, toothbrush .17/.07,
-#             circular_saw .45/.21, helicopter .26/.24, blender .38/.24 take SHS
+#             circular_saw .45/.21, helicopter .26/.24, blender .38/.24 take SHS.
+#             fan (.29/.31, a tie there) keeps ACF although over its 93 clips the strongest
+#             line of the long-term spectrum sits at a median 2.0x the ACF track (1.03x SHS):
+#             the ACF fit (f0 33.6 Hz) puts its energy on harmonics 2-3 (67 / 101 Hz) and holds
+#             the rpm law; an SHS fit (f0 52.4 Hz from 21 voiced clips) came out 42 dB weaker in
+#             its harmonics, a fixed housing mode near 85 Hz took over and the rpm law failed
+#             (f0 31.6 41.9 86.3 65.5 41.7 Hz at rpm .6-1.6). Open: see docs/internal/rotary-results.md
 FAMILIES: dict[str, dict] = {
     "engine_idle": {"classes": ["engine_idle"], "lo": 12.0, "hi": 160.0, "kind": "bed", "source": "pulse", "tracker": "acf"},
     "engine_rev": {"classes": ["engine_rev"], "lo": 15.0, "hi": 400.0, "kind": "event", "source": "pulse", "tracker": "acf"},
@@ -1019,6 +1025,9 @@ def pool(name: str, stats: dict[str, dict]) -> tuple[dict, dict]:
 
 
 CAL_SEEDS = 3  # renders per calibration read-back (median)
+GRAIN_ON = 1.25  # the grain is fitted where the clips' grain exceeds the plain engine's by this factor
+GRAIN_SLOPE = 0.4  # first guess of render grain per dB^2 of grain variance (engine_idle: 0.38)
+GRAIN_MAX = 60.0  # = engines.rotary.GRAIN_MAX
 
 
 def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int = 5, dur: float = 8.0, seed: int = 0,
@@ -1038,6 +1047,9 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
     a = None
     off, per_t = 0.0, float(preset.get("_per", np.nan))
     out["per_target"] = per_t
+    gr_t = float(preset.get("_grain", np.nan))
+    out["grain_target"] = gr_t
+    gm = gm0 = float("nan")
     if preset.get("pulse") is not None:
         preset["pulse"] = dict(preset["pulse"])
         pu_t = (float(preset["pulse"]["tj"]), float(preset["pulse"]["cv"]))
@@ -1079,8 +1091,29 @@ def calibrate(preset: dict, lo: float, hi: float, fold: bool = False, iters: int
                 pu["cv"] = float(np.sqrt(np.clip(pu["cv"] ** 2 + cv_t**2 - pm["cv"] ** 2, 0.0, 6.0**2)))
         if "jit" in a:
             out[f"it{it}"].update({"jit": a["jit"], "shim": a["shim"], "cyc": a.get("cyc"), "drift_c": a["drift"][0]})
+        if np.isfinite(gr_t):
+            gm = float(np.nanmedian([grain(x_, SR) for x_ in xs]))
+            out[f"it{it}"]["grain"] = gm
         if it == iters:
             break
+        # grain read back as the clips had it: switched on only where the engine alone is
+        # clearly smoother than the clips (GRAIN_ON; at any step, as the balance and level steps
+        # change the engine's own grain: engine_idle 5.4 at the first read, 1.6 at the last),
+        # then secant steps on its variance from the read where it was switched on
+        if np.isfinite(gr_t) and np.isfinite(gm):
+            g = float(preset.get("grain", 0.0))
+            if g <= 0.0 and gr_t > GRAIN_ON * gm:
+                g = (gr_t - gm) / GRAIN_SLOPE
+                gm0 = gm
+            elif g > 0.0:
+                sl = float(np.clip((gm - gm0) / g, 0.1, 1.5)) if gm > gm0 else GRAIN_SLOPE
+                g = g + (gr_t - gm) / sl
+            g = float(np.clip(g, 0.0, GRAIN_MAX))
+            if g > 0.0:
+                preset["grain"] = round(g, 3)
+            else:
+                preset.pop("grain", None)
+            out[f"it{it}"]["grain_var"] = g
         # periodicity read back as the clips had it: tilt the harmonic / noise balance (dB,
         # harmonics up and noise down by half each) until the render is as periodic as the clips
         per_m = out[f"it{it}"]["per"]
@@ -1131,6 +1164,62 @@ def _per_clip(args) -> float:
         return float("nan")
 
 
+GRAIN_DUR = 8.0  # seconds: the grain read on the middle of a clip's steadiest window
+
+
+def grain(x: np.ndarray, sr: int, dur: float = GRAIN_DUR) -> float:
+    """Narrow-band level fluctuation (dB^2 in 2-20 Hz, frames at 200 Hz), median over the
+    third-octave bands 50-1500 Hz: the measure `scripts/eval_rotary_sweep.py` calls grain
+    (flutter, bubbling bands), on the middle `dur` seconds."""
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    x = np.asarray(x, dtype=float)
+    n = int(dur * sr)
+    if len(x) > n:
+        s = (len(x) - n) // 2
+        x = x[s : s + n]
+    nf, hop = 2048, sr // 200
+    if len(x) < 2 * 8192 or not np.any(x):
+        return float("nan")
+    m = 1 + (len(x) - nf) // hop
+    P = np.abs(np.fft.rfft(sliding_window_view(x, nf)[::hop][:m] * np.hanning(nf), axis=1)) ** 2
+    f = np.fft.rfftfreq(nf, 1.0 / sr)
+    gr = []
+    for c in 50.0 * 2.0 ** (np.arange(0, 15) / 3.0):
+        s_ = (f >= c * 2 ** (-1 / 6)) & (f < c * 2 ** (1 / 6))
+        if s_.sum() < 2:
+            continue
+        e = P[:, s_].sum(1)
+        L = 10 * np.log10(e + 1e-6 * e.mean() + 1e-20)
+        L = L - L.mean()
+        S = np.abs(np.fft.rfft(L * np.hanning(len(L)))) ** 2 / (len(L) ** 2 * 0.375) * 2.0
+        fm = np.fft.rfftfreq(len(L), 1 / 200.0)
+        gr.append(float(S[(fm >= 2) & (fm < 20)].sum()))
+    return float(np.median(gr)) if gr else float("nan")
+
+
+def _grain_clip(args) -> float:
+    clip, span = args
+    try:
+        x = segment.load(clip["path"], SR)
+        if span is not None and span[1] - span[0] >= 4 * SR:
+            x = x[int(span[0]) : int(span[1])]
+        return grain(x, SR)
+    except Exception:  # one bad file must not stop a run
+        return float("nan")
+
+
+def grain_many(clips: list[dict], stats: dict, jobs: int = 4) -> list[float]:
+    """The grain of each clip on its steadiest window (`analyse`: steady_span)."""
+    work = [(c, stats.get(str(c["id"]), {}).get("steady_span")) for c in clips]
+    if jobs > 1 and len(work) > 1:
+        import multiprocessing as mp
+
+        with mp.get_context("fork").Pool(jobs) as pool_:
+            return pool_.map(_grain_clip, work, chunksize=1)
+    return [_grain_clip(w) for w in work]
+
+
 def per_many(clips: list[dict], lo: float, hi: float, jobs: int = 4) -> list[float]:
     work = [(c, lo, hi) for c in clips]
     if jobs > 1 and len(work) > 1:
@@ -1179,11 +1268,15 @@ def build(name: str, jobs: int = 4, man: list[dict] | None = None, out_dir: str 
     pers = per_many([c for c in fit if str(c["id"]) in ok_ids], spec["lo"], spec["hi"], jobs)
     preset["_per"] = float(np.nanmedian(pers)) if np.isfinite(pers).any() else float("nan")
     diag["per_clips"] = preset["_per"]
+    grs = grain_many([c for c in fit if str(c["id"]) in ok_ids], stats, jobs)
+    preset["_grain"] = float(np.nanmedian(grs)) if np.isfinite(grs).any() else float("nan")
+    diag["grain_clips"] = preset["_grain"]
     preset["event"] = 1 if spec["kind"] == "event" else 0
     diag["calib"] = calibrate(preset, spec["lo"], spec["hi"], fold, tracker=tracker)
     diag["tracker"] = tracker
     preset.pop("_hb", None)
     preset.pop("_per", None)
+    preset.pop("_grain", None)
     preset["head_db"], diag["head_peak"] = headroom(preset)
     diag["head_db"] = preset["head_db"]
     used = [c for c in fit if str(c["id"]) in stats and "error" not in stats[str(c["id"])] and "f0_med" in stats[str(c["id"])]]

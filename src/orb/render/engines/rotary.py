@@ -38,6 +38,8 @@ CR = 200.0  # control rate (Hz) of the speed / level trajectories
 K_MAX = 64
 GROUP_EDGES = (300.0, 1500.0, 5000.0)
 MOD_RATES = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
+GRAIN_TOP = 1500.0  # Hz: noise bands below waver on their own by the preset's `grain` (dB^2, 2-20 Hz)
+GRAIN_MAX = 60.0
 RAMPS = ("auto", "steady", "start", "stop", "start_stop", "rev")
 NOISE_SHIFT = 0.5  # octaves the noise spectrum moves per octave of speed: the prior where a family has no clip that changes speed (preset "nshift" when fitted; "handset" lists it otherwise)
 COAST_DB_OCT = 15.0  # unpowered spin-down, dB per octave of speed: the prior (fan affinity law) where a family has no recorded stop (preset "coast" when fitted)
@@ -110,6 +112,57 @@ def _band_noise_curve(rng: np.random.Generator, m: int, cr: float, var: np.ndarr
         if s > 0:
             out += y / s * np.sqrt(v)
     return out
+
+
+GRAIN_NF, GRAIN_HOP = 2048, 512  # the grain mask's STFT (Hann, 75 % overlap)
+
+
+def _grain_mask(rng: np.random.Generator, n: int, sr: int, tc: np.ndarray, var: float) -> np.ndarray:
+    """Per-frame gains (frames x low bins) of the grain: one independent level curve per
+    third-octave band from 25 Hz to GRAIN_TOP, variance `var` (dB^2) spread over the
+    2-16 Hz rate octaves, mean power 1; between band centres in log frequency, faded
+    out over the third octave above GRAIN_TOP."""
+    cen = 25.0 * 2.0 ** (np.arange(0, 40) / 3.0)
+    cen = cen[cen <= GRAIN_TOP]
+    split = np.array([0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0]) * var / 4.0
+    m = len(tc)
+    C = np.array([_band_noise_curve(rng, m, CR, split) for _ in cen]) - var * np.log(10.0) / 20.0
+    nfr = (n + GRAIN_NF) // GRAIN_HOP + 1
+    tf = (np.arange(nfr) * GRAIN_HOP - GRAIN_NF // 2) / sr
+    Cf = np.array([np.interp(tf, tc, c) for c in C])  # bands x frames (dB)
+    f = np.fft.rfftfreq(GRAIN_NF, 1.0 / sr)
+    kb = int(np.searchsorted(f, GRAIN_TOP * 2.0 ** (1.0 / 3.0))) + 1
+    lf = np.log2(np.maximum(f[:kb], 1.0))
+    lc = np.log2(cen)
+    j = np.clip(np.searchsorted(lc, lf) - 1, 0, len(cen) - 2)
+    w = np.clip((lf - lc[j]) / (lc[j + 1] - lc[j]), 0.0, 1.0)
+    D = Cf[j].T * (1.0 - w) + Cf[j + 1].T * w  # frames x bins (dB)
+    fade = np.clip(1.0 - 3.0 * np.log2(np.maximum(f[:kb], 1.0) / GRAIN_TOP), 0.0, 1.0)
+    return 10.0 ** (D * fade[None, :] / 20.0)
+
+
+def _apply_mask(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """`x` through an STFT gain `mask` (frames x low bins; higher bins pass), overlap-add."""
+    n, nf, hop = len(x), GRAIN_NF, GRAIN_HOP
+    win = np.hanning(nf + 1)[:nf]
+    nfr = mask.shape[0]
+    xp = np.zeros((nfr - 1) * hop + nf)
+    xp[nf // 2 : nf // 2 + n] = x
+    idx = np.arange(nfr)[:, None] * hop + np.arange(nf)[None, :]
+    X = np.fft.rfft(xp[idx] * win[None, :], axis=1)
+    X[:, : mask.shape[1]] *= mask
+    y = np.fft.irfft(X, nf, axis=1) * win[None, :]
+    q = nf // hop
+    L = (nfr + q) * hop
+    out = np.zeros(L + nf)
+    ws = np.zeros(L + nf)
+    for r in range(q):  # frames r, r + q, ... do not overlap: add them as one strip
+        fr = y[r::q]
+        a = r * hop
+        out[a : a + fr.size] += fr.ravel()
+        ws[a : a + fr.size] += np.tile(win**2, len(fr))
+    out = out[: len(xp)] / np.maximum(ws[: len(xp)], 1e-3)
+    return out[nf // 2 : nf // 2 + n]
 
 
 def schedule(p: dict, T: float, tc: np.ndarray, ramp: str, crng: np.random.Generator, load_c: np.ndarray | None):
@@ -524,6 +577,18 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         bk.add(YR, env * (gl * zc + gr * bk.carrier(rng, b)), b)
     noise_l = bk.synth(YL)[:n]
     noise_r = bk.synth(YR)[:n]
+    # grain: third-octave bands below GRAIN_TOP waver on their own in 2-20 Hz (the narrow
+    # bands of a real machine beat and bubble independently: cycle-to-cycle changes of the
+    # firing's colour, blade and housing resonances; the group modulation above moves whole
+    # groups together). Variance (dB^2) per band, fitted by analysis by synthesis
+    # (`orb.fit.rotary.calibrate`); its own generator, drawn only when the preset has it,
+    # so presets without it render exactly as before.
+    gvar = min(float(p.get("grain", 0.0)), GRAIN_MAX)
+    if gvar > 0.0:
+        grng = np.random.default_rng(int(rng.integers(2**63)))
+        mask = _grain_mask(grng, n, sr, tc, gvar)
+        harm_l, harm_r = _apply_mask(harm + noise_l, mask), _apply_mask(harm + noise_r, mask)
+        harm, noise_l, noise_r = 0.0, harm_l, harm_r
 
     # -- level: the reference RMS at typical speed, then the edges -----------------------
     # head_db: the preset's fitted headroom (a static gain <= 0, see orb.fit.rotary.headroom)
