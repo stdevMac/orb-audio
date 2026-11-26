@@ -43,8 +43,20 @@ GRAIN_MAX = 60.0
 RAMPS = ("auto", "steady", "start", "stop", "start_stop", "rev")
 NOISE_SHIFT = 0.5  # octaves the noise spectrum moves per octave of speed: the prior where a family has no clip that changes speed (preset "nshift" when fitted; "handset" lists it otherwise)
 COAST_DB_OCT = 15.0  # unpowered spin-down, dB per octave of speed: the prior (fan affinity law) where a family has no recorded stop (preset "coast" when fitted)
+# s: once the drive is off (a stop) a firing source stops firing (ignition cut, commutation
+# off): its pulses and the noise pulsing with them die out with this time constant while the
+# shaft coasts on; the prior (no clip isolates the cut). Without it the pulses followed the
+# shaft down through 20-2 Hz and were heard as a bass throb (mod_g0 ~95 against 7 real).
+FIRE_TAU = 0.08
 NZ_CAL = 1.0  # band power of `Bank` noise per unit amplitude^2 (checked in tests/test_rotary.py)
 EDGE = 0.005  # s of raised-cosine fade at the buffer's ends
+# the engine's ceiling: no rendered sample passes it at any control or vary setting. The
+# level law keeps the RMS of every instance at the reference (the realised spectrum is the
+# one normalised, tilt draws and whine lines included) and the fitted headroom keeps the
+# typical settings under orb.fit.rotary.HEAD_PEAK; a render that would still pass the
+# ceiling (the speed law at rpm far above the fitted range, level > 1) is lowered as a
+# whole by one static gain: never a clip, the waveform and crest are untouched.
+CEILING = 0.99
 
 
 def _curve(v, tc: np.ndarray, name: str, lo: float, hi: float) -> np.ndarray | None:
@@ -466,6 +478,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     off = off * (tc >= tc[np.argmax(gate > 0)]) if np.any(gate > 0) else off
     h_law = p["h_gain"] + off * max(float(p.get("coast", COAST_DB_OCT)) - p["h_gain"], 0.0)
     n_law = p["noise_oct"] + off * max(float(p.get("coast", COAST_DB_OCT)) - p["noise_oct"], 0.0)
+    fire = np.exp(-np.cumsum(off) / CR / FIRE_TAU)  # 1 while driven, then the firing dies out
     lvl_c = h_law * lr + load_db  # dB, per control time
     tilt_c = p["h_tilt"] * lr + load_tilt + d_tilt  # dB per octave of frequency
     fmax = float(np.max(fc_))
@@ -482,10 +495,15 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         amp = 10.0 ** (L1 / 20.0)
         P_h = float(0.5 * np.sum(amp**2))
         tmpl = pulse_template(amp, ph[:kn], f_nom, sr)
+        # the instance's tilt draw is in the template (per harmonic, and in P_h): the
+        # per-pulse low / high split carries only the speed and load tilt laws (applying
+        # d_tilt there as well counted it twice, and the RMS of vary-2 instances strayed
+        # up to 4x from the reference)
+        tilt_p = tilt_c - d_tilt
         for k in range(1, len(hlev) + 1):
-            hlev[k - 1] = float(L1[k - 1]) + lvl_c + tilt_c * np.log2(k * f_nom / 1000.0)
-        gdb = lvl_c + gmod.mean(axis=0)
-        harm, t_ph0, cyc_lin, cyc_hi = _pulse_train(pu, phase, ts, tc, fc_, sr, n, tmpl, f_nom, gdb, tilt_c, run, rng, crng,
+            hlev[k - 1] = float(L1[k - 1]) + lvl_c + tilt_p * np.log2(k * f_nom / 1000.0)
+        gdb = lvl_c + gmod.mean(axis=0) + 20.0 * np.log10(np.maximum(fire, 1e-6))
+        harm, t_ph0, cyc_lin, cyc_hi = _pulse_train(pu, phase, ts, tc, fc_, sr, n, tmpl, f_nom, gdb, tilt_p, run, rng, crng,
                                                     spd_db=h_law * lr)
         kmax = 0
     z = np.exp(1j * 2.0 * np.pi * phase) if kmax else None
@@ -505,12 +523,17 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
             continue
         c, s_ = np.cos(ph[k - 1]), np.sin(ph[k - 1])
         harm += np.interp(ts, tc, a) * (zk.real * c - zk.imag * s_)
-    # whine: order-locked partials between the harmonics
+    # whine: order-locked partials between the harmonics, at the mean level of the first
+    # harmonics plus the fitted offset; the level reference takes the same mean at typical
+    # speed (body, source and tilt draw included, as rendered)
+    kh = np.arange(1, len(hlev) + 1)
+    Lw0 = float(np.mean(_env_lin(lg, E, kh * f_nom) + S[: len(kh)] + p["c0"] + d_tilt * np.log2(kh * f_nom / 1000.0))) if len(kh) else 0.0
     for o, d in p.get("whine", []):
         Lw = np.mean(hlev, axis=0) + d
         a = 10.0 ** (Lw / 20.0) * run * np.clip((0.45 * sr - o * fc_) / (0.03 * sr), 0.0, 1.0)
         harm += np.interp(ts, tc, a) * np.cos(2.0 * np.pi * o * phase + 2.0 * np.pi * crng.random())
-        P_h += 0.5 * 10.0 ** ((float(np.mean([S[k] for k in range(min(8, len(S)))])) + p["c0"] + d) / 10.0)
+        if o * f_nom < 0.45 * sr:
+            P_h += 0.5 * 10.0 ** ((Lw0 + d) / 10.0)
     if not pu:
         harm *= cyc_gain
 
@@ -563,7 +586,10 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
             j0 =np.floor(fr).astype(np.int64) % nbins
             wv = fr - np.floor(fr)
             e2 = e_g[j0] * (1.0 - wv) + e_g[(j0 + 1) % nbins] * wv
-            env = env * np.sqrt(e2) * (cyc_hi if fcb[b] >= GROUP_EDGES[1] else cyc_lin)[ci]
+            # after a stop the pulsing goes with the firing: the coasting noise is steady
+            fb = np.interp(tb, tc, fire)
+            cg = (cyc_hi if fcb[b] >= GROUP_EDGES[1] else cyc_lin)[ci]
+            env = env * np.sqrt(fb * e2 + (1.0 - fb)) * (fb * cg + (1.0 - fb))
         elif np.any(cyd[b] > 0):
             pb = np.interp(tb, t8, ph8)
             e2 = np.ones(len(tb))
@@ -600,6 +626,9 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         w = 0.5 - 0.5 * np.cos(np.pi * (np.arange(e) + 0.5) / e)
         out[:e] *= w[:, None]
         out[-e:] *= w[::-1, None]
+    pk = float(np.max(np.abs(out)))
+    if pk > CEILING:
+        out *= CEILING / pk
     return out
 
 

@@ -71,6 +71,37 @@ def test_level_stays_bounded_across_speed(name):
         assert 20 * np.log10(top / ref) < 12.0, kw
 
 
+PEAK_CONTROLS = ([{"ramp": "steady", "rpm": r} for r in (0.6, 0.8, 1.0, 1.25, 1.6, 2.0, 8.0)]
+                 + [{"ramp": x} for x in ("auto", "start", "stop", "start_stop", "rev")]
+                 + [{"ramp": "steady", "speed": s} for s in (0.25, 1.0)]
+                 + [{"ramp": "steady", "load": 1.0}, {"rpm": [(0.0, 0.6), (1.0, 2.0), (2.0, 0.6)]}])
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_no_peak_above_the_ceiling(name):
+    """Every preset, every vary, every rpm / speed / ramp / load setting: no sample above
+    the engine's ceiling (the clipping seen at vary 2 on engine_idle, helicopter and
+    lawn_mower must not come back)."""
+    for kw in PEAK_CONTROLS:
+        for vary in (0.0, 1.0, 2.0):
+            for seed in range(3):
+                y = rotary.render(name, SR * 2, SR, np.random.default_rng(seed), vary=vary, **kw)
+                assert np.abs(y).max() <= rotary.CEILING + 1e-12, (kw, vary, seed)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_vary_keeps_the_level_reference(name):
+    """The level law normalises the realised spectrum: an instance drawn at vary 2 (f0,
+    tilt and noise-ratio draws) renders at the reference RMS like the centre one, so the
+    ceiling is not reached by the draws (the tilt draw used to be counted twice in the
+    firing pulses: 4x the reference on lawn_mower)."""
+    ref = core.REF_RMS * 10.0 ** (min(float(fits.PRESETS[name].get("head_db", 0.0)), 0.0) / 20.0)
+    for seed in range(8):
+        y = rotary.render(name, SR * 3, SR, np.random.default_rng(seed), ramp="steady", vary=2.0)
+        rms = float(np.sqrt(np.mean(y**2)))
+        assert abs(20.0 * np.log10(rms / ref)) < 3.0, (seed, rms, ref)
+
+
 def test_level_reference_and_short_buffers():
     name = "fan" if "fan" in NAMES else NAMES[0]
     y = rotary.render(name, SR * 4, SR, np.random.default_rng(0), ramp="steady", vary=0.0)
