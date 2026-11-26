@@ -191,12 +191,55 @@ def test_controls_act():
 
 
 def test_expected_level_is_the_fitted_one():
-    """Modulation does not change the expected power of a bed (the log-normal correction)."""
+    """For the fit, modulation does not change the expected power of a bed (the
+    log-normal correction); a render is levelled on its loud part instead."""
+    from orb.fit import air as fa
+
     rms = lambda y: float(np.sqrt(np.mean(y**2)))  # noqa: E731
-    a = np.mean([rms(_r(_bed("wind"), 4 * SR, s, channels=1)) for s in range(4)])
-    b = np.mean([rms(_r(_bed("wind", GUSTY), 4 * SR, s, channels=1)) for s in range(12)])
+    a = np.mean([rms(fa.render_bed(_bed("wind"), 4 * SR, s)) for s in range(4)])
+    # power averaged; gusts milder than GUSTY, whose heavy-tailed power a dozen clips cannot pin to a dB
+    b = np.sqrt(np.mean([rms(fa.render_bed(_bed("wind", GUSTY / 4), 8 * SR, s)) ** 2 for s in range(12)]))
     assert abs(a / core.REF_RMS - 1.0) < 0.05
-    assert abs(20 * np.log10(b / a)) < 1.5
+    assert abs(20 * np.log10(b / a)) < 1.0
+    # the render is levelled on its active RMS (the level real recordings are
+    # measured with): steady air at the reference, gusty air's active level
+    # there exactly, its lulls below it and its gusts above
+    flat = np.mean([rms(_r(_bed("wind"), 4 * SR, s, channels=1)) for s in range(4)])
+    assert abs(flat / core.REF_RMS - 1.0) < 0.05
+    gy = [_r(_bed("wind", GUSTY), 20 * SR, s, channels=1) for s in range(4)]
+    for y in gy:
+        assert abs(A.active_rms(y, SR) / core.REF_RMS - 1.0) < 1e-6
+    assert np.mean([rms(y) for y in gy]) < 0.9 * core.REF_RMS
+    hi = np.mean([np.percentile(env_db(y[SR // 2 : -SR // 2], 4800), 97) for y in gy])
+    assert 20 * np.log10(core.REF_RMS) < hi < 20 * np.log10(core.REF_RMS) + 9.0
+
+
+def test_ceiling_holds_every_peak():
+    """A preset's `ceil` bounds the peak of every render, whatever the draw or
+    the controls; a render under it keeps its active level."""
+    p = {**_bed("wind", GUSTY), "rms": 0.2, "ceil": 0.5}
+    for s in range(6):
+        for ctl in ({}, {"gustiness": 2.0}, {"speed": 4.0, "whistle": 1.0, "pitch": 900.0}):
+            y = _r(p, 4 * SR, s, **ctl)
+            assert np.abs(y).max() <= 0.5 + 1e-9, (s, ctl)
+    q = {**_bed("wind"), "rms": 0.01, "ceil": 0.5}
+    y = _r(q, 4 * SR, 0, channels=1)
+    assert abs(A.active_rms(y, SR) / 0.01 - 1.0) < 1e-6
+
+
+def test_gustier_than_fitted_holds_the_peaks_not_the_mean():
+    """gustiness 2 deepens the lulls; the loud end of the level stays near the fitted one."""
+    n = 20 * SR
+
+    def lev(y, q):
+        return float(np.percentile(env_db(y[SR // 2 : -SR // 2], 4800), q))
+
+    one = [_r(_bed("wind", GUSTY), n, s, channels=1) for s in range(3)]
+    two = [_r(_bed("wind", GUSTY), n, s, channels=1, gustiness=2.0) for s in range(3)]
+    hi1, hi2 = np.mean([lev(y, 97) for y in one]), np.mean([lev(y, 97) for y in two])
+    lo1, lo2 = np.mean([lev(y, 10) for y in one]), np.mean([lev(y, 10) for y in two])
+    assert abs(hi2 - hi1) < 2.5
+    assert lo2 < lo1 - 3.0
 
 
 # -- the shipped presets --------------------------------------------------------------
@@ -217,7 +260,10 @@ def test_shipped_presets_contract_credits_and_peaks():
         assert all(any(lic in s for lic in pack.OPEN_LICENCES) for s in prov), nm
         assert not any("ESC" in s for s in prov), nm
         y = A.render(nm, 2 * SR, SR, np.random.default_rng(0))
-        assert y.shape == (2 * SR, 2) and np.isfinite(y).all() and np.abs(y).max() <= 0.6, nm
+        assert y.shape == (2 * SR, 2) and np.isfinite(y).all() and np.abs(y).max() <= 0.7, nm
+        cal = p.get("cal", {})
+        if "real_rms_db" in cal:  # the default sits at the level of the real recordings
+            assert abs(cal["default_rms_db"] - cal["real_rms_db"]) <= 3.0, (nm, cal)
         for c in fa.corners(p):
             z = A.render(nm, 2 * SR, SR, np.random.default_rng(1), **c)
             assert np.isfinite(z).all() and np.abs(z).max() <= 1.0, (nm, c)

@@ -57,7 +57,13 @@ speed      wind: wind speed x (0.25-4): the spectrum moves as the fitted
            gust coupling says (k), gusts and buffeting x speed faster (frozen
            turbulence), whistles x speed higher, leaves x speed ** 3 denser.
            whoosh: object speed x: shorter, the band x speed higher.
-gustiness  bed: the gust process x (0 = steady, 1 = as fitted, up to 3).
+gustiness  bed: the gust process x (0 = steady, 1 = as fitted, up to 2: the
+           gusts' dB swing doubled; beyond that the fitted gusts of the
+           gustier recordings clip any sane level). Every bed is levelled
+           on its loud part (HOLD_Z sd of its level above the median), not
+           its mean power, as a recordist levels a take: gustier air has
+           deeper lulls, not louder peaks, and steady air sits at the
+           gusts' level. A whistle or leaves share the level with the noise.
 whistle    bed: 0-1, a tone at `pitch` from -30 dB (0) to as loud as the bed
            (1); without it the fitted tones play as fitted (often none).
 pitch      bed: the whistle's frequency at mean speed, Hz; whoosh: the
@@ -76,9 +82,13 @@ level      linear output gain. `loop=True` (beds): exactly periodic in n.
 
 Loudness does not follow speed or pressure (the level is `level`, whatever
 the distance); within one render it does (decay, gusts, the whoosh's own
-envelope). Output gain: the fit lowers the reference loudness so that the
-default render peaks at most at 0.4 and the extreme corners of the controls
-at most at 0.7, with no limiter. Hand-set: the exponents named above
+envelope). Output level: every render is levelled on what was drawn, as a
+recordist levels a take: its active RMS (`active_rms`: the 100 ms frames
+within 20 dB of the loudest) is the preset's (`rms`, or `gain` x REF_RMS
+for whooshes), unless that would put its peak over the preset's `ceil`,
+then its peak is at `ceil`. One static gain per render, no limiter. The fit
+puts `rms` at the median of its recordings' active RMS and `ceil` at 0.63.
+Hand-set: the exponents named above
 (physics), the tree layer, the widths. Everything else is fitted by
 `orb.fit.air` / `scripts/fit_air.py`; `scripts/eval_air.py` is the proof.
 Numpy only: this module runs in Pyodide.
@@ -99,8 +109,9 @@ GROUPS = 8
 ALPHA = 6.0  # flow noise power ~ U ** ALPHA (dipole)
 JET = 8.0  # jet noise power ~ U ** JET (Lighthill)
 LN10 = np.log(10.0)
+HOLD_Z = 2.0  # a bed is levelled this many sd of its level above the median (its loud part)
 OFFS = np.arange(-5.0, 5.0 + 1e-9, 1.0 / 3.0)  # whoosh profile grid, octaves re the centroid
-RANGES = {"speed": (0.25, 4.0), "gustiness": (0.0, 3.0), "whistle": (0.0, 1.0), "pitch": (40.0, 12000.0),
+RANGES = {"speed": (0.25, 4.0), "gustiness": (0.0, 2.0), "whistle": (0.0, 1.0), "pitch": (40.0, 12000.0),
           "trees": (0.0, 1.0), "pressure": (0.25, 4.0), "size": (0.25, 4.0), "decay": (0.0, 60.0),
           "tone": (0.0, 1.0), "duration": (0.02, 30.0), "at": (0.0, 600.0), "width": (0.0, 1.0),
           "level": (0.0, 4.0)}
@@ -162,14 +173,22 @@ def _coef(rng: np.random.Generator, v, dur: float, scale: float = 1.0, dc: bool 
     var = float(np.sum(s2))
     off = 0.0
     if dc:  # the part slower than the buffer: a constant, different from render to render
-        lo = FM0 / np.sqrt(2.0)
-        hi = 1.0 / (dur * scale)
-        if hi > lo:
-            ff = np.linspace(lo, hi, 33)
-            dv = float(np.trapezoid(_density(v, ff), ff)) if hasattr(np, "trapezoid") else float(np.trapz(_density(v, ff), ff))
-            off = np.sqrt(max(dv, 0.0)) * float(rng.standard_normal())
-            var += max(dv, 0.0)
+        dv = _dc_var(v, dur, scale)
+        if dv is not None:
+            off = np.sqrt(dv) * float(rng.standard_normal())
+            var += dv
     return c, var, off
+
+
+def _dc_var(v, dur: float, scale: float):
+    """The variance of the part of the process slower than the buffer (None: none)."""
+    lo = FM0 / np.sqrt(2.0)
+    hi = 1.0 / (dur * scale)
+    if hi <= lo:
+        return None
+    ff = np.linspace(lo, hi, 33)
+    dv = float(np.trapezoid(_density(v, ff), ff)) if hasattr(np, "trapezoid") else float(np.trapz(_density(v, ff), ff))
+    return max(dv, 0.0)
 
 
 def _eval(c: np.ndarray, m: int) -> np.ndarray:
@@ -328,9 +347,13 @@ def _fade(out: np.ndarray, sr: int, a: float = 0.002, b: float = 0.01) -> np.nda
 
 
 def bed_layers(p: dict, n: int, sr: int, rng: np.random.Generator, crng: np.random.Generator, *, loop: bool = False,
-               channels: int = 2, ctl: dict | None = None, layers=("noise", "tones", "leaves")) -> np.ndarray:
-    """A bed at the reference level (the noise's expected power is that of
-    the fitted `lv`, at RMS core.REF_RMS before the preset's gain). (ch, n)."""
+               channels: int = 2, ctl: dict | None = None, layers=("noise", "tones", "leaves"),
+               hold: bool = True) -> np.ndarray:
+    """A bed at the reference level. hold=False (the fit): the noise's
+    expected power is that of the fitted `lv`, at RMS core.REF_RMS before the
+    preset's gain. hold=True (a render): the level HOLD_Z sd above the
+    median, the loud part a recording is levelled on, sits there instead,
+    and the whistles and leaves share that level with the noise. (ch, n)."""
     ctl = dict(ctl or {})
     protos = p["protos"]
     pr = protos[_pick(protos, p.get("w"), crng, ctl.get("variant"))]
@@ -346,8 +369,9 @@ def bed_layers(p: dict, n: int, sr: int, rng: np.random.Generator, crng: np.rand
     live = lv > lv.max() - 60.0
     p_ref = float(np.sum(10.0 ** (lv[live] / 10.0)))
     # the object: a tilt of the spectrum and a gust strength, as the recordings vary
-    lv = lv + float(crng.normal(0.0, sp.get("tilt", 0.0))) * lfc
-    gsc = float(np.exp(crng.normal(0.0, sp.get("gust", 0.0))))
+    # (draws truncated at 2 sd: a 3-sd recording is an outlier the calibration cannot bound)
+    lv = lv + float(np.clip(crng.normal(0.0, 1.0), -2.0, 2.0)) * sp.get("tilt", 0.0) * lfc
+    gsc = float(np.exp(np.clip(crng.normal(0.0, 1.0), -2.0, 2.0) * sp.get("gust", 0.0)))
     speed = float(ctl.get("speed") or 1.0)
     mscale = speed
     psh = 0.0
@@ -380,26 +404,29 @@ def bed_layers(p: dict, n: int, sr: int, rng: np.random.Generator, crng: np.rand
     coh = _coh(width, fc)
     out = np.zeros((channels, n))
     p_bed = float(np.sum(10.0 ** (lv[live] / 10.0)))
+    # each band's two neighbouring residual groups (equal-power crossfade) and its level variance, dB^2
+    pos = (np.arange(len(lv)) + 0.5) / (len(lv) / GROUPS) - 0.5
+    g0s = np.clip(np.floor(pos), 0, GROUPS - 1).astype(int)
+    g1s = np.minimum(g0s + 1, GROUPS - 1)
+    frs = np.clip(pos - g0s, 0.0, 1.0)
+    w0s, w1s = np.cos(0.5 * np.pi * frs), np.sin(0.5 * np.pi * frs)
+    rvar_a = np.asarray(rvar, dtype=float)
+    var_b = k**2 * vcar + w0s**2 * rvar_a[g0s] + w1s**2 * rvar_a[g1s]
 
     def ufun(t):  # U(t) / U0 of a falling pressure
         return np.exp(-t / decay) if decay > 0 else None
 
     if "noise" in layers:
-        pos = (np.arange(len(lv)) + 0.5) / (len(lv) / GROUPS) - 0.5
 
         def dbfun(b, t):
             if not live[b]:
                 return None
             m = len(t)
             x = k[b] * (_eval(cc, m) + occ)
-            g0 = int(np.clip(np.floor(pos[b]), 0, GROUPS - 1))
-            g1 = min(g0 + 1, GROUPS - 1)
-            fr = float(np.clip(pos[b] - g0, 0.0, 1.0))
-            w0, w1 = np.cos(0.5 * np.pi * fr), np.sin(0.5 * np.pi * fr)
+            g0, g1, w0, w1 = int(g0s[b]), int(g1s[b]), float(w0s[b]), float(w1s[b])
             x = x + w0 * (_eval(cr[g0], m) + roff[g0]) + w1 * (_eval(cr[g1], m) + roff[g1])
-            var = k[b] ** 2 * vcar + w0 * w0 * rvar[g0] + w1 * w1 * rvar[g1]
             # the expected power of the band stays 10 ** (lv / 10) whatever the modulation
-            d = lv[b] + x - 0.5 * (LN10 / 10.0) * var
+            d = lv[b] + x - 0.5 * (LN10 / 10.0) * float(var_b[b])
             if decay > 0:
                 u = ufun(t)
                 lu = np.log2(u)
@@ -408,6 +435,7 @@ def bed_layers(p: dict, n: int, sr: int, rng: np.random.Generator, crng: np.rand
 
         y = _bank_noise(bk, rng, dbfun, channels, coh)[:, :n]
         out += y
+    extra = 0.0  # the power of the whistles and leaves, re the noise's
     # the speed process at the audio rate (whistles, leaves)
     need = ("tones" in layers and (tones or ctl.get("whistle") is not None)) or (
         "leaves" in layers and float(ctl.get("trees") or 0.0) > 0)
@@ -442,6 +470,7 @@ def bed_layers(p: dict, n: int, sr: int, rng: np.random.Generator, crng: np.rand
                 jit = _at_rate(cj, 0.0, n, sr, N, loop)
             ft = f0 * (u_t / speed) ** kp * speed * 2.0 ** jit
             a = (u_t / speed) ** (ALPHA / 2.0) / np.sqrt(e_u6)
+            extra += 10.0 ** (ldb / 10.0)
             if decay > 0:
                 a = a * (np.exp(-np.arange(n) / sr / decay) ** (JET / 2.0 - ALPHA / 2.0))
             s = _tone(rng, n, N, sr, ft, bw, loop) * a * np.sqrt(p_bed * 10.0 ** (ldb / 10.0))
@@ -453,7 +482,36 @@ def bed_layers(p: dict, n: int, sr: int, rng: np.random.Generator, crng: np.rand
         lv_db = -18.0 + 15.0 * tr
         for c in range(channels):
             out[c] += _leaves(rng, n, N, sr, rate, amp) * np.sqrt(p_bed * 10.0 ** (lv_db / 10.0))
+        extra += 10.0 ** (lv_db / 10.0)
+    if hold:
+        out *= 10.0 ** (hold_db(lv, live, var_b) / 20.0) / np.sqrt(1.0 + extra)
     return out
+
+
+def hold_db(lv: np.ndarray, live: np.ndarray, var_b: np.ndarray) -> float:
+    """dB that moves a bed held at its expected power to one whose level
+    HOLD_Z sd above the median sits at that power: the level variance is the
+    bands' power-weighted mean (dB^2), the level log-normal."""
+    w = np.where(live, 10.0 ** (np.where(live, lv, -200.0) / 10.0), 0.0)
+    v = float(np.sum(w * var_b) / max(float(np.sum(w)), 1e-30))
+    return 0.5 * (LN10 / 10.0) * v - HOLD_Z * np.sqrt(max(v, 0.0))
+
+
+def active_rms(y: np.ndarray, sr: int) -> float:
+    """RMS of (ch, n) over the 100 ms frames within 20 dB of the loudest
+    (the level a listener names; the silence around an event and the deep
+    lulls do not count). The level the fit measures real recordings with."""
+    y = np.asarray(y, dtype=float)
+    if y.ndim == 1:
+        y = y[None]
+    h = sr // 10
+    m = y.shape[1] // h * h
+    if m < h:
+        return float(np.sqrt(np.mean(y**2))) if y.size else 0.0
+    e = np.mean(y[:, :m].reshape(y.shape[0], -1, h) ** 2, axis=(0, 2))
+    if e.max() <= 0.0:
+        return 0.0
+    return float(np.sqrt(np.mean(e[e > e.max() * 0.01])))
 
 
 def _bed(p: dict, n: int, sr: int, rng, crng, loop: bool, channels: int, ctl: dict) -> np.ndarray:
@@ -643,6 +701,17 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         out = _whoosh(p, n, sr, rng, crng, channels, ctl)
     else:
         out = _burst(p, n, sr, rng, crng, channels, ctl)
+    # levelled on what was drawn, as a recordist levels a take: the render's
+    # active RMS is the preset's, unless that would put its peak over the
+    # preset's ceiling, then the peak is at the ceiling. One static gain per
+    # render, no limiter: the dynamics within the render are untouched.
+    g_p = float(p.get("gain", 1.0)) if kind == "whoosh" else float(p.get("rms", core.REF_RMS)) / core.REF_RMS
+    a = active_rms(out, sr)
+    if a > 1e-12:
+        g = core.REF_RMS * g_p / a
+        if p.get("ceil"):
+            g = min(g, float(p["ceil"]) / max(float(np.abs(out).max()), 1e-30))
+        out = out * g
     out = out * level
     if channels == 1:
         return out[0] if out.shape[0] == 1 else out.mean(axis=0)

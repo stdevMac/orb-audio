@@ -212,11 +212,12 @@ def bed_preset(lv, k, vc, vr, tones=(), controls: str = "wind") -> dict:
 
 
 def render_bed(p: dict, n: int, seed: int, sr: int = SR, **ctl) -> np.ndarray:
-    """A mono render of a bed preset at the reference level (fit and proof)."""
+    """A mono render of a bed preset at the reference level (fit and proof):
+    the expected power held (hold=False), so the fit sees the fitted `lv`."""
     rng = np.random.default_rng(seed)
     crng = np.random.default_rng(seed + 7919)
     ctl.setdefault("variant", 0)
-    return ea.bed_layers(p, n, sr, rng, crng, channels=1, ctl=ctl)[0]
+    return ea.bed_layers(p, n, sr, rng, crng, channels=1, ctl=ctl, hold=False)[0]
 
 
 def _err(T: dict, G: dict) -> float:
@@ -366,6 +367,15 @@ def cluster(F: np.ndarray, kmax: int = 4, min_size: int = 6, seed: int = 0) -> n
     return best
 
 
+def _robust_sd(x) -> float:
+    """1.4826 x the median absolute deviation (the sd of a Gaussian, not of its
+    outliers); 0 under three values."""
+    x = np.asarray(x, dtype=float)
+    if len(x) < 3:
+        return 0.0
+    return float(1.4826 * np.median(np.abs(x - np.median(x))))
+
+
 def assemble_bed(name: str, fits: list[tuple[dict, dict]], controls: str, kmax: int = 4) -> dict:
     """Per-clip fits -> the family preset: prototypes (the medians of each
     cluster's members), their weights and tags, the spread within them."""
@@ -397,8 +407,10 @@ def assemble_bed(name: str, fits: list[tuple[dict, dict]], controls: str, kmax: 
             ok = live & (np.asarray(prs[i]["lv"]) > -150.0)
             if ok.sum() > 4:
                 tilts.append(float(np.polyfit(LFC[ok], d[ok], 1)[0]))
-            gusts.append(0.5 * float(np.log(max(np.sum(prs[i]["vc"]), 1e-4) / max(vtot, 1e-4))))
-    spread = {"tilt": float(np.std(tilts)) if tilts else 0.0, "gust": float(np.std(gusts)) if gusts else 0.0}
+            # a clip whose gusts were not significant (vc = 0) says nothing of their strength
+            if np.sum(prs[i]["vc"]) > 1e-3 and vtot > 1e-3:
+                gusts.append(0.5 * float(np.log(np.sum(prs[i]["vc"]) / vtot)))
+    spread = {"tilt": _robust_sd(tilts), "gust": _robust_sd(gusts)}
     spread = {k_: min(v, {"tilt": 2.0, "gust": 0.8}[k_]) for k_, v in spread.items()}
     return {"kind": "bed", "controls": controls, "protos": protos, "w": list(np.array(w) / np.sum(w)),
             "spread": spread, "rms": core.REF_RMS, "width": 0.8 if controls == "wind" else 0.5,
@@ -685,32 +697,81 @@ def corners(p: dict) -> list[dict]:
                 d["pitch"] = 1500.0
             out.append(d)
     if kind == "wind":
-        out.append({"speed": 4.0, "gustiness": 3.0, "whistle": 1.0, "trees": 1.0})
+        out.append({"speed": 4.0, "gustiness": 2.0, "whistle": 1.0, "trees": 1.0})
     if kind == "jet":
-        out.append({"pressure": 4.0, "gustiness": 3.0, "whistle": 1.0})
+        out.append({"pressure": 4.0, "gustiness": 2.0, "whistle": 1.0})
     if kind == "whoosh":
         out.append({"speed": 4.0, "size": 0.25, "tone": 1.0})
     return out
 
 
-def calibrate(p: dict, n: int, seeds: int = 6, log=None) -> dict:
-    """The output gain so that default renders peak at most at 0.4 and the
-    corners at most at 0.7 (no limiter anywhere)."""
+def active_rms(y: np.ndarray, sr: int = SR) -> float:
+    """RMS over the 100 ms frames within 20 dB of the loudest (the level a
+    listener names; the silence around an event does not count). The
+    engine's own measure, which every render is levelled with."""
+    return ea.active_rms(y, sr)
+
+
+CEIL = 0.63  # the peak ceiling a render is levelled under (0.7 less a 10 % margin)
+
+
+def calibrate(p: dict, n: int, seeds: int = 12, log=None, real_rms: float | None = None) -> dict:
+    """The output level, no limiter anywhere. Every render is levelled on
+    its own active RMS (`engines.air.render`), so the level is a target, not
+    a gain: with `real_rms` (the median active RMS of the recordings the
+    preset was fitted on, as uploaded) the default renders sit there.
+    Without: the median default render peaks at 0.4. A render whose peak
+    would then pass CEIL is put at CEIL instead (`ceil`), so no render,
+    default or corner, peaks above it; `cal` records the levels and peaks
+    reached, at full width and, for beds, looped as well, and the share of
+    the default draws held at the ceiling."""
     key = "gain" if p["kind"] == "whoosh" else "rms"
     p = dict(p)
+    p.pop("ceil", None)
     p[key] = core.REF_RMS if key == "rms" else 1.0
     nv = len(p.get("protos", p.get("rows", [1])))
+    bed = p["kind"] == "bed"
 
-    def peak(ctl, s):
-        loop = False
-        y = ea.render(p, n, SR, np.random.default_rng(s), crng=np.random.default_rng(s + 3), loop=loop, **ctl)
+    lv_rms = []
+
+    def peak(ctl, s, loop=False, rms=False):
+        y = ea.render(p, n, SR, np.random.default_rng(s), crng=np.random.default_rng(s + 3), loop=loop, width=1.0,
+                      **ctl)
+        if rms:
+            lv_rms.append(active_rms(y[:, 0]))
         return float(np.abs(y).max())
 
-    d = max(peak({"variant": s % nv}, s) for s in range(max(seeds, min(nv, 24))))
-    c = max(peak({**cc, "variant": s % nv}, 100 + s) for cc in corners(p) for s in range(2))
-    g = min(0.4 / max(d, 1e-9), 0.7 / max(c, 1e-9))
-    p[key] = float(p[key] * g)
-    p["cal"] = {"default_peak": d * g, "corner_peak": c * g}
+    nd = max(seeds, min(2 * nv, 24))
+
+    def defaults():
+        lv_rms.clear()
+        return [peak({"variant": s % nv}, s, rms=True) for s in range(nd)]
+
+    # the level: renders are levelled, so one pass at the reference gives the scale
+    dp = defaults()
+    d_rms0 = float(np.median(lv_rms))
+    want = (real_rms / max(d_rms0, 1e-12)) if real_rms else 0.4 / max(float(np.median(dp)), 1e-9)
+    p[key] = float(p[key] * want)
+    p["ceil"] = CEIL
+    # what the preset now does: defaults (some held at the ceiling) and corners
+    dp = defaults()
+    d_med, d_max = float(np.median(dp)), max(dp)
+    d_rms = float(np.median(lv_rms))
+    held = float(np.mean(np.asarray(dp) >= CEIL * 0.999))
+    cs = []
+    for cc in corners(p):
+        for s in range(max(4, min(nv, 8))):
+            cs.append(peak({**cc, "variant": s % nv}, 100 + s))
+            if bed and not cc.get("decay") and s < 2:
+                cs.append(peak({**cc, "variant": s % nv}, 200 + s, loop=True))
+    c = max(cs)
+    p["cal"] = {"default_peak": d_med, "default_max": d_max, "corner_peak": c, "held": held,
+                "default_rms_db": 20.0 * np.log10(max(d_rms, 1e-12))}
+    if real_rms:
+        p["cal"]["real_rms_db"] = 20.0 * np.log10(max(real_rms, 1e-12))
     if log:
-        log(f"    calibrate: default {d:.3f} corner {c:.3f} -> x{g:.3f}")
+        log(f"    calibrate: default peak median {d_med:.3f} max {d_max:.3f} ({held:.0%} at the ceiling), corner {c:.3f}, "
+            f"rms {20 * np.log10(max(d_rms, 1e-12)):.1f} dBFS"
+            + (f" (real {20 * np.log10(real_rms):.1f}: {20 * np.log10(max(d_rms, 1e-12) / real_rms):+.1f} dB)"
+               if real_rms else ""))
     return p

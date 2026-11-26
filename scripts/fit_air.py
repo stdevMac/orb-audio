@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import os
 import pickle
+import re
 import resource
 import sys
 import time
@@ -40,9 +41,26 @@ ROWS_PER_CLIP = 3  # events a clip gives a whoosh / burst family at most
 MEM_CAP = 2_400_000_000  # address space per worker, bytes (a 30 s clip peaks ~0.9 GB virtual, ~0.7 GB resident)
 
 # name -> kind, engine controls, manifest classes (in priority: a clip goes to the
-# first family that claims it), classes that exclude a clip, the hand-written roles
-# and the fitcore preset it is compared with, the CLAP prompt.
+# first family that claims it), an optional title rule (a regex on the uploader's
+# title, lower case: the manifest carries no finer label than the class), classes
+# that exclude a clip, the hand-written roles and the fitcore preset it is
+# compared with, the CLAP prompt. The three title families come first so their
+# clips leave the broad families.
 FAMILIES: dict[str, dict] = {
+    # steam whistles: kettles (3 clips, 3 uploaders: too few on their own) and factory / train whistles
+    "whistle": dict(kind="bed", controls="jet", classes=("steam", "hiss", "train", "whistle_sport"),
+                    title=r"whistl", title_not=r"\btoy\b", exclude=("whoosh", "wind", "car_horn"),
+                    fitcore="steam_hiss",
+                    prompt="a steam whistle or a whistling kettle"),
+    # wind through gaps: windows, doors, howling and whistling wind, wind heard indoors
+    "howl": dict(kind="bed", controls="wind", classes=("wind",),
+                 title=r"howl|whistl|moan|wail|\bwindow|\bdoors?\b|indoors|draft|draught|chimney|keyhole",
+                 exclude=("whoosh", "rain", "waves", "fan", "car_door"), role="texture:wind", role2="wind_gust",
+                 fitcore="wind", prompt="wind howling through a gap"),
+    # wind in trees: leaves rustling in the wind (no footsteps, no traffic)
+    "trees": dict(kind="bed", controls="wind", classes=("wind",), title=r"tree|leav|rustl|forest|foliage",
+                  exclude=("whoosh", "rain", "waves", "fan", "footsteps", "footsteps_leaves", "footsteps_wood",
+                           "traffic"), role="texture:wind", fitcore="wind", prompt="wind rustling the leaves of trees"),
     "wind": dict(kind="bed", controls="wind", classes=("wind",), exclude=("whoosh", "rain", "waves", "fan"),
                  role="texture:wind", role2="wind_gust", fitcore="wind", prompt="wind blowing"),
     "steam": dict(kind="bed", controls="jet", classes=("steam",), exclude=("whoosh",), fitcore="steam_hiss",
@@ -80,22 +98,29 @@ def _h(s: str) -> str:
     return hashlib.md5(s.encode()).hexdigest()
 
 
+def claims(name: str, c: dict) -> bool:
+    """Whether family `name` would take manifest entry `c` (before priority)."""
+    cfg = FAMILIES[name]
+    cl = set(c.get("classes", ()))
+    if not cl & set(cfg["classes"]) or cl & set(cfg.get("exclude", ())):
+        return False
+    t = (c.get("title") or "").lower()
+    if cfg.get("title_not") and re.search(cfg["title_not"], t):
+        return False
+    return not cfg.get("title") or re.search(cfg["title"], t) is not None
+
+
 def family_clips(name: str, every: bool = True) -> list[dict]:
     """The open clips of a family on disk: {id, path, uploader, license}, one
     per uploader first (in a fixed hashed order); all of them (the proof
     scores every one), or the first FIT_CAP."""
-    cfg = FAMILIES[name]
     order = list(FAMILIES)
     out = []
     for c in library.manifest():
-        cl = set(c.get("classes", ()))
-        if not cl & set(cfg["classes"]) or cl & set(cfg.get("exclude", ())):
-            continue
-        if c.get("license") not in pack.OPEN_LICENCES:
+        if not claims(name, c) or c.get("license") not in pack.OPEN_LICENCES:
             continue
         # a clip two families claim belongs to the first of them
-        first = next(f for f in order if cl & set(FAMILIES[f]["classes"]))
-        if first != name:
+        if next(f for f in order if claims(f, c)) != name:
             continue
         path = os.path.join(library.REFS, "clips", f"{c['id']}.wav")
         if not os.path.exists(path):
@@ -249,9 +274,27 @@ def assemble(name: str, an: list[dict]) -> dict:
 CAL_N = {"bed": 8 * SR, "whoosh": 3 * SR, "burst": 6 * SR}
 
 
+def real_level(clips: list[dict]) -> float:
+    """The median active RMS of the recordings as uploaded (their first 30 s):
+    the level the family's default render is put at. Taken over every clip of
+    the family (the population the proof scores), not only the FIT_CAP the
+    preset is fitted on: the uploader-first cap undercounts prolific, often
+    louder uploaders (steam, hiss and spray read 4-5 dB quiet on the cap)."""
+    out = []
+    for c in clips:
+        try:
+            x = segment.load(c["path"], SR)[: int(30 * SR)]
+        except Exception:  # noqa: BLE001 - an unreadable file says nothing of the level
+            continue
+        if len(x):
+            out.append(fa.active_rms(x))
+    return float(np.median(out)) if out else 0.0
+
+
 def fit_family(name: str, an: list[dict], verbose: bool = False) -> dict:
     p = assemble(name, an)
-    p = fa.calibrate(p, CAL_N[FAMILIES[name]["kind"]], log=log if verbose else None)
+    real = real_level(family_clips(name))
+    p = fa.calibrate(p, CAL_N[FAMILIES[name]["kind"]], log=log if verbose else None, real_rms=real or None)
     p["source"] = [a["clip"]["id"] for a in an[:FIT_CAP]]
     return p
 

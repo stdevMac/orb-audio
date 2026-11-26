@@ -78,7 +78,7 @@ MKEYS = ("logmel", "spectrum", "modspec", "events", "crest", "hiss", "floor", "w
 FLAG = {"hiss": 3.0, "floor": 6.0, "wobble": 3.0, "harm": 0.3, "clap_rank": 5}
 BAD_AST = ("Static", "White noise", "Pink noise", "Silence", "Speech", "Music", "Hum", "Sine wave", "Noise",
            "Male speech, man speaking", "Female speech, woman speaking", "Conversation", "Narration, monologue")
-STEADY = ("hiss", "steam")  # steady air: must not wobble
+STEADY = ("hiss", "steam", "whistle")  # steady air: must not wobble
 # CLAP ranks a render's own prompt among the five families' and these (five
 # alone would make top-5 trivial): the sounds air is most often mistaken for.
 DISTRACT = ("rain falling", "ocean waves", "an electric fan", "a car engine idling", "applause", "frying food",
@@ -583,8 +583,8 @@ def check(agg: dict, J: dict | None, cost: dict | None) -> list[str]:
             fails.append(f"{f}: HF share {e['hiss']:+.1f} dB vs real > +{T['hiss_db']}")
         if f in STEADY and e["wobble"] > T["wobble_steady_db"]:
             fails.append(f"{f}: wobble {e['wobble']:+.1f} dB vs real > +{T['wobble_steady_db']} (steady air)")
-        if f == "wind" and abs(e["wobble"]) > T["wobble_wind_db"]:
-            fails.append(f"wind: wobble {e['wobble']:+.1f} dB vs real, |.| > {T['wobble_wind_db']}")
+        if F.FAMILIES.get(f, {}).get("controls") == "wind" and abs(e["wobble"]) > T["wobble_wind_db"]:
+            fails.append(f"{f}: wobble {e['wobble']:+.1f} dB vs real, |.| > {T['wobble_wind_db']}")
     for key, ok in (("modspec_vs_real", mod_ok), ("spectrum_vs_real", spec_ok)):
         if ok and np.mean(ok) < T[key][1]:
             fails.append(f"{key}: {np.mean(ok):.2f} of the families within {T[key][0]} x real < {T[key][1]}")
