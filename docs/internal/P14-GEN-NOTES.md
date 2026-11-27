@@ -246,3 +246,39 @@ CPU smoke (the 300 steps the brief allows, orb10): remap of the box's v9 checkpo
 build, `train_spec.py --config configs/planner_v11_ft.json --device cpu --max-steps 300 --batch-size 8`:
 init "65 loaded, 0 allowed otherwise", loss 0.51 -> 0.10 by step 250, best.pt / last.pt written. This ran
 on the fallback vocabulary (498 rows); with the frozen 675-token vocabulary the remap adds the new rows.
+
+## 1g. Writer pilot fixes
+
+**Checker.** Masked before the foreign-sound check: "Picture a ..." (sentence start or
+"picture a/the/this ..."), "shot for a ...", "pickup asset", "picks up again/speed",
+"onboarding/tutorial swipe", "toggle feedback/idea/state", "fist raps/knocks on" (becomes
+"knuckles", so it still needs a knock), "landing" as a verb ("landing at the same moment",
+"landing with a ...", "each landing", "one landing after another"; never after "feet"),
+"wind/gust sweeps through". A said vinyl bed's crackle (unless a fire is named) and a said
+hearth fire's crackle/embers are the bed's own words. A "Cheers!" sign-off at the end is
+masked before the unknowns check. New rule: a total of sounds ("just those two sounds",
+"three sounds in all") must be the intent's number of sounds. Tests: one per case, and one
+per real mistake that must still be rejected.
+
+**check_natural.** Writes `placemiss_NNNN.jsonl` (rejects whose wanted place is read as
+none; still rejects). Drops rows whose `when` fields contradict (`when_conflict`: the very
+end with a sound after it, the very start on a later sound, two firsts), counted apart:
+344 of the 13,600 dumped rows (5 to 14 per batch). Prints the paste share per batch and per
+style (descriptions and backgrounds found word for word, as `orch/writer_stats.py` counts
+them), warning above 20 % of descriptions.
+
+**Sampler (future dumps only).** "start" goes on the first sound, "end" on the last and only
+when the last step is a single sound, "middle" on an inner one; a hearth fire bed is never
+said with an outdoor place, and fire_crackle is never drawn with a said fire bed; a said mood
+avoids `MOOD_CLASH` (violent sounds are never snug/relaxed, light ones never grim/spooky); the
+style is drawn before the purpose and game_dev / video_editor / podcast / ui_designer take a
+purpose of their trade.
+
+**Proposed writer view for the next dump (not built).** `sound` and `background` describe the
+thing in a register nobody types, one of several per role drawn per row, e.g. knock: "knuckle
+on timber door, struck repeatedly" / "percussive rap, bare hand on a wooden panel"; whoosh:
+"displaced air from a fast-moving object, passing"; vinyl: "surface noise of a worn LP:
+broadband hiss with sparse impulsive ticks". `kind` becomes `"sustained"` / `"single"`,
+`length` `"dur: short"` / `"dur: extended"`, `when` a structured order (`"order": 2,
+"relation": "after #1" | "with #1" | "same instant as #1" | "after a gap, #1" | "no gap, #1"`,
+`"position": "opening" | "midpoint" | "closing"`), so none of them is a phrase to copy.
