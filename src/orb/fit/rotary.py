@@ -1316,8 +1316,10 @@ LINE_FLOOR = -60.0  # dB: "no line" (the read of a band with nothing over its fl
 
 def line_db(x: np.ndarray, sr: int, dur: float = GRAIN_DUR) -> np.ndarray:
     """Tonal lines over the floor (dB) of the long-term spectrum, per LINE_EDGES group, on the
-    middle `dur` seconds: the measure `scripts/eval_rotary_sweep.py` calls hnr_g1 / hnr_g2
-    (frames of 2048, the floor the running median over 31 bins, a line what stands over twice it)."""
+    middle `dur` seconds: the measure `scripts/eval_rotary_sweep.py` calls hnr_g1 / hnr_g2 / hnr_g3
+    (frames of 8192 at hop 240 as there, the floor the running median over 31 bins, a line what
+    stands over twice it). The resolution is the sweep's: at 2048 a 30-60 Hz comb is unresolved
+    and a drifting whine reads as a line the sweep does not see, so the targets missed."""
     from numpy.lib.stride_tricks import sliding_window_view
 
     x = np.asarray(x, dtype=float)
@@ -1325,7 +1327,7 @@ def line_db(x: np.ndarray, sr: int, dur: float = GRAIN_DUR) -> np.ndarray:
     if len(x) > n:
         s = (len(x) - n) // 2
         x = x[s : s + n]
-    nf, hop = 2048, sr // 200
+    nf, hop = 8192, 240
     out = np.full(len(LINE_EDGES) - 1, np.nan)
     if len(x) < 2 * 8192 or not np.any(x):
         return out
