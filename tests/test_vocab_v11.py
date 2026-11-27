@@ -26,7 +26,7 @@ from orb.semantics import (
 )
 
 # The named roles that have no engine preset yet and render silence (their table row says so).
-SILENT_ROLES = ("hand_clap", "finger_snap", "kettle_whistle", "electric_buzz", "electric_spark")
+from orb.semantics import SILENT_ROLES  # noqa: E402
 from orb.tools import validate_spec
 
 SR = 48000

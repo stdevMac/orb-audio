@@ -190,6 +190,10 @@ NEW_ROLE_STYLE: dict[str, tuple[str, float, float, float, str]] = {
     "electric_spark": ("sharp, crackling", 0.00, -12.0, 0.50, HIT),
 }
 NEW_ROLES = tuple(NEW_ROLE_STYLE)
+# Named so the planner can say them, but no engine preset and no honest
+# stand-in exists yet: they render silence (resolve_table.tsv says so).
+SILENT_ROLES = ("hand_clap", "finger_snap", "kettle_whistle", "electric_buzz", "electric_spark")
+assert set(SILENT_ROLES) <= set(NEW_ROLES)
 
 # The style rows `orb.grammar.EVENT_STYLE` gets for the two structural roles.
 # `act` takes its real style from ACTION_STYLE; this row is the fallback.
