@@ -23,7 +23,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from orb.data.spec_dataset import SpecDataset, spec_from_row  # noqa: E402
 from orb.model.planner import Planner  # noqa: E402
-from orb.model.spec_tokenizer import SpecGrammar, SpecTokenizer, quantize_distance  # noqa: E402
+from orb.model.spec_tokenizer import SpecGrammar, SpecTokenizer, quantize_distance, token_names  # noqa: E402
+from orb.model.vocab_remap import adapt_state_dict, remap_line  # noqa: E402
 from orb.train.common import get_device  # noqa: E402
 
 
@@ -70,10 +71,18 @@ def main() -> None:
     tok = SpecTokenizer()
     dataset = SpecDataset(ROOT / args.data, tok, max_len=args.max_len)
     ckpt = torch.load(ROOT / args.checkpoint, map_location="cpu", weights_only=False)
-    vocab = int(ckpt["model"]["tok_emb.weight"].shape[0])
+    # An older planner's rows are carried to the current layout by name, in
+    # memory (as `orb.api.load_planner`), and decoded with only the tokens it
+    # was trained on.
+    src_rows = int(ckpt["model"]["tok_emb.weight"].shape[0])
+    state, source_names = adapt_state_dict(ckpt["model"], ckpt.get("token_names"))
+    vocab = int(state["tok_emb.weight"].shape[0])
+    if vocab != src_rows or source_names != token_names():
+        print(remap_line(src_rows, vocab, args.checkpoint))
     model = Planner(vocab, **ckpt["config"]["model"]).to(device)
-    model.load_state_dict(ckpt["model"])
+    model.load_state_dict(state)
     model.eval()
+    grammar_names = source_names
 
     ce = teacher_forced_ce(model, dataset, device, args.max_batches)
     print(f"checkpoint   {args.checkpoint}")
@@ -107,7 +116,7 @@ def main() -> None:
         true = spec_from_row(row)
         events += len(true.events)
         prompt = tok.prompt(row["caption"])
-        grammar = SpecGrammar.for_vocab(vocab)
+        grammar = SpecGrammar.for_names(grammar_names)
         out = model.generate(
             torch.tensor([prompt], device=device),
             max_new_tokens=args.max_len,

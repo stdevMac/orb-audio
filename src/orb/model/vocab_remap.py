@@ -33,7 +33,16 @@ import torch
 from .spec_tokenizer import FROZEN_LAYOUTS, frozen_names, token_group, token_names
 
 V9_NAMES_FILE = Path(__file__).with_name("vocab_v9.txt")
-RELATED = {"space": "tex", "dist": "gain"}
+# A family the old layout lacks -> the family its first rows come from:
+# spaces from the textures (both say where the cue is), distances and levels
+# from the gain levels (how loud / how much), the v11 address values (action,
+# object, material, unknown kind) from the roles (each names what sounds), the
+# motions from the pans (both move the sound in the stereo field). A new name
+# in a family the old layout already has (a new role, a new bed, a new marker)
+# starts from its own family.
+RELATED = {"space": "tex", "dist": "gain",
+           "act": "role", "obj": "role", "mat": "role", "kind": "role",
+           "lvl": "gain", "move": "pan"}
 VALUE = "value"  # the pseudo-family of every non-byte value token
 
 
@@ -155,6 +164,24 @@ def adapt_state_dict(state: dict, names: list[str] | None = None) -> tuple[dict,
     if "head.weight" in out:
         out["head.weight"] = emb.clone()
     return out, src
+
+
+def init_sources(report: dict) -> list[str]:
+    """`remap_rows` report -> one printable line per new token family:
+    ``"role <- role: 29 (role:act, role:unknown, ...)"``."""
+    lines = []
+    for key in sorted(report["fresh"]):
+        names = report["fresh"][key]
+        fam, src = key.split("<-", 1)
+        shown = ", ".join(names[:4]) + (", ..." if len(names) > 4 else "")
+        lines.append(f"{fam} <- {src}: {len(names)} ({shown})")
+    return lines
+
+
+def remap_line(src_rows: int, rows: int, where: object = "") -> str:
+    """The one line printed when a planner is remapped at load."""
+    at = f" ({where})" if where else ""
+    return f"planner vocab remap at load: {src_rows} -> {rows} token rows, by name{at}"
 
 
 def id_map(old_names: list[str], new_names: list[str]) -> dict[int, int]:

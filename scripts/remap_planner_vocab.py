@@ -5,7 +5,9 @@ Roles and textures are appended to their lists and new token families
 script copies every old row to the id its token *name* has now, starts each
 new token at the mean of its family's old rows plus a little noise (new roles
 from the role rows, new textures from the texture rows, spaces from the
-textures, distances from the gain levels; see `orb.model.vocab_remap`), and
+textures, distances and levels from the gain levels, the v11 action, object,
+material and unknown-kind values from the roles, motions from the pans; see
+`orb.model.vocab_remap.RELATED`), prints where each new family started, and
 writes a checkpoint the trainer's `init_from` loads with matching shapes. The
 checkpoint carries its ``token_names``, so it can be remapped again later.
 
@@ -27,7 +29,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from orb.model.spec_tokenizer import token_names  # noqa: E402
-from orb.model.vocab_remap import names_of, remap_checkpoint  # noqa: E402
+from orb.model.vocab_remap import init_sources, names_of, remap_checkpoint  # noqa: E402
 
 
 def main() -> None:
@@ -55,8 +57,9 @@ def main() -> None:
     if "ctx" in report:
         print(f"pos_emb: {report['ctx'][0]} -> {report['ctx'][1]} rows (first {report['ctx'][0]} kept exactly)")
     print(f"kept {report['kept']} rows by name; dropped {len(report['dropped'])} {report['dropped'][:8]}")
-    for k, v in report["fresh"].items():
-        print(f"new {k}: {len(v)} {v[:6]}{' ...' if len(v) > 6 else ''}")
+    print("init source of each new token family (family <- rows it starts from):")
+    for line in init_sources(report):
+        print(f"  {line}")
     print(f"wrote {args.out}")
 
 

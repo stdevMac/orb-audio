@@ -269,8 +269,10 @@ def load_planner(path: str | Path | None = DEFAULT_PLANNER, device: str = "cpu")
     import torch
 
     from .model.planner import Planner
-    from .model.spec_tokenizer import FROZEN_LAYOUTS, SpecTokenizer
-    from .model.vocab_remap import adapt_state_dict
+    import sys
+
+    from .model.spec_tokenizer import FROZEN_LAYOUTS, SpecTokenizer, token_names
+    from .model.vocab_remap import adapt_state_dict, remap_line
 
     path = resolve_planner_path(path)
     tokenizer = SpecTokenizer()
@@ -290,7 +292,10 @@ def load_planner(path: str | Path | None = DEFAULT_PLANNER, device: str = "cpu")
         # current layout by name, in memory. `plan` then offers it only the
         # tokens it was trained on (`SpecGrammar.for_names`).
         state, source_names = adapt_state_dict(state, names)
-        rows = int(state["tok_emb.weight"].shape[0])
+        new_rows = int(state["tok_emb.weight"].shape[0])
+        if new_rows != rows or source_names != token_names():
+            print(remap_line(rows, new_rows, path), file=sys.stderr)
+        rows = new_rows
     # Otherwise (an unnamed, unknown layout) the checkpoint keeps its own size,
     # as before.
     model = Planner(rows, **model_cfg)

@@ -209,6 +209,60 @@ def test_remap_grows_the_context_and_loads_with_no_key_skipped():
     assert not missing and not unexpected
 
 
+def test_every_new_family_has_an_init_source_and_a_report():
+    torch = pytest.importorskip("torch")
+    from orb.model.vocab_remap import RELATED, init_sources, remap_rows, v10_names
+
+    old, new = v10_names(), st.token_names()
+    old_groups = {st.token_group(n) for n in old}
+    new_groups = {st.token_group(n) for n in new if n not in set(old)}
+    for g in new_groups - old_groups:  # wholly new families: a named source, which the old layout has
+        assert g in RELATED and RELATED[g] in old_groups, g
+    assert RELATED["act"] == "role" and RELATED["lvl"] == "gain"
+    _, report = remap_rows(torch.randn(len(old), 8), old, new, noise=0.0)
+    srcs = {k.split("<-")[0]: k.split("<-")[1] for k in report["fresh"]}
+    assert srcs["role"] == "role" and srcs["tex"] == "tex" and srcs["struct"] == "struct"
+    assert srcs["act"] == "role" and srcs["obj"] == "role" and srcs["mat"] == "role"
+    assert srcs["kind"] == "role" and srcs["lvl"] == "gain" and srcs["move"] == "pan"
+    lines = init_sources(report)
+    assert len(lines) == len(report["fresh"]) and any(ln.startswith("lvl <- gain: 4 ") for ln in lines)
+    assert sum(len(v) for v in report["fresh"].values()) == len(new) - report["kept"]
+
+
+def test_for_vocab_decides_from_names_only():
+    from orb.model.spec_tokenizer import SpecGrammar
+
+    full = SpecGrammar.for_vocab(st.VOCAB_SIZE)
+    assert full.known is None and full.no_bed and full.space and full.semantics
+    for size in st.FROZEN_LAYOUTS:
+        a, b = SpecGrammar.for_vocab(size), SpecGrammar.for_names(st.frozen_names(size))
+        assert (a.known, a.no_bed, a.space, a.semantics) == (b.known, b.no_bed, b.space, b.semantics)
+    with pytest.raises(ValueError, match="no token names"):
+        SpecGrammar.for_vocab(500)
+
+
+def test_load_planner_prints_one_remap_line(tmp_path, capsys):
+    torch = pytest.importorskip("torch")
+    from orb.api import load_planner
+    from orb.model.planner import Planner
+    from orb.model.vocab_remap import v10_names
+
+    small = dict(d=32, layers=2, heads=2, ctx=96, dropout=0.0)
+    torch.manual_seed(0)
+    old = Planner(len(v10_names()), **small)
+    path = tmp_path / "v10.pt"
+    torch.save({"model": old.state_dict(), "config": {"model": small}}, path)
+    _, model = load_planner(path)
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1 and f"{len(v10_names())} -> {st.VOCAB_SIZE} token rows" in err[0]
+    assert model.tok_emb.num_embeddings == st.VOCAB_SIZE
+    cur = Planner(st.VOCAB_SIZE, **small)
+    path2 = tmp_path / "v11.pt"
+    torch.save({"model": cur.state_dict(), "config": {"model": small}, "token_names": st.token_names()}, path2)
+    load_planner(path2)
+    assert capsys.readouterr().err == ""  # no remap, no line
+
+
 # ---------------------------------------------------------------- sequence length
 
 def _worst_spec() -> Spec:

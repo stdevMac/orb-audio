@@ -450,13 +450,17 @@ class SpecGrammar:
 
     @classmethod
     def for_vocab(cls, vocab: int) -> SpecGrammar:
-        """The mask for a planner with `vocab` embedding rows: the current layout,
-        or a frozen older one (v9: 468, v10: 498) remapped to it."""
+        """The mask for a planner with `vocab` embedding rows, decided from the
+        token names of that layout (`for_names`): the current one, or a frozen
+        older one (v9: 468, v10: 498) remapped to it. Any other size has no
+        known names and raises ValueError (a checkpoint that carries its
+        `token_names` goes through `for_names` directly)."""
         if vocab == VOCAB_SIZE:
-            return cls(no_bed=True, space=True, semantics=True)
+            return cls.for_names(token_names())
         if vocab in FROZEN_LAYOUTS:
             return cls.for_names(frozen_names(vocab))
-        return cls(no_bed=vocab > NOBED, space=vocab >= V10_END)
+        raise ValueError(f"no token names for a {vocab}-row layout (known: {VOCAB_SIZE}, "
+                         f"{', '.join(str(n) for n in FROZEN_LAYOUTS)}): pass the checkpoint's names to for_names")
 
     def _digits_below(self, limit: int) -> set[int]:
         """Digits that keep the final value <= limit, given the prefix so far."""
