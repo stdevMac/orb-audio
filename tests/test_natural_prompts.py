@@ -8,7 +8,9 @@ import numpy as np
 
 from orb import freetext as ft
 from orb import natural_prompts as nat
-from orb.grammar import EVENT_ROLES, MOODS, NO_BED, TEXTURES
+from orb.grammar import MOODS, NO_BED
+# The natural-prompt tables are the legacy (v10) ones: 120 roles, 13 beds.
+from orb.score import LEGACY_EVENT_ROLES as EVENT_ROLES, LEGACY_TEXTURES as TEXTURES
 from orb.phrase_stems import may_say, roles_named
 from orb.spacewords import read_space
 from orb.unknowns import find_unknowns

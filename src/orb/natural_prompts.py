@@ -36,7 +36,9 @@ import numpy as np
 from . import freetext as ft
 # MAX_EVENTS is the generator's own cap (the one `compose` raises at), not the Spec's.
 from .freetext import COUNTABLE, CONTINUOUS, MAX_EVENTS, Intent, Item, compose, n_events
-from .grammar import MOODS, NO_BED, TEXTURES, Spec
+from .grammar import MOODS, NO_BED, Spec
+# The legacy tables (`freetext.TEXTURE_PLACES`, `BED_GLOSS`) hold the 13 v10 beds; the v11 beds come in with their own tables.
+from .score import LEGACY_TEXTURES as TEXTURES
 from .phrase_stems import may_say, roles_named
 from .spacewords import FAR, NEAR, VERY_FAR, _role_words, read_space
 from .unknowns import find_unknowns

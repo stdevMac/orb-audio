@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 
 from orb import freetext as ft
-from orb.grammar import EVENT_ROLES
+from orb.score import LEGACY_EVENT_ROLES as EVENT_ROLES  # the audited tables are the legacy (v10) ones
 from orb.phrase_stems import ALLOWED, DEFINING, STEMS
 
 _ART = re.compile(r"^(?:a|an|the|some)\s+")
