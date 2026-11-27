@@ -82,7 +82,7 @@ def _same(a, b):
         assert torch.equal(a[k], b[k]), k
 
 
-@pytest.mark.parametrize("max_len", [1024, 64])
+@pytest.mark.parametrize("max_len", [1024])
 def test_items_equal_the_old_dataset(jsonl, max_len):
     tok = SpecTokenizer()
     old, new = OldSpecDataset(jsonl, tok, max_len), SpecDataset(jsonl, tok, max_len)
@@ -93,6 +93,16 @@ def test_items_equal_the_old_dataset(jsonl, max_len):
     assert new.rows[-1] == old.rows[-1] and new.rows[2:5] == old.rows[2:5]
     with pytest.raises(IndexError):
         new.rows[80]
+
+
+def test_a_row_over_max_len_raises_instead_of_being_cut(jsonl):
+    # encode_pair used to cut a long row silently; since the ctx-1536 freeze it raises
+    tok = SpecTokenizer()
+    old, new = OldSpecDataset(jsonl, tok, 64), SpecDataset(jsonl, tok, 64)
+    for ds in (old, new):
+        with pytest.raises(ValueError, match="over max_len 64"):
+            for i in range(len(ds)):
+                ds[i]
 
 
 def test_offsets_are_int64_and_the_dataset_pickles(jsonl):
