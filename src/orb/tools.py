@@ -55,6 +55,20 @@ from .grammar import (
     Spec,
     SpecEvent,
     event_param_errors,
+    event_style,
+)
+from .semantics import (
+    ACTION_STYLE,
+    ACTIONS,
+    LEVELS,
+    MATERIALS,
+    MODIFIERS,
+    MOTIONS,
+    OBJECTS,
+    SEMANTIC_FIELDS,
+    UNKNOWN_KINDS,
+    bed_level_errors,
+    event_semantic_errors,
 )
 from .render.events import ROLE_PARAMS as _ROLE_PARAMS
 from .render.foley import VARIANTS as _FOLEY_VARIANTS
@@ -85,8 +99,8 @@ MIN_GAIN_DB = -60.0
 MAX_GAIN_DB = 0.0
 MAX_VARIANTS = 32
 
-_SPEC_KEYS = {"duration", "texture", "mood", "events", "bed_db", "space"}
-_EVENT_KEYS = {"role", "t", "dur", "gain_db", "pan", "seed", "params", "distance"}
+_SPEC_KEYS = {"duration", "texture", "mood", "events", "bed_db", "space", "bed_level"}
+_EVENT_KEYS = {"role", "t", "dur", "gain_db", "pan", "seed", "params", "distance", *SEMANTIC_FIELDS}
 
 
 class OrbToolError(ValueError):
@@ -147,6 +161,18 @@ EVENT_SCHEMA: dict[str, Any] = {
                 "With space \"none\" a distance alone renders the source in a free field."
             ),
         },
+        "action": {"type": "string", "enum": list(ACTIONS),
+                   "description": "role \"act\" only (required there): what is done to the object."},
+        "obj": {"type": "string", "enum": list(OBJECTS), "description": "role \"act\" only: the object."},
+        "material": {"type": "string", "enum": list(MATERIALS), "description": "What the sounding object is made of."},
+        "on": {"type": "string", "enum": list(MATERIALS),
+               "description": "The surface it lands on or is struck against (\"drop a coin on wood\")."},
+        "kind": {"type": "string", "enum": list(UNKNOWN_KINDS),
+                 "description": "role \"unknown\" only (required there): what ORB cannot make. Renders silence."},
+        **{m: {"type": "string", "enum": list(LEVELS), "description": f"{m} relative to normal (omit = normal)."}
+           for m in MODIFIERS},
+        "motion": {"type": "string", "enum": list(MOTIONS),
+                   "description": "How the source moves over the event: a gain (and, for a pass, pan) curve."},
     },
     "required": ["role", "t"],
     "additionalProperties": False,
@@ -184,6 +210,12 @@ SPEC_SCHEMA: dict[str, Any] = {
             ),
         },
         "mood": {"type": "string", "enum": list(MOODS), "description": "Overall energy and colour."},
+        "bed_level": {
+            "type": "string",
+            "enum": list(LEVELS),
+            "description": "How loud the bed is against the events (omit = normal). bed_db wins when both are set. "
+                           "Not allowed with texture \"none\".",
+        },
         "space": {
             "type": "string",
             "enum": list(SPACE_CHOICES),
@@ -413,6 +445,12 @@ def validate_spec(data: Any) -> dict[str, Any]:
         elif texture == NO_BED:
             errors.append('bed_db: has no effect with texture "none"; drop one of them')
             bed_db = None
+    bed_level = data.get("bed_level")
+    level_errors = bed_level_errors(texture, bed_level, NO_BED) if isinstance(bed_level, (str, type(None))) \
+        else [f"bed_level={bed_level!r} is not one of {', '.join(LEVELS)}"]
+    if level_errors:
+        errors.extend(f"bed_level: {e}" for e in level_errors)
+        bed_level = None
     mood = data.get("mood")
     if mood not in MOODS:
         errors.append(f"mood: {mood!r} is not one of {list(MOODS)}")
@@ -440,7 +478,13 @@ def validate_spec(data: Any) -> dict[str, Any]:
         if role not in EVENT_ROLES:
             errors.append(f"{p}.role: {role!r} is not one of {list(EVENT_ROLES)}")
             continue
-        _, _, gain0, dur0 = EVENT_STYLE[role]
+        semantics = {k: ev.get(k) for k in SEMANTIC_FIELDS}
+        bad = [k for k, v in semantics.items() if v is not None and not isinstance(v, str)]
+        sem_errors = [f"{k}: must be a string" for k in bad] or event_semantic_errors(role, semantics)
+        if sem_errors:
+            errors.extend(f"{p}: {e}" for e in sem_errors)
+            continue
+        _, _, gain0, dur0 = event_style(role, semantics["action"])
 
         t = ev.get("t")
         if not _num(t) or t < 0:
@@ -492,6 +536,7 @@ def validate_spec(data: Any) -> dict[str, Any]:
             has_params = True
         if distance is not None:
             event["distance"] = float(distance)
+        event.update({k: v for k, v in semantics.items() if v is not None})
         events.append(event)
 
     if texture == NO_BED and not raw_events:
@@ -516,6 +561,13 @@ def validate_spec(data: Any) -> dict[str, Any]:
         spec["bed_db"] = float(bed_db)
     if space != NO_SPACE:
         spec["space"] = space
+    if bed_level is not None:
+        spec["bed_level"] = bed_level
+    if bed_level is not None or any(k in e for e in events for k in SEMANTIC_FIELDS):
+        warnings.append(
+            "the v11 fields (act, unknown, action, obj, material, on, kind, the levels, motion, bed_level) "
+            "are not in the caption grammar: the caption leaves them out"
+        )
     return {"valid": True, "errors": [], "warnings": warnings, "spec": spec, "caption": spec_caption(spec)}
 
 
@@ -531,10 +583,12 @@ def spec_caption(spec: dict[str, Any]) -> str:
         spec["duration"],
         spec["texture"],
         spec["mood"],
-        [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"], distance=e.get("distance"))
+        [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"], distance=e.get("distance"),
+                   **{k: e[k] for k in SEMANTIC_FIELDS if e.get(k) is not None})
          for e in spec["events"]],
         spec.get("bed_db"),
         spec.get("space", NO_SPACE),
+        bed_level=spec.get("bed_level"),
     )
     return caption(score_from_spec(s, with_music=False))
 
@@ -876,6 +930,18 @@ def describe_grammar() -> dict[str, Any]:
                               "placed close to the events" for t in AMBIENCE_TEXTURES},
         },
         "moods": list(MOODS),
+        "semantics": {
+            "act": "role \"act\": action (required), obj, material, on; rendered by the resolver "
+                   "(an engine preset when active, else the nearest legacy role)",
+            "unknown": "role \"unknown\": kind (required); renders silence and is listed in out['unknown']",
+            "actions": {a: {"kind": s[0], "default_dur": s[1], "default_gain_db": s[2]} for a, s in ACTION_STYLE.items()},
+            "objects": list(OBJECTS),
+            "materials": list(MATERIALS),
+            "unknown_kinds": list(UNKNOWN_KINDS),
+            "levels": list(LEVELS),
+            "level_fields": list(MODIFIERS),
+            "motions": list(MOTIONS),
+        },
         "limits": {
             "max_events": MAX_EVENTS,
             "duration_s": [MIN_DURATION, MAX_DURATION],

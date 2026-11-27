@@ -230,9 +230,12 @@ def test_onset_at_one_second():
 
 
 def test_role_table_covers_all_roles():
+    from orb.eval.refmap import ROLES_NOT_MEASURED
+
     table = role_table()
-    assert set(table) == set(EVENT_ROLES)
-    assert len(table) == len(EVENT_ROLES)
+    # every role is measured here or explicitly listed as not measured, never both
+    assert set(table) | set(ROLES_NOT_MEASURED) == set(EVENT_ROLES)
+    assert not set(table) & set(ROLES_NOT_MEASURED)
     for role, (dur, esc, labels, text) in table.items():
         assert dur > 0
         assert esc is None or isinstance(esc, str)

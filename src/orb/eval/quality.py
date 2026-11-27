@@ -215,11 +215,18 @@ _ROLE_TABLE: dict[str, tuple[float, str | None, list[str], str]] = {
 def role_table() -> dict[str, tuple[float, str | None, list[str], str]]:
     """The role -> (event dur, ESC-50 class, AudioSet labels, CLAP text) table.
 
-    Covers every role in :data:`orb.score.EVENT_ROLES` (77). The ESC-50 class
+    Covers every pre-v11 role in :data:`orb.score.EVENT_ROLES`. The ESC-50 class
     is ``None`` where no ESC-50 category matches (all ten designed roles, and
     a few foley roles with no close category).
+
+    The v11 roles are not in it: they are listed in
+    :data:`orb.eval.refmap.ROLES_NOT_MEASURED` (no reference class yet, or not
+    applicable for ``act`` / ``unknown``), so every role is either measured
+    here or explicitly not measured.
     """
-    missing = [r for r in EVENT_ROLES if r not in _ROLE_TABLE]
+    from .refmap import ROLES_NOT_MEASURED
+
+    missing = [r for r in EVENT_ROLES if r not in _ROLE_TABLE and r not in ROLES_NOT_MEASURED]
     if missing:
         raise KeyError(f"role_table is missing roles: {missing}")
     return dict(_ROLE_TABLE)

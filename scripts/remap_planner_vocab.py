@@ -1,25 +1,35 @@
-"""Warm-start a planner across a grown role list.
+"""Warm-start a planner across a changed token layout, by token name.
 
-New roles are appended to EVENT_ROLES, and their token ids sit between the
-old role ids and the extended-texture / no-bed ids (see
-`orb.model.spec_tokenizer`). So the old checkpoint's last rows (extended
-textures, no bed) would land on the wrong tokens if simply copied as a
-prefix. This script moves every old row to its token's new id, starts each
-new role row at the mean of the old role rows (plus a little noise, so the
-new roles are told apart from the start), and writes a checkpoint the
-trainer's `init_from` loads with matching shapes.
+Roles and textures are appended to their lists and new token families
+(space, distance) are appended to the vocabulary, so token ids move. This
+script copies every old row to the id its token *name* has now, starts each
+new token at the mean of its family's old rows plus a little noise (new roles
+from the role rows, new textures from the texture rows, spaces from the
+textures, distances and levels from the gain levels, the v11 action, object,
+material and unknown-kind values from the roles, motions from the pans; see
+`orb.model.vocab_remap.RELATED`), prints where each new family started, and
+writes a checkpoint the trainer's `init_from` loads with matching shapes. The
+checkpoint carries its ``token_names``, so it can be remapped again later.
 
-    python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v9_init.pt
+    python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v10_init.pt
+    python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v11_init.pt --ctx 1536
+
+A checkpoint without ``token_names`` must have the frozen v9 layout (468
+rows, `src/orb/model/vocab_v9.txt`), or name its layout with --src-names.
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
 
 import torch
 
-from orb.model import spec_tokenizer as st
-from orb.score import EVENT_ROLES, TEXTURES
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from orb.model.spec_tokenizer import token_names  # noqa: E402
+from orb.model.vocab_remap import init_sources, names_of, remap_checkpoint  # noqa: E402
 
 
 def main() -> None:
@@ -28,44 +38,29 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--noise", type=float, default=0.02)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--src-names", default=None, help="text file, one token name per line, for the source rows")
+    ap.add_argument("--ctx", type=int, default=None,
+                    help="grow the position table to this context (v11: 1536); old rows kept, new rows N(0, 0.02)")
     args = ap.parse_args()
 
     ckpt = torch.load(args.src, map_location="cpu", weights_only=False)
-    old_vocab = int(ckpt.get("vocab") or ckpt["model"]["tok_emb.weight"].shape[0])
-    n_ext_tex = max(0, len(TEXTURES) - st.TEX_BASE_SLOTS)
-    old_roles = old_vocab - 1 - n_ext_tex - st.ROLEVAL
-    new_roles = len(EVENT_ROLES)
-    assert 0 < old_roles <= new_roles, (old_roles, new_roles)
-    new_vocab = st.VOCAB_SIZE
-    assert new_vocab == old_vocab + (new_roles - old_roles)
-
-    # old id -> new id
-    mapping = list(range(st.ROLEVAL + old_roles))  # bytes, specials, old roles: unchanged
-    old_texext = st.ROLEVAL + old_roles
-    for i in range(n_ext_tex + 1):  # extended textures, then no-bed
-        mapping.append(st.TEXEXT + i)
-    assert len(mapping) == old_vocab and mapping[-1] == st.NOBED
-
-    g = torch.Generator().manual_seed(args.seed)
-    model = ckpt["model"]
-    for key in ("tok_emb.weight", "head.weight"):
-        if key not in model:
-            continue
-        old = model[key]
-        new = torch.empty((new_vocab,) + tuple(old.shape[1:]), dtype=old.dtype)
-        new[torch.tensor(mapping)] = old
-        role_rows = old[st.ROLEVAL : st.ROLEVAL + old_roles]
-        mean, std = role_rows.mean(0), role_rows.std(0)
-        fresh = range(st.ROLEVAL + old_roles, st.ROLEVAL + new_roles)
-        for r in fresh:
-            new[r] = mean + args.noise * std * torch.randn(mean.shape, generator=g)
-        model[key] = new
-        print(f"{key}: {tuple(old.shape)} -> {tuple(new.shape)}")
-    ckpt["vocab"] = new_vocab
-    ckpt.pop("optimizer", None)
+    old_names = None
+    if args.src_names:
+        old_names = [ln for ln in Path(args.src_names).read_text().splitlines() if ln]
+    old_names = old_names or names_of(ckpt)
+    new_names = token_names()
+    old_rows = tuple(ckpt["model"]["tok_emb.weight"].shape)
+    report = remap_checkpoint(ckpt, new_names, old_names, noise=args.noise, seed=args.seed, ctx=args.ctx)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save(ckpt, args.out)
-    print(f"roles {old_roles} -> {new_roles}; ext textures {old_texext}->{st.TEXEXT}; "
-          f"no-bed {old_vocab - 1}->{st.NOBED}; wrote {args.out}")
+    print(f"tok_emb/head: {old_rows} -> {tuple(ckpt['model']['tok_emb.weight'].shape)}")
+    if "ctx" in report:
+        print(f"pos_emb: {report['ctx'][0]} -> {report['ctx'][1]} rows (first {report['ctx'][0]} kept exactly)")
+    print(f"kept {report['kept']} rows by name; dropped {len(report['dropped'])} {report['dropped'][:8]}")
+    print("init source of each new token family (family <- rows it starts from):")
+    for line in init_sources(report):
+        print(f"  {line}")
+    print(f"wrote {args.out}")
 
 
 if __name__ == "__main__":

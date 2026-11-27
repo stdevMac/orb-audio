@@ -9,6 +9,9 @@ from __future__ import annotations
 import numpy as np
 
 from ..score import AMBIENCE_TEXTURES, Texture
+from ..semantics import NEW_TEXTURES
+
+NEW_TEXTURE_SET = frozenset(NEW_TEXTURES)
 from .dsp import TAU, db_to_gain
 
 FADE_IN = 0.03  # s
@@ -148,7 +151,14 @@ def render_texture(tx: Texture, sr: int, seed: int = 0, loop: bool = False) -> n
     ``loop=True`` renders a loop file instead (see `render_texture_loop`). With
     it off the code path and the random draws are the ones every existing cue
     was rendered with.
+
+    A v11 bed (`orb.semantics.NEW_TEXTURES`) is rendered by the resolver
+    (`orb.render.resolve`): its engine bed, else its legacy stand-in.
     """
+    if tx.character in NEW_TEXTURE_SET:
+        from .resolve import render_resolved_bed
+
+        return render_resolved_bed(tx, sr, seed, loop=loop)
     if loop:
         return render_texture_loop(tx, sr, seed)
     n = max(1, int(tx.dur * sr))

@@ -1177,6 +1177,10 @@ def resolve_family(name: str, store: RefStore) -> tuple[str | None, str, str]:
     """(reference class, match, why not) for a role, texture, engine family or reference class."""
     from . import refmap
 
+    if name in refmap.ROLES_NOT_MEASURED:
+        return None, "none", refmap.ROLES_NOT_MEASURED[name]
+    if name in refmap.TEXTURES_NOT_MEASURED:
+        return None, "none", refmap.TEXTURES_NOT_MEASURED[name]
     if name in refmap.ROLE_REFS:
         cands, why = refmap.ROLE_REFS[name], refmap.NO_REFERENT.get(name, "")
     elif name in refmap.TEXTURE_REFS:

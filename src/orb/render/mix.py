@@ -6,6 +6,7 @@ import numpy as np
 
 from ..grammar import DEFAULT_BED_DB
 from ..score import AMBIENCE_TEXTURES, Score
+from ..semantics import NEW_TEXTURES, V11_ROLES
 from .dsp import db_to_gain, rms
 from .events import FOLEY_ROLES, render_event
 from .music import render_track
@@ -17,8 +18,9 @@ END_FADE = 0.01  # s
 # noise beds. The physical models (every foley, nature, everyday and action
 # role) and the scene beds are rendered at full band already, and the stage
 # can only blur them, so they bypass it: see `apply_detail_routed`.
-DSP_ONLY_ROLES = frozenset(FOLEY_ROLES)
-DSP_ONLY_TEXTURES = frozenset(AMBIENCE_TEXTURES)
+# The v11 roles and beds (engine renders, or physical stand-ins) bypass it too.
+DSP_ONLY_ROLES = frozenset(FOLEY_ROLES) | frozenset(V11_ROLES)
+DSP_ONLY_TEXTURES = frozenset(AMBIENCE_TEXTURES) | frozenset(NEW_TEXTURES)
 
 
 def _add_at(out: np.ndarray, sig: np.ndarray, t: float, sr: int) -> None:

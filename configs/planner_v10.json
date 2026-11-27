@@ -1,0 +1,30 @@
+{
+  "_note": "v10 fine-tune: warm start from v9 remapped to the 498-token vocab (scripts/remap_planner_vocab.py), one pass over the 320k-row v10 set (20k steps x batch 16). Written for an M-series Mac (mps, fp32); runs as is on CUDA (bf16 autocast is picked automatically). On a 24-80 GB CUDA card use --batch-size 64 --max-steps 5000 (the same rows) with lr 1e-4, or keep batch 16 for the exact recipe: see docs/internal/P14-runbook.md. Restart a killed run with the same command plus --resume auto.",
+  "data": "data/planner_v10_train.jsonl",
+  "val_data": "data/planner_v10_val.jsonl",
+  "init_from": "runs/planner_v9_remap498.pt",
+  "out": "runs/planner_v10",
+  "device": "auto",
+  "amp": "bf16",
+  "seed": 0,
+  "max_len": 1024,
+  "batch_size": 16,
+  "epochs": 1,
+  "max_steps": 20000,
+  "lr": 5e-05,
+  "warmup": 200,
+  "weight_decay": 0.1,
+  "workers": 4,
+  "log_every": 50,
+  "eval_every": 500,
+  "eval_batches": 63,
+  "save_every": 500,
+  "keep_last": 3,
+  "model": {
+    "d": 256,
+    "layers": 6,
+    "heads": 4,
+    "ctx": 1024,
+    "dropout": 0.1
+  }
+}

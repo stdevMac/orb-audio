@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .grammar import EVENT_STYLE, MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
+from .grammar import EVENT_STYLE, LEGACY_MAX_EVENTS as MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
+from .spacewords import _FAR, _NEAR, _VERY_FAR, apply_space, read_space
 
 # -- the lexicon ---------------------------------------------------------------
 # role -> phrases for one occurrence. "|" separates a plural form used for counts
@@ -401,8 +402,47 @@ LENGTH_MODS = {"quick": (["quick", "short", "brief", "fast", "snappy", "tiny"], 
                "long": (["long", "slow", "lingering", "extended", "drawn-out", "sustained"], 1.6)}
 PAN_MODS = {"left": (["on the left", "from the left", "left side", "panned left"], -0.75),
             "right": (["on the right", "from the right", "right side", "panned right"], 0.75)}
-NUMBER_WORDS = {2: ["two", "2", "a couple of", "double"], 3: ["three", "3", "a few"], 4: ["four", "4", "several"],
-                5: ["five", "5", "lots of"]}
+NUMBER_WORDS = {2: ["two", "2", "a couple of", "double", "a pair of", "a couple"], 3: ["three", "3", "a few", "several"],
+                4: ["four", "4", "several"], 5: ["five", "5", "lots of", "several"]}
+NUM_NAMES = {2: "two", 3: "three", 4: "four", 5: "five"}
+# A bell or a clock "strikes four": the count said after the verb.
+STRIKES = {"church_bell": ["the church bell strikes {n}", "the bell tower strikes {n}", "a church bell strikes {n}",
+                           "the old clock tower strikes {n}", "{n} strokes of the church bell", "the church bell tolls {n} times"],
+           "bell": ["the bell strikes {n}", "a bell rings {n} times", "{n} strokes of a bell", "the bell chimes {n} times"]}
+# Words that ask for nothing: a clause that must not add an event, a bed or a mood.
+ROLELESS = ["nothing else", "no music please", "make it sound real", "for the opening titles", "use your best judgement",
+            "something like that", "thanks", "please", "if possible", "you know the kind", "like in the movies",
+            "for a school project", "it is for a podcast", "keep the mix balanced", "for my portfolio",
+            "one take is fine", "mono is fine", "for a client demo", "as a placeholder", "nothing fancy",
+            "it plays when the level loads", "for the end of the video", "exactly as described"]
+# A longer request framed as a scene: "{b}" is what is heard.
+FRAMES = ["for my game intro: {b}", "scene for a trailer: {b}", "{b}. it is for a youtube video",
+          "i am making a film and need {b}", "level ambience: {b}", "cutscene: {b}",
+          "set the scene: {b}", "background for a story: {b}", "{b}, all in one cue", "picture this: {b}"]
+# Places the rule reader (`orb.spacewords`) turns into a space, per space.
+SPACE_PLACES: dict[str, list[str]] = {
+    "cathedral": ["in a cathedral", "inside a stone church", "in an old chapel", "in a huge cathedral"],
+    "hall": ["in a big hall", "in an empty warehouse", "in a school gym", "in a concert hall", "in a hotel lobby"],
+    "corridor": ["down the hall", "in a long corridor", "along the corridor", "in a narrow hallway"],
+    "stairwell": ["in a stairwell", "on the stairs", "in a concrete staircase"],
+    "bathroom": ["in a tiled bathroom", "in the shower", "in a small bathroom"],
+    "kitchen": ["in the kitchen", "in a small kitchen"],
+    "closet": ["in a closet", "inside a wardrobe", "in a phone booth"],
+    "tunnel": ["in a tunnel", "in a concrete underpass", "in the sewer", "in a railway tunnel"],
+    "cave": ["in a cave", "in a deep cavern", "inside a dark cave"],
+    "car": ["inside a parked car", "in my car", "from inside the car"],
+    "living_room": ["in the living room", "in my bedroom", "in a small office", "in a quiet house"],
+    "next_room": ["in the next room", "next door", "through the wall", "from upstairs", "behind a closed door"],
+    "street": ["in a narrow alley", "on the street", "in a courtyard", "on a busy street"],
+    "forest": ["in the woods", "in a pine forest", "in a dense forest"],
+    "field": ["in an open field", "outside", "in the backyard", "in a big meadow"],
+}
+# Distance words said after one sound ("a knock far away").
+DIST_WORDS = ["far away", "in the distance", "very far away", "far off", "nearby", "up close", "right next to me",
+              "10 metres away", "3 m away", "20 meters away", "from afar", "across the room"]
+OUTDOOR_BEDS = {"wind", "rain", "ocean", "stream", "forest", "night", "traffic", "city_hum"}
+INDOOR_SPACES = {"cathedral", "hall", "corridor", "stairwell", "bathroom", "kitchen", "closet", "tunnel", "cave", "car",
+                 "living_room", "next_room"}
 TIMES_WORDS = {2: ["twice", "two times", "x2", "2 times"], 3: ["three times", "x3", "3 times", "thrice"],
                4: ["four times", "x4", "4 times"], 5: ["five times", "x5", "5 times"]}
 
@@ -706,6 +746,8 @@ class Item:
     level: str | None = None  # soft / distant / loud / close
     length: str | None = None  # quick / long
     side: str | None = None  # left / right
+    said: str | None = None  # the level word that was said (set by `_phrase`)
+    dist_word: str | None = None  # "far away", "10 metres away" ... (said after the sound)
 
 
 @dataclass
@@ -887,6 +929,7 @@ def sample_intent(rng: np.random.Generator) -> Intent:
             intent.mood = m
             intent.words["mood"] = m
         _maybe_duration(rng, intent)
+        _maybe_space(rng, intent, say_distance=False)
         return intent
     # Pick a place first (or none), then sounds that fit it, with some strays.
     place_mode = rng.random()
@@ -898,6 +941,11 @@ def sample_intent(rng: np.random.Generator) -> Intent:
     n_items = int(rng.choice([1, 1, 1, 2, 2, 2, 3, 3, 4]))
     if r < 0.17:
         n_items = 0  # just a bed: "rain on a window", "forest ambience"
+        if tex == NO_BED:
+            tex = str(rng.choice(TEXTURES_ALL))
+    big = r < 0.27 and n_items > 0  # a longer request: three to five sounds over a named bed, framed as a scene
+    if big:
+        n_items = int(rng.choice([3, 3, 4, 4, 5]))
         if tex == NO_BED:
             tex = str(rng.choice(TEXTURES_ALL))
     roles: list[str] = []
@@ -922,8 +970,8 @@ def sample_intent(rng: np.random.Generator) -> Intent:
         items.append(it)
     # Keep within MAX_EVENTS.
     while sum(it.count for it in items) > MAX_EVENTS:
-        big = max(items, key=lambda x: x.count)
-        big.count -= 1
+        most = max(items, key=lambda x: x.count)
+        most.count -= 1
     # Steps: all at once, all in sequence, or a mix.
     steps: list[list[Item]] = []
     seq = rng.random()
@@ -934,7 +982,7 @@ def sample_intent(rng: np.random.Generator) -> Intent:
     else:
         cut = int(rng.integers(1, len(items)))
         steps = [items[:cut], items[cut:]]
-    texture_said = tex != NO_BED and rng.random() < 0.75
+    texture_said = tex != NO_BED and (big or rng.random() < 0.75)
     if not texture_said:
         tex = _implied_texture(items)
     if not items and tex == NO_BED:
@@ -946,8 +994,34 @@ def sample_intent(rng: np.random.Generator) -> Intent:
     intent = Intent(steps, tex, mood)
     intent.words["texture_said"] = texture_said
     intent.words["mood_said"] = mood_said
+    if big:
+        intent.words["frame"] = str(rng.choice(FRAMES))
     _maybe_duration(rng, intent)
+    _maybe_space(rng, intent)
+    if rng.random() < 0.15:
+        intent.words["roleless"] = str(rng.choice(ROLELESS))
     return intent
+
+
+SPACE_P = 0.2  # share of prompts that name a place the rules read as a space
+
+
+def _maybe_space(rng, intent: Intent, say_distance: bool = True) -> None:
+    """Sometimes say where it is ("in a cathedral") and how far one sound is."""
+    if rng.random() >= SPACE_P:
+        return
+    space = str(rng.choice(list(SPACE_PLACES)))
+    intent.words["space_phrase"] = str(rng.choice(SPACE_PLACES[space]))
+    if space in INDOOR_SPACES and intent.words.get("texture_said") and intent.texture in OUTDOOR_BEDS:
+        intent.words["texture_said"] = False  # not "at the beach in a closet"
+        items = [it for step in intent.steps for it in step]
+        intent.texture = _implied_texture(items) if items else "room_cold"
+    items = [it for step in intent.steps for it in step]
+    if say_distance and items and rng.random() < 0.5:
+        it = items[int(rng.integers(len(items)))]
+        it.dist_word = str(rng.choice(DIST_WORDS))
+        if it.level in ("distant", "close"):
+            it.level = None
 
 
 def _maybe_duration(rng, intent: Intent) -> None:
@@ -980,7 +1054,12 @@ def _phrase(rng, it: Item) -> str:
         sing = sing if count > 1 or "a " in sing or sing in ("chirps",) else str(rng.choice(["a bird chirping", "a little bird", "a single bird", "one bird singing"]))
         count = 1
     text = sing
-    if count > 1:
+    if count > 1 and it.role in STRIKES and rng.random() < 0.4:
+        n = NUM_NAMES[count] if rng.random() < 0.7 else str(count)
+        text = str(rng.choice(STRIKES[it.role])).format(n=n)
+    elif count > 1 and rng.random() < 0.12:
+        text = f"{sing} {count} times"  # "knock 3 times", digits and all
+    elif count > 1:
         if plural and rng.random() < 0.7:
             text = f"{rng.choice(NUMBER_WORDS[count])} {plural}"
         else:
@@ -989,12 +1068,15 @@ def _phrase(rng, it: Item) -> str:
         text = ("an " if text[0] in "aeiou" else "a ") + text
     if it.level:
         w = str(rng.choice(MODS[it.level][0]))
+        it.said = w
         text = _modify(rng, text, w)
     if it.length:
         w = str(rng.choice(LENGTH_MODS[it.length][0]))
         text = _modify(rng, text, w)
     if it.side:
         text = f"{text} {rng.choice(PAN_MODS[it.side][0])}"
+    if it.dist_word:
+        text = f"{text} {it.dist_word}"
     return text
 
 
@@ -1051,16 +1133,25 @@ def say(rng: np.random.Generator, intent: Intent) -> str:
                 body = f"{sounds}. {place}"
         if intent.words.get("mood_said"):
             body = _with_mood(rng, body, intent.mood)
+    space_phrase = intent.words.get("space_phrase")
+    if space_phrase:
+        body = f"{body} {space_phrase}" if rng.random() < 0.7 else f"{space_phrase}, {body}"
+    if intent.words.get("frame"):
+        body = intent.words["frame"].format(b=body)
     if intent.duration is not None:
         body = _with_duration(rng, body, intent.duration)
     if rng.random() < 0.15:
         x = str(rng.choice(UNSUPPORTED))
-        frame = str(rng.choice(UNSUPPORTED_FRAMES))
+        # With a place, "a dog in the distance" would put every sound far away.
+        frame = str(rng.choice(UNSUPPORTED_FRAMES[:-1] if space_phrase else UNSUPPORTED_FRAMES))
         if frame.startswith(("no ", "without ", "(no ", "but no ", "minus ")):
             x = x.split(" ", 1)[1] if x.startswith(("a ", "an ")) else x
         frame = frame.format(x=x)
         body = f"{body}, {frame}" if rng.random() < 0.7 else f"{frame}, {body}"
-    text = str(rng.choice(FILLERS)) + body + str(rng.choice(SUFFIXES))
+    if intent.words.get("roleless"):
+        body = f"{body}, {intent.words['roleless']}" if rng.random() < 0.6 else f"{body}. {intent.words['roleless']}"
+    filler = str(rng.choice(FILLERS))
+    text = ("" if intent.words.get("frame") else filler) + body + str(rng.choice(SUFFIXES))
     text = _typos(rng, text)
     c = rng.random()
     if c < 0.08:
@@ -1127,6 +1218,22 @@ def _typos(rng, text: str) -> str:
     return " ".join(words)
 
 
+def label(text: str, intent: Intent) -> Spec:
+    """The Spec for a prompt: `compose`, with the place and distances read by the
+    same rules the prompt path uses (`orb.spacewords`), so the planner's space
+    and distance tokens agree with them. With a place the rules take the distance
+    words out of the planner's text, so a "distant" sound keeps its gain and gets
+    a distance instead."""
+    _, hint = read_space(text)
+    if not hint:
+        return compose(intent)
+    steps = [[Item(it.role, it.count, None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
+                   else it.level, it.length, it.side) for it in step] for step in intent.steps]
+    plain = Intent(steps, intent.texture, intent.mood, intent.duration, intent.words)
+    return apply_space(compose(plain), hint)
+
+
 def sample_pair(rng: np.random.Generator) -> tuple[str, Spec]:
     intent = sample_intent(rng)
-    return say(rng, intent), compose(intent)
+    text = say(rng, intent)
+    return text, label(text, intent)
