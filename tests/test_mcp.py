@@ -72,7 +72,7 @@ def test_spec_schema_enums_match_grammar():
 def test_describe_grammar_is_self_consistent():
     g = tools.dispatch("orb_describe_grammar")
     assert set(g["roles"]) == set(tools.EVENT_ROLES)
-    assert g["limits"]["max_events"] == 8
+    assert g["limits"]["max_events"] == 16
     assert g["spec_schema"] == tools.SPEC_SCHEMA
     assert tools.validate_spec(g["example_spec"])["valid"]
     assert g["example_caption"].startswith("6.00-second bright cue, sci fi bed")
@@ -119,7 +119,7 @@ def test_validate_trims_default_dur_but_rejects_explicit_overrun():
         ({"events": [{"role": "click", "t": 0.1, "seed": True}]}, "events[0].seed"),
         ({"events": [{"role": "click", "t": 0.1, "gain_db": 6}]}, "events[0].gain_db"),
         ({"events": [{"role": "click", "t": 0.1, "volume": 1}]}, "events[0].volume"),
-        ({"events": [{"role": "click", "t": 0.1 * i} for i in range(9)]}, "events"),
+        ({"events": [{"role": "click", "t": 0.1 * i} for i in range(17)]}, "events"),
     ],
 )
 def test_validate_reports_error_paths(patch, path):

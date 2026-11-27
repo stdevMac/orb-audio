@@ -32,8 +32,10 @@ import numpy as np
 from .eval.audit import audit_waveform, passes
 from .grammar import NO_BED, NO_SPACE, Spec, SpecEvent, parse_caption, score_from_spec
 from .render.mix import render as _render_score
+from .semantics import SEMANTIC_FIELDS
 from .spacewords import SpaceHint, apply_space, carry, read_space, strip_caption
-from .unknowns import UnsupportedPrompt, find_unknowns
+from .render.resolve import resolve_spec_report
+from .unknowns import Unknown, UnsupportedPrompt, find_unknowns, merge_unknowns  # noqa: F401 (Unknown: re-export)
 
 SAMPLE_RATE = 48000
 # ``None`` means "find the weights": see :func:`resolve_planner_path`.
@@ -65,6 +67,7 @@ def spec_to_dict(spec: Spec) -> dict[str, Any]:
                 "seed": int(e.seed),
                 **({"params": dict(e.params)} if e.params else {}),
                 **({"distance": float(e.distance)} if e.distance is not None else {}),
+                **{k: v for k, v in e.semantics().items() if v is not None},
             }
             for e in spec.events
         ],
@@ -73,6 +76,20 @@ def spec_to_dict(spec: Spec) -> dict[str, Any]:
         out["bed_db"] = float(spec.bed_db)
     if spec.space != NO_SPACE:
         out["space"] = spec.space
+    if spec.bed_level is not None:
+        out["bed_level"] = spec.bed_level
+    return out
+
+
+def _semantic_kwargs(e: dict[str, Any]) -> dict[str, str]:
+    """An event dict's v11 semantic fields (`orb.semantics.SEMANTIC_FIELDS`), when set."""
+    out = {}
+    for k in SEMANTIC_FIELDS:
+        v = e.get(k)
+        if v is not None:
+            if not isinstance(v, str):
+                raise ValueError(f"{k} must be a string")
+            out[k] = v
     return out
 
 
@@ -98,9 +115,13 @@ def dict_to_spec(data: dict[str, Any]) -> Spec:
             seed=int(e.get("seed", 0)),
             params=e.get("params"),
             distance=e.get("distance"),
+            **_semantic_kwargs(e),
         )
         for e in data.get("events", [])
     ]
+    bed_level = data.get("bed_level")
+    if bed_level is not None and not isinstance(bed_level, str):
+        raise ValueError("bed_level must be a string")
     return Spec(
         duration=float(data["duration"]),
         texture=str(data["texture"]),
@@ -108,6 +129,7 @@ def dict_to_spec(data: dict[str, Any]) -> Spec:
         events=events,
         bed_db=None if bed_db is None else float(bed_db),
         space=str(data.get("space", NO_SPACE)),
+        bed_level=bed_level,
     )
 
 
@@ -247,7 +269,10 @@ def load_planner(path: str | Path | None = DEFAULT_PLANNER, device: str = "cpu")
     import torch
 
     from .model.planner import Planner
-    from .model.spec_tokenizer import SpecTokenizer
+    import sys
+
+    from .model.spec_tokenizer import FROZEN_LAYOUTS, SpecTokenizer, token_names
+    from .model.vocab_remap import adapt_state_dict, remap_line
 
     path = resolve_planner_path(path)
     tokenizer = SpecTokenizer()
@@ -255,14 +280,27 @@ def load_planner(path: str | Path | None = DEFAULT_PLANNER, device: str = "cpu")
         from safetensors.torch import load_file
 
         cfg = json.loads((path.parent / "config.json").read_text())
-        model = Planner(cfg.get("vocab_size", tokenizer.vocab_size), **cfg["model"])
-        model.load_state_dict(load_file(str(path), device="cpu"))
+        state, names, model_cfg = load_file(str(path), device="cpu"), cfg.get("token_names"), cfg["model"]
     else:
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
-        # The checkpoint's own vocabulary: older planners (v0.3: 394 tokens)
-        # load next to a newer tokenizer and simply never emit the new ids.
-        model = Planner(int(ckpt["model"]["tok_emb.weight"].shape[0]), **ckpt["config"]["model"])
-        model.load_state_dict(ckpt["model"])
+        state, names, model_cfg = ckpt["model"], ckpt.get("token_names"), ckpt["config"]["model"]
+    rows = int(state["tok_emb.weight"].shape[0])
+    source_names = None
+    if names is not None or rows in FROZEN_LAYOUTS:
+        # Token ids move when the vocabulary grows (v11 appended roles before
+        # the beds); names do not. Carry an older planner's rows to the
+        # current layout by name, in memory. `plan` then offers it only the
+        # tokens it was trained on (`SpecGrammar.for_names`).
+        state, source_names = adapt_state_dict(state, names)
+        new_rows = int(state["tok_emb.weight"].shape[0])
+        if new_rows != rows or source_names != token_names():
+            print(remap_line(rows, new_rows, path), file=sys.stderr)
+        rows = new_rows
+    # Otherwise (an unnamed, unknown layout) the checkpoint keeps its own size,
+    # as before.
+    model = Planner(rows, **model_cfg)
+    model.load_state_dict(state)
+    model.orb_source_names = source_names
     model.to(device).eval()
     return tokenizer, model
 
@@ -297,19 +335,29 @@ def load_detail(path: str | Path | None = DEFAULT_DETAIL, device: str = "cpu"):
 
 
 def plan(caption: str, tokenizer, planner, device: str = "cpu") -> Spec:
-    """Caption -> Spec with constrained decoding, so the result is always valid."""
+    """Caption -> Spec with constrained decoding, so the result is always valid.
+
+    Raises ValueError on a prompt over `spec_tokenizer.MAX_CAPTION_BYTES`
+    (prompt + the longest Spec must fit the planner's context).
+    """
     import torch
 
-    from .model.spec_tokenizer import NOBED, SpecGrammar
+    from .model.spec_tokenizer import SpecGrammar, check_caption
 
+    check_caption(caption)
     prompt = tokenizer.prompt(caption)
+    # A planner loaded by `load_planner` knows which token names it was
+    # trained on; only those are offered.
+    names = getattr(planner, "orb_source_names", None)
+    grammar = (SpecGrammar.for_names(names) if names is not None
+               else SpecGrammar.for_vocab(planner.tok_emb.num_embeddings))
     out = planner.generate(
         torch.tensor([prompt], device=device),
         max_new_tokens=1024,
         temperature=1e-6,
         top_p=1.0,
         eos_id=tokenizer.eos_id,
-        grammar=SpecGrammar(no_bed=planner.tok_emb.num_embeddings > NOBED),
+        grammar=grammar,
     )
     return tokenizer.decode_spec(out[0, len(prompt) :].tolist())
 
@@ -414,7 +462,12 @@ def generate(
     ``master`` is a delivery preset (:func:`master_audio`); with one,
     ``out["master"]`` is the mastering report and the audit is of the mastered
     audio. It is applied to the whole cue, the tail of a space included.
+
+    A prompt over `spec_tokenizer.MAX_CAPTION_BYTES` raises ValueError.
     """
+    from .model.spec_tokenizer import check_caption
+
+    check_caption(caption)
     try:
         direct = parse_caption(caption)
     except ValueError:  # grammar-shaped but not a valid Spec: let the planner read it
@@ -452,6 +505,12 @@ def generate(
         audio, report = master_audio(audio, master)
     audit = audit_waveform(audio, SAMPLE_RATE)
     audit["passes"] = passes(audit)
+    # v11 words: what rendered each one (engine, legacy stand-in, silence).
+    # An `unknown` event the planner wrote is reported like a rule-found one,
+    # once: a kind the text check already found (or an earlier event of the
+    # same kind) is not reported again.
+    resolved = resolve_spec_report(spec)
+    unknown = merge_unknowns(unknown, resolved)
     out = {
         "audio": audio,
         "sample_rate": SAMPLE_RATE,
@@ -461,6 +520,7 @@ def generate(
         "caption": caption,
         "unknown": [u.to_dict() for u in unknown],
         "space": hint.to_dict() if hint else None,
+        "resolved": resolved,
     }
     if report is not None:
         out["master"] = report

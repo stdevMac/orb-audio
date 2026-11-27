@@ -92,12 +92,18 @@ def test_water_drop_glides_up():
 
 def test_spec_tokenizer_round_trips_new_roles():
     pytest.importorskip("torch")
-    from orb.model.spec_tokenizer import VOCAB_SIZE, SpecTokenizer
+    from orb.model.spec_tokenizer import FAMVAL, MARK, VOCAB_SIZE, V10_END, SpecTokenizer
 
     tok = SpecTokenizer()
     from orb.score import TEXTURES
 
-    assert tok.vocab_size == VOCAB_SIZE == 342 + len(EVENT_ROLES) + len(TEXTURES) - 8 + 1  # +1: NOBED
+    from orb.grammar import DIST_BUCKETS, SPACES
+
+    # +1: NOBED; then the space and distance markers, one token per space and per distance bucket
+    assert V10_END == 342 + len(EVENT_ROLES) + len(TEXTURES) - 8 + 1 + 2 + len(SPACES) + len(DIST_BUCKETS)
+    # v11: the field markers, then the family values, follow the v10 block
+    assert min(MARK.values()) == V10_END and min(FAMVAL.values()) == V10_END + len(MARK)
+    assert tok.vocab_size == VOCAB_SIZE == 675
     rng = np.random.default_rng(4)
     seen = set()
     for _ in range(400):
@@ -143,7 +149,9 @@ def test_scenes_sample_and_caption_round_trip(kind):
 def test_sample_spec_mixes_scenes_and_new_roles():
     rng = np.random.default_rng(0)
     roles = [e.role for _ in range(2000) for e in sample_spec(rng).events]
-    for r in EVENT_ROLES:
+    from orb.score import LEGACY_EVENT_ROLES  # the seeded sampler keeps its v10 draws
+
+    for r in LEGACY_EVENT_ROLES:
         assert r in roles
 
 

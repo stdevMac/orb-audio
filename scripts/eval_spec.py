@@ -21,11 +21,10 @@ import torch.nn.functional as F
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from orb.data.spec_dataset import SpecDataset  # noqa: E402
-from orb.grammar import spec_from_score  # noqa: E402
+from orb.data.spec_dataset import SpecDataset, spec_from_row  # noqa: E402
 from orb.model.planner import Planner  # noqa: E402
-from orb.model.spec_tokenizer import NOBED, SpecGrammar, SpecTokenizer  # noqa: E402
-from orb.score import Score  # noqa: E402
+from orb.model.spec_tokenizer import SpecGrammar, SpecTokenizer, quantize_distance, token_names  # noqa: E402
+from orb.model.vocab_remap import adapt_state_dict, remap_line  # noqa: E402
 from orb.train.common import get_device  # noqa: E402
 
 
@@ -72,10 +71,18 @@ def main() -> None:
     tok = SpecTokenizer()
     dataset = SpecDataset(ROOT / args.data, tok, max_len=args.max_len)
     ckpt = torch.load(ROOT / args.checkpoint, map_location="cpu", weights_only=False)
-    vocab = int(ckpt["model"]["tok_emb.weight"].shape[0])
+    # An older planner's rows are carried to the current layout by name, in
+    # memory (as `orb.api.load_planner`), and decoded with only the tokens it
+    # was trained on.
+    src_rows = int(ckpt["model"]["tok_emb.weight"].shape[0])
+    state, source_names = adapt_state_dict(ckpt["model"], ckpt.get("token_names"))
+    vocab = int(state["tok_emb.weight"].shape[0])
+    if vocab != src_rows or source_names != token_names():
+        print(remap_line(src_rows, vocab, args.checkpoint))
     model = Planner(vocab, **ckpt["config"]["model"]).to(device)
-    model.load_state_dict(ckpt["model"])
+    model.load_state_dict(state)
     model.eval()
+    grammar_names = source_names
 
     ce = teacher_forced_ce(model, dataset, device, args.max_batches)
     print(f"checkpoint   {args.checkpoint}")
@@ -97,14 +104,19 @@ def main() -> None:
         "gains": 0,
         "pans": 0,
         "seeds": 0,
+        "space": 0,
+        "distances": 0,
     }
+    per_event = ("times", "durs", "gains", "pans", "seeds", "distances")
     t_err = 0.0
     dur_err = 0.0
+    events = 0
     for i in range(n):
         row = dataset.rows[i]
-        true = spec_from_score(Score.from_dict(row["score"]))
+        true = spec_from_row(row)
+        events += len(true.events)
         prompt = tok.prompt(row["caption"])
-        grammar = SpecGrammar(no_bed=vocab > NOBED)
+        grammar = SpecGrammar.for_names(grammar_names)
         out = model.generate(
             torch.tensor([prompt], device=device),
             max_new_tokens=args.max_len,
@@ -131,6 +143,10 @@ def main() -> None:
             ok = False
         if pred.mood == true.mood:
             fields["mood"] += 1
+        else:
+            ok = False
+        if pred.space == true.space:
+            fields["space"] += 1
         else:
             ok = False
         if len(pred.events) == len(true.events):
@@ -160,12 +176,16 @@ def main() -> None:
                     fields["pans"] += 1
                 if a.seed == b.seed:
                     fields["seeds"] += 1
+                same_dist = a.distance == quantize_distance(b.distance)
+                if same_dist:
+                    fields["distances"] += 1
                 if not (
                     abs(a.t - b.t) < 0.005
                     and abs(a.dur - b.dur) < 0.005
                     and abs(a.gain_db - b.gain_db) < 0.01
                     and abs(a.pan - b.pan) < 0.01
                     and a.seed == b.seed
+                    and same_dist
                 ):
                     ok = False
         if ok:
@@ -175,9 +195,8 @@ def main() -> None:
     print(f"exact        {exact}/{n}  ({100.0 * exact / max(n, 1):.1f}%)")
     print(f"decode fail  {decode_fail}")
     for k, v in fields.items():
-        denom = n if k not in ("times", "durs", "gains", "pans", "seeds") else max(1, sum(len(dataset.rows[j]["score"]["events"]) for j in range(n)))
+        denom = events if k in per_event else n
         print(f"  {k:10s} {v:5d}  ({100.0 * v / max(denom, 1):.1f}%)")
-    events = sum(len(dataset.rows[j]["score"]["events"]) for j in range(n))
     print(f"mean |t| err {1000.0 * t_err / max(events, 1):.2f} ms")
     print(f"mean |dur| err {1000.0 * dur_err / max(events, 1):.2f} ms")
 

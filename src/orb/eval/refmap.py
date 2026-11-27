@@ -665,6 +665,33 @@ NO_REFERENT: dict[str, str] = {
     "heartbeat": "body sound with no open recordings in FSD50K (7 clips) or ESC-50",
 }
 
+
+def _not_measured() -> dict[str, str]:
+    from ..semantics import ACT_ROLE, NEW_ROLES, UNKNOWN_ROLE
+
+    out = {
+        ACT_ROLE: "not applicable: an address, measured per engine family, not as a role",
+        UNKNOWN_ROLE: "not applicable: a sound ORB does not make, rendered as silence",
+    }
+    out.update({r: "not measured: no reference class yet" for r in NEW_ROLES})
+    return out
+
+
+# Roles listed here have no ROLE_REFS entry on purpose: the v11 roles, which no
+# reference class has been chosen for yet (the roles agent fills real mappings
+# later). Every role in EVENT_ROLES is in exactly one of ROLE_REFS / this table.
+ROLES_NOT_MEASURED: dict[str, str] = _not_measured()
+
+
+def _textures_not_measured() -> dict[str, str]:
+    from ..semantics import NEW_TEXTURES
+
+    return {t: "not measured: no reference class yet" for t in NEW_TEXTURES}
+
+
+# The same for the v11 beds: every texture is in TEXTURE_REFS or here.
+TEXTURES_NOT_MEASURED: dict[str, str] = _textures_not_measured()
+
 TEXTURE_REFS: dict[str, list[tuple[str, str]]] = {
     "room_cold": [],
     "wind": [("wind", E)],
@@ -821,9 +848,15 @@ def resolve(counts: dict[str, int], min_clips: int = MIN_CLIPS) -> dict:
 
     out: dict = {"min_clips": min_clips, "roles": {}, "textures": {}, "families": {}}
     for r in EVENT_ROLES:
+        if r in ROLES_NOT_MEASURED:
+            continue  # listed under "not_measured" below, never counted as a role
         out["roles"][r] = pick(ROLE_REFS[r], NO_REFERENT.get(r, ""))
+    out["not_measured"] = dict(ROLES_NOT_MEASURED)
     for t in TEXTURES:
+        if t in TEXTURES_NOT_MEASURED:
+            continue  # listed under "textures_not_measured"
         out["textures"][t] = pick(TEXTURE_REFS[t], NO_REFERENT_TEXTURE.get(t, ""))
+    out["textures_not_measured"] = dict(TEXTURES_NOT_MEASURED)
     for f, ref in FAMILY_REFS.items():
         out["families"][f] = pick([(ref, "exact")], "")
     out["counts"] = {k: int(counts.get(k, 0)) for k in REF_CLASSES}
@@ -840,6 +873,8 @@ def load_resolved() -> dict:
 
 def ref_of(name: str) -> tuple[str | None, str]:
     """(reference class, match) for a role, a texture, a family or a bare class name."""
+    if name in ROLES_NOT_MEASURED or name in TEXTURES_NOT_MEASURED:
+        return None, "none"
     res = load_resolved()
     for group in ("roles", "textures", "families"):
         if name in res[group]:

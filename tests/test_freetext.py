@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +30,8 @@ from orb.score import EVENT_ROLES  # noqa: E402
 from orb.tools import validate_spec  # noqa: E402
 
 DATA = ROOT / "data"
+# The generator's own cap (the one `freetext.compose` raises at); the Spec's is `orb.grammar.MAX_EVENTS`.
+GEN_MAX = freetext.MAX_EVENTS
 SEED = 20261124
 N_ROWS = 500
 
@@ -81,7 +84,7 @@ def test_generator_writes_valid_specs(rows):
         out = validate_spec(row["spec"])
         assert out["valid"], (row["caption"], out["errors"])
         spec = dict_to_spec(row["spec"])
-        assert len(spec.events) <= MAX_EVENTS
+        assert len(spec.events) <= GEN_MAX
         assert spec.texture in BEDS and spec.mood in MOODS
         for ev in spec.events:
             assert ev.role in EVENT_ROLES, (row["caption"], ev.role)
@@ -126,7 +129,7 @@ def test_scene_phrase_roles_are_real():
         assert texture in BEDS and mood in MOODS, name
         for role, count, _mod in events:
             assert role in EVENT_ROLES, (name, role)
-            assert 1 <= count <= MAX_EVENTS, (name, role)
+            assert 1 <= count <= GEN_MAX, (name, role)
 
 
 # ---------------------------------------------------------------- training never sees an evaluation prompt
@@ -240,7 +243,10 @@ def test_blind_v2_shape():
 
 def test_blind_v2_asks_for_every_role_it_can():
     asked = {r for row in load(BLIND_V2) for r in row["roles"]}
-    assert set(EVENT_ROLES) - asked == NOT_ASKED
+    # The v11 roles came after the blind set was written; it is not re-asked for them.
+    from orb.semantics import V11_ROLES
+
+    assert set(EVENT_ROLES) - asked - set(V11_ROLES) == NOT_ASKED
 
 
 def test_blind_v2_is_not_template_text(rows):
@@ -306,3 +312,164 @@ def test_detail_has_counts_and_intervals():
     assert d["pass"]["k"] == 1 and d["pass"]["n"] == 2
     assert d["present"]["k"] == 1 and d["counts"] == {"k": 1, "n": 1, "rate": 1.0, "ci95": d["counts"]["ci95"]}
     assert "mood" not in d
+
+
+# ---------------------------------------------------------------- v10 additions (P14)
+
+
+def test_space_places_read_back_as_their_space():
+    from orb.spacewords import read_space
+
+    for space, phrases in freetext.SPACE_PLACES.items():
+        for p in phrases:
+            for text in (f"a knock {p}", f"{p}, a door slam then footsteps"):
+                assert read_space(text)[1].space == space, (text, read_space(text)[1].space)
+
+
+def test_space_labels_agree_with_the_rules():
+    from orb.grammar import SPACES
+    from orb.spacewords import read_space
+
+    seen, dists = set(), 0
+    for row in gen_freetext.generate(3000, 7):
+        _, hint = read_space(row["caption"])
+        spec = dict_to_spec(row["spec"])
+        assert spec.space == hint.space, row["caption"]
+        if not hint:
+            assert all(e.distance is None for e in spec.events), row["caption"]
+        seen.add(spec.space)
+        dists += any(e.distance is not None for e in spec.events)
+    assert set(SPACES) <= seen
+    assert dists > 60, dists
+
+
+def test_a_distant_sound_in_a_place_keeps_its_gain_and_gets_a_distance():
+    from orb.spacewords import FAR, metres
+
+    intent = freetext.Intent([[freetext.Item("knock", level="distant", said="far away")]], "room_cold", "neutral")
+    spec = freetext.label("a knock far away in a cathedral", intent)
+    assert spec.space == "cathedral"
+    (ev,) = spec.events
+    assert ev.gain_db == freetext.compose(freetext.Intent([[freetext.Item("knock")]], "room_cold", "neutral")).events[0].gain_db
+    assert ev.distance == metres("cathedral", FAR)
+    # Without a place the rules leave it to the planner: -10 dB, as before.
+    assert freetext.label("a knock far away", intent) == freetext.compose(intent)
+
+
+def test_strikes_and_n_times_say_the_count():
+    rng = np.random.default_rng(0)
+    said = set()
+    for _ in range(400):
+        it = freetext.Item("church_bell", count=4)
+        text = freetext._phrase(rng, it)
+        said.add("strikes four" in text or "strikes 4" in text or "4 times" in text or "four" in text or "4" in text or "several" in text)
+        if "strikes" in text:
+            assert text.endswith(("four", "4")), text
+    assert said == {True}
+    texts = [freetext._phrase(rng, freetext.Item("knock", count=3)) for _ in range(300)]
+    assert any(t.endswith("3 times") for t in texts)
+    assert any(t.startswith("a few ") for t in texts) and not any(t.startswith("several ") for t in texts)
+    four = [freetext._phrase(rng, freetext.Item("knock", count=4)) for _ in range(300)]
+    assert any(t.startswith("several ") for t in four)
+    two = [freetext._phrase(rng, freetext.Item("knock", count=2)) for _ in range(300)]
+    assert any(t.startswith("a pair of ") for t in two) and any(t.startswith("a couple ") for t in two)
+
+
+def test_roleless_clauses_ask_for_nothing():
+    from orb.spacewords import read_space
+
+    import re
+
+    phrases = {f for ps in freetext.ROLE_PHRASES.values() for p in ps for f in p.split("|") if len(f) > 3}
+    asks = {w for ws in freetext.MOOD_WORDS.values() for w in ws} | {w for ws, _ in freetext.MODS.values() for w in ws}
+    asks |= {w for ws, _ in freetext.LENGTH_MODS.values() for w in ws}
+    for clause in freetext.ROLELESS + [f.replace("{b}", "") for f in freetext.FRAMES]:
+        assert not read_space(clause)[1], clause
+        toks = set(clause.replace(":", " ").replace(".", " ").replace(",", " ").split())
+        assert not toks & asks, (clause, toks & asks)
+        hits = [p for p in phrases if re.search(rf"\b{re.escape(p)}\b", clause)]
+        assert not hits, (clause, hits)
+
+
+def test_long_framed_requests_have_three_to_five_sounds_over_a_bed():
+    rng = np.random.default_rng(3)
+    framed = 0
+    for _ in range(3000):
+        intent = freetext.sample_intent(rng)
+        if "frame" not in intent.words:
+            continue
+        framed += 1
+        roles = [it.role for step in intent.steps for it in step]
+        assert 3 <= len(roles) <= 5 and len(set(roles)) == len(roles)
+        assert intent.texture != NO_BED or "space_phrase" in intent.words  # an indoor place can drop an outdoor bed
+        text = freetext.say(rng, intent)
+        assert text
+    assert 150 < framed < 500, framed
+
+
+# -- compose: timing words, the event cap, the level extremes ---------------------
+
+
+def _times(spec, role):
+    return [e.t for e in spec.events if e.role == role]
+
+
+def test_compose_raises_instead_of_cutting_past_max_events():
+    I, N = freetext.Item, freetext.Intent
+    ok = N([[I("knock", count=GEN_MAX)]], "room_cold", "neutral")
+    assert len(freetext.compose(ok).events) == GEN_MAX
+    over = N([[I("knock", count=GEN_MAX)], [I("door_slam")]], "room_cold", "neutral")
+    assert freetext.n_events(over) == GEN_MAX + 1
+    with pytest.raises(ValueError):
+        freetext.compose(over)
+
+
+def test_compose_without_timing_words_is_unchanged_by_the_new_fields():
+    rng = np.random.default_rng(21)
+    for _ in range(400):
+        intent = freetext.sample_intent(rng)
+        assert freetext.n_events(intent) <= GEN_MAX
+        assert len(freetext.compose(intent).events) == freetext.n_events(intent)
+
+
+def test_compose_start_and_end_move_items_out_of_step_order():
+    I, N = freetext.Item, freetext.Intent
+    spec = freetext.compose(N([[I("knock")], [I("door_slam")], [I("thunder", at="start")]], "rain", "dark"))
+    assert _times(spec, "thunder")[0] < _times(spec, "knock")[0] < _times(spec, "door_slam")[0]
+    spec = freetext.compose(N([[I("bell", at="end")], [I("knock")], [I("door_slam")]], "room_cold", "neutral",
+                              duration=10.0))
+    assert _times(spec, "knock")[0] < _times(spec, "door_slam")[0] < _times(spec, "bell")[0]
+    bell = next(e for e in spec.events if e.role == "bell")
+    assert bell.t + bell.dur == pytest.approx(10.0 - 0.3, abs=0.02)  # it closes the stated length
+
+
+def test_compose_middle_sits_halfway():
+    I, N = freetext.Item, freetext.Intent
+    spec = freetext.compose(N([[I("knock")], [I("glass_break", at="middle")]], "room_cold", "tense", duration=12.0))
+    assert _times(spec, "glass_break") == [pytest.approx(6.0, abs=0.01)]
+
+
+def test_compose_pause_and_right_after_set_the_gap():
+    I, N = freetext.Item, freetext.Intent
+    plain = freetext.compose(N([[I("knock")], [I("door_slam")]], "room_cold", "neutral"))
+    pause = freetext.compose(N([[I("knock")], [I("door_slam", after="pause")]], "room_cold", "neutral"))
+    tight = freetext.compose(N([[I("knock")], [I("door_slam", after="right_after")]], "room_cold", "neutral"))
+    gap = lambda s: _times(s, "door_slam")[0] - _times(s, "knock")[0]  # noqa: E731
+    assert gap(pause) == pytest.approx(gap(plain) + freetext.GAPS["pause"], abs=0.02)
+    assert gap(tight) < gap(plain)
+    with_ = freetext.compose(N([[I("thunder"), I("glass_break", after="with")]], "rain", "tense"))
+    assert _times(with_, "thunder") == _times(with_, "glass_break")
+
+
+def test_label_keeps_timing_words_when_a_place_is_read():
+    I, N = freetext.Item, freetext.Intent
+    intent = N([[I("knock")], [I("thunder", at="start")]], "room_cold", "neutral")
+    spec = freetext.label("thunder at the start, then a knock, in a cathedral", intent)
+    assert spec.space != "none" and _times(spec, "thunder")[0] < _times(spec, "knock")[0]
+
+
+def test_level_extremes_go_past_soft_and_loud():
+    I, N = freetext.Item, freetext.Intent
+    g = {lv: freetext.compose(N([[I("knock", level=lv)]], "room_cold", "neutral")).events[0].gain_db
+         for lv in (None, "very_soft", "soft", "loud", "very_loud")}
+    assert g["very_soft"] < g["soft"] < g[None] and g[None] <= g["loud"] <= g["very_loud"]

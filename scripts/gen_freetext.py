@@ -50,11 +50,11 @@ def load_banned(paths: Iterable[str | Path]) -> set[str]:
 
 
 def spec_dict(spec) -> dict:
-    return {
-        "duration": float(spec.duration), "texture": spec.texture, "mood": spec.mood,
-        "events": [{"role": e.role, "t": float(e.t), "dur": float(e.dur), "gain_db": float(e.gain_db),
-                    "pan": float(e.pan), "seed": int(e.seed)} for e in spec.events],
-    }
+    """Every field a Spec has, through `orb.api.spec_to_dict` (new fields need no change here).
+    For a planner Spec it writes exactly the keys, in the order, this function wrote before."""
+    from orb.api import spec_to_dict
+
+    return spec_to_dict(spec)
 
 
 def generate(n: int, seed: int, banned: set[str] | frozenset[str] = frozenset()) -> Iterator[dict | None]:

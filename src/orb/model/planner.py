@@ -7,6 +7,19 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+class ContextFull(ValueError):
+    """Generation reached the model's context before it finished.
+
+    ``ids`` is the sequence so far (1, ctx). The context is never cropped: a
+    cropped prompt would shift every position the planner was trained on.
+    """
+
+    def __init__(self, ids: torch.Tensor, ctx: int):
+        super().__init__(f"generation reached the context ({ctx} tokens) before EOS; result is incomplete")
+        self.ids = ids
+        self.ctx = ctx
+
+
 class CausalSelfAttention(nn.Module):
     def __init__(self, d: int, heads: int, dropout: float = 0.0):
         super().__init__()
@@ -119,11 +132,20 @@ class Planner(nn.Module):
         top_p: float = 0.95,
         eos_id: int | None = None,
     ) -> torch.Tensor:
-        """Greedy/sampled generation for a single sequence (batch size 1)."""
+        """Greedy/sampled generation for a single sequence (batch size 1).
+
+        Never crops the context: when the sequence fills ``ctx`` before
+        `eos_id` (or `max_new_tokens`) it raises `ContextFull`, which carries
+        the incomplete sequence.
+        """
         if idx.shape[0] != 1:
             raise ValueError("generate() supports batch size 1")
+        if idx.shape[1] > self.ctx:
+            raise ValueError(f"prompt is {idx.shape[1]} tokens, over the context {self.ctx}")
         for _ in range(max_new_tokens):
-            logits, _ = self(idx[:, -self.ctx :])
+            if idx.shape[1] >= self.ctx:
+                raise ContextFull(idx, self.ctx)
+            logits, _ = self(idx)
             logits = logits[:, -1, :] / max(temperature, 1e-6)
             if grammar is not None:
                 allowed = grammar.allowed()

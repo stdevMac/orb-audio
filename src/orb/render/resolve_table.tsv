@@ -1,0 +1,165 @@
+key	candidate	status	stand_in	note
+# The render-time resolver's table (orb.render.resolve). One row per v11 address.
+#   key        act:<action>/<obj>/<material>[/<on>] ("-" = not said), act:<action> (the action's fallback),
+#              role:<v11 role>, bed:<v11 bed>
+#   candidate  engine/preset that should render it (docs/internal/vocab-overlap.tsv)
+#   status     candidate = not used yet; active = used when that engine and preset are registered
+#   stand_in   a legacy role (act, role rows) or legacy bed (bed rows) rendered while no candidate is active
+# Every row starts as "candidate": a row turns active only after its listening check (resolver-table package).
+act:hit			metal_clang	action fallback
+act:tap			mouse_click	action fallback
+act:knock			knock	action fallback
+act:drop			coin_drop	action fallback
+act:bounce			bouncing_ball	action fallback
+act:place			cup_set_down	action fallback
+act:clink			cutlery_clink	action fallback
+act:break			glass_break	action fallback
+act:crack			branch_snap	action fallback
+act:snap			branch_snap	action fallback
+act:crush			paper_tear	action fallback
+act:crumple			paper_rustle	action fallback
+act:tear			paper_tear	action fallback
+act:scrape			chair_scrape	action fallback
+act:scratch			paper_rustle	action fallback
+act:drag			chair_scrape	action fallback
+act:slide			sliding_door	action fallback
+act:rub			paper_rustle	action fallback
+act:squeak			bed_creak	action fallback
+act:creak			wood_creak	action fallback
+act:roll			skateboard_roll	action fallback
+act:spin			coins_jingle	action fallback
+act:wobble			coins_jingle	action fallback
+act:rattle			coins_jingle	action fallback
+act:shake			coins_jingle	action fallback
+act:stir			cutlery_clink	action fallback
+act:open			chest_open	action fallback
+act:close			cabinet_close	action fallback
+act:rustle			paper_rustle	action fallback
+act:lock			click	action fallback: a latch or key click
+act:hit/-/wood			knock	a wooden hit falls back to a knock, not a metal clang
+act:break/bottle/glass	solids/break_bottle	candidate	glass_break
+act:break/cup/ceramic	solids/break_cup	candidate	glass_break
+act:break/cup/glass	solids/break_glass	candidate	glass_break	legacy exact: glass_break
+act:break/pane/glass	solids/break_pane	candidate	glass_break
+act:break/plate/ceramic	solids/break_plate	candidate	glass_break
+act:break/tile/ceramic	solids/break_tile	candidate	glass_break
+act:crack/-/ice	solids/crack_ice	candidate
+act:crack/plank/wood	solids/crack_plank	candidate	branch_snap
+act:crack/-/plastic	solids/crack_plastic	candidate
+act:creak/door/wood	solids/creak_door	candidate	door_open_creak	legacy exact: door_open_creak
+act:creak/-/wood	solids/creak_wood	candidate	wood_creak	legacy exact: wood_creak
+act:crush/bottle/plastic	solids/crush_bottle	candidate	plastic_bag_rustle
+act:crush/box/cardboard	solids/crush_box	candidate
+act:crush/can/metal	solids/crush_can	candidate
+act:drag/box/cardboard	solids/drag_box	candidate
+act:drop/ball/rubber	solids/drop_ball	candidate	bouncing_ball
+act:drop/bottle/glass	solids/drop_bottle	candidate
+act:drop/can/metal	solids/drop_can	candidate
+act:drop/coin/metal	solids/drop_coin	candidate	coin_drop	legacy exact: coin_drop
+act:drop/coin/metal/wood	solids/drop_coin_wood	candidate	coin_drop
+act:drop/cutlery/metal	solids/drop_cutlery	candidate	cutlery_clink
+act:drop/dice/plastic	solids/drop_dice	candidate
+act:drop/keys/metal	solids/drop_keys	candidate	coins_jingle
+act:drop/lid/metal	solids/drop_lid	candidate	metal_clang
+act:drop/marble/glass	solids/drop_marble	candidate
+act:drop/pebble/stone	solids/drop_pebble	candidate	shell_drop
+act:drop/plank/wood	solids/drop_plank	candidate	knock
+act:hit/box/cardboard	solids/hit_cardboard_box	candidate	knock
+act:hit/cup/ceramic	solids/hit_ceramic_cup	candidate	cup_set_down
+act:hit/plate/ceramic	solids/hit_ceramic_plate	candidate	cutlery_clink
+act:hit/tile/ceramic	solids/hit_ceramic_tile	candidate
+act:hit/coin/metal	solids/hit_coin	candidate	coin_drop
+act:hit/bottle/glass	solids/hit_glass_bottle	candidate
+act:hit/cup/glass	solids/hit_glass_cup	candidate	cutlery_clink
+act:hit/pane/glass	solids/hit_glass_pane	candidate	knock
+act:hit/cube/ice	solids/hit_ice_cube	candidate
+act:hit/keys/metal	solids/hit_keys	candidate	coins_jingle
+act:hit/marble/glass	solids/hit_marble	candidate
+act:hit/bar/metal	solids/hit_metal_bar	candidate	metal_clang
+act:hit/can/metal	solids/hit_metal_can	candidate	metal_clang
+act:hit/pan/metal	solids/hit_metal_pan	candidate	metal_clang
+act:hit/sheet/metal	solids/hit_metal_sheet	candidate	metal_clang
+act:hit/-/metal	solids/hit_metal_small	candidate	metal_clang
+act:hit/-/plastic	solids/hit_plastic_hard	candidate	click
+act:hit/box/plastic	solids/hit_plastic_hollow	candidate	knock
+act:hit/ball/rubber	solids/hit_rubber_ball	candidate	bouncing_ball
+act:hit/-/stone	solids/hit_stone	candidate	rock_fall
+act:hit/box/wood	solids/hit_wood_box	candidate	knock
+act:hit/door/wood	solids/hit_wood_door	candidate	door_slam
+act:hit/plank/wood	solids/hit_wood_plank	candidate	knock
+act:hit/table/wood	solids/hit_wood_table	candidate	knock
+act:knock/door/wood	solids/knock_door	candidate	knock	legacy exact: knock
+act:rattle/can/metal	solids/rattle_can	candidate
+act:rattle/coin/metal	solids/rattle_coins	candidate	coins_jingle	legacy exact: coins_jingle
+act:rattle/cutlery/metal	solids/rattle_cutlery	candidate	cutlery_clink
+act:rattle/dice/plastic	solids/rattle_dice	candidate
+act:rattle/keys/metal	solids/rattle_keys	candidate	coins_jingle
+act:rattle/pills/plastic	solids/rattle_pills	candidate
+act:roll/ball/rubber	solids/roll_ball	candidate
+act:roll/bottle/glass	solids/roll_bottle	candidate
+act:roll/can/metal	solids/roll_can	candidate
+act:roll/coin/metal	solids/roll_coin	candidate
+act:roll/marble/glass	solids/roll_marble	candidate
+act:roll/wheel/plastic	solids/roll_wheel	candidate	skateboard_roll	a plastic wheel on a stone floor
+act:scrape/-/glass	solids/scrape_glass	candidate
+act:scrape/-/metal	solids/scrape_metal	candidate
+act:scrape/-/plastic	solids/scrape_plastic	candidate
+act:scrape/-/stone	solids/scrape_stone	candidate
+act:scrape/-/wood	solids/scrape_wood	candidate	chair_scrape
+act:slide/drawer/wood	solids/slide_drawer	candidate	sliding_door
+act:snap/stick/wood	solids/snap_stick	candidate	branch_snap
+act:spin/coin/metal	solids/spin_coin	candidate
+act:spin/lid/metal	solids/spin_lid	candidate
+act:squeak/-/glass	solids/squeak_glass	candidate
+act:squeak/-/plastic	solids/squeak_plastic	candidate
+act:tap/-/glass	solids/tap_glass	candidate	mouse_click
+act:tap/table/wood	solids/tap_table	candidate	knock
+act:crumple/-/paper	granular/paper_crumple	candidate	paper_rustle
+act:tear/-/paper	granular/paper_tear	candidate	paper_tear	legacy role paper_tear says the same sound
+act:rustle/bag/plastic	granular/plastic_bag	candidate	plastic_bag_rustle	legacy exact: plastic_bag_rustle
+act:rustle/-/paper			paper_rustle	legacy exact: paper_rustle
+role:hand_clap				no engine preset yet: renders silence
+role:finger_snap				no engine preset yet: renders silence
+role:kettle_whistle				no engine preset yet: renders silence
+role:electric_buzz				no engine preset yet: renders silence
+role:electric_spark				no engine preset yet: renders silence
+role:bubbles	liquids/bubbles	candidate	boiling_water
+role:drain	liquids/drain	candidate	pouring_water
+role:trickle	liquids/trickle	candidate	tap_running	second candidate: liquids/stream
+role:bottle_fill	liquids/fill	candidate	pouring_water
+role:blender	rotary/blender	candidate	drill
+role:circular_saw	rotary/circular_saw	candidate	chainsaw
+role:fan	rotary/fan	candidate	vacuum_cleaner
+role:hair_dryer	rotary/hair_dryer	candidate	vacuum_cleaner
+role:motor_hum	rotary/motor_hum	candidate	washing_machine
+role:small_motor	rotary/motor_small	candidate	drill
+role:electric_toothbrush	rotary/toothbrush	candidate	brushing_teeth
+role:engine_rev	rotary/engine_rev	candidate	engine
+role:hail	granular/hail	candidate	rain_on_window
+role:sand_pour	granular/sand	candidate	pouring_water
+role:zipper	granular/zipper	candidate	velcro_rip
+role:rain_on_roof	granular/rain_on_surface	candidate	rain_on_umbrella
+role:hiss	air/hiss	candidate	frying_sizzle
+role:steam	air/steam	candidate	boiling_water
+role:spray	air/spray	candidate	bottle_open_fizz
+role:wind_howl	air/howl	candidate	wind_gust
+role:wind_whistle	air/whistle	candidate	wind_gust
+role:trees_rustle	air/trees	candidate	wind_gust
+bed:office_hvac	rotary/fan	candidate	room_cold
+bed:server_room	rotary/fan	candidate	room_cold
+bed:airplane_cabin			drone	no engine candidate yet
+bed:car_interior	rotary/engine_idle	candidate	drone
+bed:underwater	liquids/bubbles	candidate	drone
+bed:spaceship	rotary/motor_hum	candidate	sci_fi
+bed:desert_wind	air/wind	candidate	wind
+bed:blizzard	air/howl	candidate	wind
+bed:cafe	granular/cutlery	candidate	city_hum
+bed:kitchen			room_cold	no engine candidate yet
+bed:workshop			room_cold	no engine candidate yet
+bed:subway			city_hum	no engine candidate yet
+bed:train_interior			drone	no engine candidate yet
+bed:harbor			ocean	no engine candidate yet
+bed:storm	granular/rain	candidate	rain
+bed:cave	liquids/drip_water	candidate	drone
+bed:city_night			city_hum	no engine candidate yet
+bed:campfire	granular/fire	candidate	fire

@@ -9,6 +9,9 @@ from __future__ import annotations
 import numpy as np
 
 from ..score import AMBIENCE_TEXTURES, Texture
+from ..semantics import NEW_TEXTURES
+
+NEW_TEXTURE_SET = frozenset(NEW_TEXTURES)
 from .dsp import TAU, db_to_gain
 
 FADE_IN = 0.03  # s
@@ -142,8 +145,22 @@ def _layer(n: int, sr: int, preset: dict, bands: list[float] | None, rng: np.ran
     return sig
 
 
-def render_texture(tx: Texture, sr: int, seed: int = 0) -> np.ndarray:
-    """Render one texture to stereo, shape (n, 2), with a seamless loop point."""
+def render_texture(tx: Texture, sr: int, seed: int = 0, loop: bool = False) -> np.ndarray:
+    """Render one texture to stereo, shape (n, 2), with a seamless loop point.
+
+    ``loop=True`` renders a loop file instead (see `render_texture_loop`). With
+    it off the code path and the random draws are the ones every existing cue
+    was rendered with.
+
+    A v11 bed (`orb.semantics.NEW_TEXTURES`) is rendered by the resolver
+    (`orb.render.resolve`): its engine bed, else its legacy stand-in.
+    """
+    if tx.character in NEW_TEXTURE_SET:
+        from .resolve import render_resolved_bed
+
+        return render_resolved_bed(tx, sr, seed, loop=loop)
+    if loop:
+        return render_texture_loop(tx, sr, seed)
     n = max(1, int(tx.dur * sr))
     if tx.character in AMBIENCE_TEXTURES:
         # Scenes built from event models (v0.3); no loop tiling, the whole
@@ -191,6 +208,63 @@ def render_texture(tx: Texture, sr: int, seed: int = 0) -> np.ndarray:
     r = float(np.sqrt(np.mean(out**2) + 1e-12))
     out *= 0.08 / max(r, 1e-9)
     out = _edge_fades(out, sr)
+    return out * db_to_gain(tx.gain_db)
+
+
+LOOP_XFADE = 0.5  # s, noise beds
+LOOP_XFADE_SCENE = 2.0  # s, scene beds: long enough to carry a wash's slow swell across
+
+
+def loop_crossfade(x: np.ndarray, n: int, k: int) -> np.ndarray:
+    """Fold the last `k` of `n + k` samples into the first `k`: an `n`-sample loop.
+
+    Equal-power (sin/cos) weights, since the tail and the head are independent
+    noise. Sample 0 of the loop is exactly sample `n` of `x`, so the last sample
+    of the loop runs on into the first with nothing in between.
+    """
+    out = np.array(x[:n], dtype=np.float64, copy=True)
+    if k <= 0:
+        return out
+    th = (0.5 * np.pi * np.arange(k) / k).reshape((k,) + (1,) * (x.ndim - 1))
+    out[:k] = x[:k] * np.sin(th) + x[n : n + k] * np.cos(th)
+    return out
+
+
+def loop_xfade_len(character: str, n: int, sr: int) -> int:
+    k = LOOP_XFADE_SCENE if character in AMBIENCE_TEXTURES else LOOP_XFADE
+    return max(0, min(int(k * sr), n // 3))
+
+
+def render_texture_loop(tx: Texture, sr: int, seed: int = 0) -> np.ndarray:
+    """A bed as a loop file, shape (n, 2): played twice end to end there is no join.
+
+    No edge fades. A noise bed is rendered `k` samples longer and its tail is
+    crossfaded into its head (`loop_crossfade`). A scene bed does the same for
+    its washes and places its events modulo the loop length, so a wave that
+    starts near the end finishes at the start (`render_ambience(loop=True)`).
+    DC and level are taken over the whole loop, which a circular shift does
+    not change.
+    """
+    n = max(1, int(tx.dur * sr))
+    if tx.character in AMBIENCE_TEXTURES:
+        from .ambience import render_ambience
+
+        raw = render_ambience(tx, sr, seed, loop=True)
+        mid = 0.5 * (raw[:, 0] + raw[:, 1])
+        side = 0.5 * (raw[:, 0] - raw[:, 1]) * min(1.0, tx.width / 0.7)
+        out = np.stack([mid + side, mid - side], axis=1)
+    else:
+        preset = PRESETS[tx.character]
+        rng = np.random.default_rng(seed)
+        k = loop_xfade_len(tx.character, n, sr)
+        left = _layer(n + k, sr, preset, tx.bands, rng)
+        right = _layer(n + k, sr, preset, tx.bands, rng)
+        mid = 0.5 * (left + right)
+        side = 0.5 * (left - right) * tx.width
+        out = loop_crossfade(np.stack([mid + side, mid - side], axis=1), n, k)
+    out -= out.mean(axis=0, keepdims=True)
+    r = float(np.sqrt(np.mean(out**2) + 1e-12))
+    out *= 0.08 / max(r, 1e-9)
     return out * db_to_gain(tx.gain_db)
 
 

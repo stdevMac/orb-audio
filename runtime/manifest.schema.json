@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orb-pack-manifest-v1",
+  "title": "ORB game pack manifest, version 1",
+  "description": "Engine-neutral description of an exported ORB sound pack (python -m orb.export). Paths are relative to the manifest.",
+  "type": "object",
+  "required": ["format", "version", "sample_rate", "channels", "loudness", "buses", "surface_groups", "sounds"],
+  "properties": {
+    "format": {"const": "orb-pack"},
+    "version": {"const": 1},
+    "name": {"type": "string"},
+    "generator": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "version": {"type": "string"},
+        "pack_sha256": {"type": "string"}
+      }
+    },
+    "sample_rate": {"type": "integer", "minimum": 8000},
+    "channels": {"type": "integer", "minimum": 1, "maximum": 2},
+    "bits": {"type": "integer"},
+    "codecs": {"type": "array", "items": {"enum": ["wav", "ogg"]}, "minItems": 1},
+    "loudness": {
+      "type": "object",
+      "required": ["preset", "target_lufs", "ceiling_dbtp"],
+      "properties": {
+        "preset": {"type": "string"},
+        "target_lufs": {"type": "number"},
+        "ceiling_dbtp": {"type": "number"},
+        "anchor": {"enum": ["median", "loudest"]}
+      }
+    },
+    "buses": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "surface_groups": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["default", "surfaces"],
+        "properties": {
+          "default": {"type": "string"},
+          "surfaces": {"type": "object", "additionalProperties": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "sounds": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/sound"}
+    }
+  },
+  "$defs": {
+    "sound": {
+      "type": "object",
+      "required": ["kind", "bus", "files"],
+      "properties": {
+        "kind": {"enum": ["oneshot", "loop"]},
+        "bus": {"type": "string"},
+        "files": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/file"}},
+        "weights": {"type": "array", "items": {"type": "number", "minimum": 0}},
+        "pitch_jitter": {"type": "number", "minimum": 0, "maximum": 0.5},
+        "gain_jitter_db": {"type": "number", "minimum": 0, "maximum": 24},
+        "surface_group": {"type": "string"},
+        "surface": {"type": "string"},
+        "layers": {
+          "description": "Reserved for intensity layers: each names another sound and the intensity range in which it plays.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["sound"],
+            "properties": {
+              "sound": {"type": "string"},
+              "min_intensity": {"type": "number", "minimum": 0, "maximum": 1},
+              "max_intensity": {"type": "number", "minimum": 0, "maximum": 1}
+            }
+          }
+        },
+        "master": {
+          "type": "object",
+          "properties": {
+            "gain_db": {"type": ["number", "null"]},
+            "reached": {"type": ["string", "null"]},
+            "limited_by": {"type": ["string", "null"]}
+          }
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["wav", "frames", "duration_s", "lufs", "true_peak_dbtp", "source"],
+      "properties": {
+        "wav": {"type": "string"},
+        "ogg": {"type": "string"},
+        "frames": {"type": "integer", "minimum": 1},
+        "duration_s": {"type": "number", "minimum": 0},
+        "lufs": {"type": ["number", "null"]},
+        "momentary_max_lufs": {"type": ["number", "null"]},
+        "true_peak_dbtp": {"type": ["number", "null"]},
+        "loudness_mode": {"type": ["string", "null"]},
+        "gain_reduction_db": {"type": ["number", "null"]},
+        "loop_start": {"type": "integer", "minimum": 0},
+        "loop_end": {"type": "integer", "minimum": 1},
+        "source": {
+          "type": "object",
+          "required": ["spec", "render_seed"],
+          "properties": {
+            "spec": {"type": "object"},
+            "render_seed": {"type": "integer"},
+            "step": {"type": "integer", "minimum": 0},
+            "loop_offset_samples": {"type": "integer", "minimum": 0},
+            "events": {"type": "array"}
+          }
+        }
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@ import numpy as np
 
 from ..grammar import DEFAULT_BED_DB
 from ..score import AMBIENCE_TEXTURES, Score
+from ..semantics import NEW_TEXTURES, V11_ROLES
 from .dsp import db_to_gain, rms
 from .events import FOLEY_ROLES, render_event
 from .music import render_track
@@ -17,8 +18,9 @@ END_FADE = 0.01  # s
 # noise beds. The physical models (every foley, nature, everyday and action
 # role) and the scene beds are rendered at full band already, and the stage
 # can only blur them, so they bypass it: see `apply_detail_routed`.
-DSP_ONLY_ROLES = frozenset(FOLEY_ROLES)
-DSP_ONLY_TEXTURES = frozenset(AMBIENCE_TEXTURES)
+# The v11 roles and beds (engine renders, or physical stand-ins) bypass it too.
+DSP_ONLY_ROLES = frozenset(FOLEY_ROLES) | frozenset(V11_ROLES)
+DSP_ONLY_TEXTURES = frozenset(AMBIENCE_TEXTURES) | frozenset(NEW_TEXTURES)
 
 
 def _add_at(out: np.ndarray, sig: np.ndarray, t: float, sr: int) -> None:
@@ -50,13 +52,54 @@ def _active_ref(x: np.ndarray, sr: int, frame: float = 0.05) -> float:
     return float(np.percentile(active, 95)) if active.size else 0.0
 
 
-def render_stems(score: Score, normalize: bool = True) -> dict[str, np.ndarray]:
+def render_loop_stems(score: Score, normalize: bool = True) -> dict[str, np.ndarray]:
+    """Render a bed-only score as a loop file (see `render_texture_loop`).
+
+    A loop is one bed over the whole score: no events, no music, no space
+    (a room's tail and an event's cut are not circular). The level follows
+    the ambience-only rule of `render_stems`; the peak cap and the safety gain
+    are taken over the whole loop, so they do not depend on where it starts.
+    """
+    score.validate()
+    if score.events or score.music:
+        raise ValueError("loop mode renders a bed alone: the score has events or music")
+    if score.space != "none":
+        raise ValueError("loop mode renders a dry bed: the score has a space")
+    if len(score.textures) != 1 or score.textures[0].t != 0.0:
+        raise ValueError("loop mode needs exactly one bed starting at 0")
+    sr = score.sample_rate
+    n = int(score.duration * sr)
+    tex = score.textures[0]
+    texture = np.zeros((n, 2), dtype=np.float64)
+    clip = render_texture(tex, sr, seed=score.seed + 100, loop=True)
+    texture[: min(n, len(clip))] = clip[:n]
+    if normalize:
+        g = db_to_gain(score.target_lufs) / max(rms(texture), 1e-9)
+        peak = float(np.abs(texture).max())
+        if peak > 1e-9:
+            g = min(g, 0.89 / peak)
+        texture *= g
+    peak = float(np.abs(texture).max()) if texture.size else 0.0
+    if peak > 0.98:
+        texture *= 0.98 / peak
+    z = np.zeros((n, 2), dtype=np.float32)
+    t32 = texture.astype(np.float32)
+    dsp = t32 if tex.character in DSP_ONLY_TEXTURES else z
+    return {"music": z, "texture": t32, "events": z.copy(), "mix": t32.copy(), "dsp_only": dsp.copy()}
+
+
+def render_stems(score: Score, normalize: bool = True, loop: bool = False) -> dict[str, np.ndarray]:
     """Render a score to separate stems plus a mix.
 
     Returns a dict with `music`, `texture`, `events`, and `mix`, each (n, 2)
     float32. The stems sum to the mix, and every stem receives the same safety
     gain, so the stems always reconstruct it.
+
+    ``loop=True`` renders a bed-only score as a seamless loop file
+    (`render_loop_stems`); off, nothing below changes.
     """
+    if loop:
+        return render_loop_stems(score, normalize)
     score.validate()
     if score.space != "none" or any(e.distance is not None for e in score.events):
         # A cue in an acoustic space has its own mixer (one shared room, a
@@ -200,12 +243,20 @@ def render(
     normalize: bool = True,
     detail=None,
     detail_strength: float = 1.0,
+    loop: bool = False,
 ) -> np.ndarray:
     """Render a score to stereo float32, shape (n, 2).
 
     `detail` is an optional `DetailUNet`; when given, the neural detail stage
     runs after the DSP mix and before the result is returned.
+
+    `loop=True` renders a bed-only score as a seamless loop file. The detail
+    stage is not circular, so it cannot be combined with a loop.
     """
+    if loop:
+        if detail is not None:
+            raise ValueError("loop mode does not take the detail stage")
+        return render_stems(score, normalize, loop=True)["mix"]
     stems = render_stems(score, normalize)
     if detail is None:
         return stems["mix"]

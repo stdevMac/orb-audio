@@ -20,58 +20,58 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .grammar import EVENT_STYLE, MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
+from .grammar import EVENT_STYLE, LEGACY_MAX_EVENTS as MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
+from .spacewords import _FAR, _NEAR, _VERY_FAR, apply_space, read_space
 
 # -- the lexicon ---------------------------------------------------------------
 # role -> phrases for one occurrence. "|" separates a plural form used for counts
 # ("two knocks"); roles without one say counts as "... twice" / "x3".
 ROLE_PHRASES: dict[str, list[str]] = {
-    "whoosh": ["whoosh|whooshes", "swoosh|swooshes", "swish|swishes", "woosh|wooshes", "fast whoosh|fast whooshes",
-               "air whoosh", "swipe|swipes", "pass-by whoosh", "whooshing sound", "zip|zips", "quick swoosh transition"],
+    "whoosh": ["whoosh|whooshes", "swoosh|swooshes", "swish|swishes", "woosh|wooshes",
+               "air whoosh", "swipe|swipes", "pass-by whoosh", "whooshing sound", "zip|zips", "swoosh transition"],
     "impact": ["impact|impacts", "hit|hits", "cinematic hit|cinematic hits", "boom|booms", "trailer hit|trailer hits",
-               "heavy impact|heavy impacts", "slam hit", "braam", "big hit|big hits", "thud|thuds", "low boom|low booms"],
+               "braam", "thud|thuds", "low boom|low booms"],
     "ui_pop": ["pop|pops", "ui pop|ui pops", "bubble pop|bubble pops", "blip|blips", "bloop|bloops",
-               "coin pickup|coin pickups", "item pickup", "like button pop", "soft pop|soft pops", "plop|plops",
+               "coin pickup|coin pickups", "item pickup", "like button pop", "plop|plops",
                "button pop", "collect sound", "power-up pickup"],
     "riser": ["riser|risers", "tension riser", "build-up", "rising tension", "uplifter", "suspense build",
-              "rising sweep", "tension build", "risers going up"],
+              "tension build", "risers going up"],
     "swell": ["swell|swells", "shimmer swell", "shimmering swell", "magic swell", "sparkle swell", "reverse swell",
               "airy swell", "shimmer", "glowing swell"],
-    "click": ["click|clicks", "tick|ticks", "ui click|ui clicks", "button click|button clicks", "tap|taps",
-              "toggle click", "switch click", "menu click|menu clicks", "tiny tick"],
+    "click": ["click|clicks", "ui click|ui clicks", "button click|button clicks",
+              "toggle click", "menu click|menu clicks"],
     "bell": ["notification ding|notification dings", "ding|dings", "chime|chimes", "bell|bells", "ping|pings",
-             "message chime", "success chime", "alert chime", "level up chime", "doorbell-like ding", "ding sound",
-             "new message sound", "achievement chime", "ding-dong"],
+             "message chime", "success chime", "alert chime", "level up chime", "ding sound",
+             "new message sound", "achievement chime"],
     "sub_drop": ["sub drop|sub drops", "bass drop|bass drops", "deep drop", "808 drop", "low end drop", "sub boom",
                  "bass hit", "rumbling drop", "deep bass drop"],
     "glitch": ["glitch|glitches", "digital glitch", "error glitch", "data glitch", "stutter", "error sound",
                "broken signal", "digital stutter", "bitcrush glitch", "malfunction sound"],
     "noise_sweep": ["noise sweep|noise sweeps", "white noise sweep", "filter sweep", "sweep|sweeps",
-                    "transition sweep", "noise riser", "airy sweep", "wind-like sweep"],
+                    "transition sweep", "airy sweep"],
     "thunder": ["thunder", "thunderclap|thunderclaps", "rumble of thunder", "rolling thunder", "thunder crack",
-                "distant storm rumble", "lightning crack", "thunderstorm rumble", "thunder boom|thunder booms"],
+                "lightning crack", "thunderstorm rumble", "thunder boom|thunder booms"],
     "door_slam": ["door slam|door slams", "slamming door", "door slamming shut", "door banging shut", "slammed door",
-                  "heavy door closing", "door shutting hard", "car door slam", "door bang|door bangs"],
+                  "door shutting hard", "door bang|door bangs"],
     "knock": ["knock|knocks", "knock on the door", "knocking", "door knock|door knocks", "rap on the door",
-              "knuckles on wood", "someone knocking", "tap on a door", "knock knock"],
+              "knuckles on wood", "someone knocking"],
     "footsteps": ["footsteps", "steps", "someone walking", "walking", "foot steps", "boots walking",
-                  "running footsteps", "feet on gravel", "person walking by", "heels clicking", "walking on a wood floor",
-                  "pacing", "someone approaching"],
+                  "running footsteps", "person walking by", "pacing", "someone approaching"],
     "water_drop": ["water drop|water drops", "drip|drips", "droplet|droplets", "dripping", "drop of water",
-                   "leaky tap drip", "cave drip|cave drips", "plink of water", "dripping faucet"],
-    "explosion": ["explosion|explosions", "blast|blasts", "big explosion|big explosions", "kaboom", "bomb going off",
-                  "detonation|detonations", "grenade blast", "huge boom", "explosive blast"],
+                   "cave drip|cave drips", "plink of water"],
+    "explosion": ["explosion|explosions", "blast|blasts", "kaboom", "bomb going off",
+                  "detonation|detonations", "grenade blast", "explosive blast"],
     "bird_chirp": ["birds chirping", "bird chirping", "birdsong", "chirping birds", "birds singing", "songbirds",
-                   "a bird singing", "tweeting birds", "seagulls", "gulls", "sparrows", "morning birds", "bird calls",
-                   "a little bird", "warbling birds", "chirps"],
+                   "a bird singing", "tweeting birds", "sparrows", "morning birds", "bird calls",
+                   "a little bird", "warbling birds"],
     "crickets": ["crickets", "chirping crickets", "cicadas", "insects at night", "cricket chirps", "bugs chirping",
                  "night insects", "grasshoppers"],
     "wave_crash": ["waves|waves", "wave crashing", "crashing waves", "surf", "breaking waves", "waves on the shore",
                    "ocean waves", "sea waves", "waves rolling in", "the tide", "waves hitting rocks"],
-    "wind_gust": ["gust of wind|gusts of wind", "wind gust|wind gusts", "howling wind", "whistling wind",
-                  "a strong gust", "windy blast", "wind blowing", "rush of wind", "wind howling"],
+    "wind_gust": ["gust of wind|gusts of wind", "wind gust|wind gusts", "a strong gust", "windy blast",
+                  "rush of wind", "blast of wind"],
     "splash": ["splash|splashes", "water splash|water splashes", "something falling in water", "splashing",
-               "jump into a pool", "plunge", "big splash", "stone hitting water", "kerplunk"],
+               "jump into a pool", "plunge", "stone hitting water", "kerplunk"],
     "frog": ["frog|frogs", "frogs croaking", "croaking", "toad|toads", "bullfrog|bullfrogs", "ribbit",
              "frog croak|frog croaks", "pond frogs"],
     "owl": ["owl|owls", "owl hooting", "hooting owl", "hoot|hoots", "owl hoots", "an owl calling", "night owl",
@@ -87,7 +87,7 @@ ROLE_PHRASES: dict[str, list[str]] = {
                         "someone typing", "mechanical keyboard", "tapping keys", "typing on a laptop",
                         "clicky keyboard"],
     "mouse_click": ["mouse click|mouse clicks", "computer mouse click|computer mouse clicks", "clicking a mouse",
-                    "mouse button click", "double click", "mouse clicking"],
+                    "mouse button click", "mouse clicking"],
     "camera_shutter": ["camera shutter", "camera click|camera clicks", "shutter click", "taking a photo",
                        "photo snap", "camera snap", "shutter sound", "dslr shutter", "picture being taken",
                        "snapshot"],
@@ -96,27 +96,26 @@ ROLE_PHRASES: dict[str, list[str]] = {
                      "newspaper rustle"],
     "cork_pop": ["cork pop|cork pops", "champagne pop", "popping a cork", "champagne cork", "bottle uncorking",
                  "cork popping", "wine cork", "celebration cork pop"],
-    "coin_drop": ["coins dropping", "coin drop|coin drops", "coins falling", "jingling coins", "loose change",
-                  "coins jingling", "money clinking", "coins on a table", "dropping change", "coin clink"],
+    "coin_drop": ["coins dropping", "coin drop|coin drops", "coins falling", "loose change falling",
+                  "money clinking", "coins on a table", "dropping change", "coin clink"],
     "metal_clang": ["metal clang|metal clangs", "clang|clangs", "pipe hit", "metal hit", "pan clanging",
                     "metal clank", "anvil strike", "dropping a wrench", "clanging metal", "steel clang"],
-    "wood_creak": ["wood creak|wood creaks", "creaking", "creaky floorboard", "creaking door", "creaky door",
-                   "floor creaking", "old door creaking", "creaking wood", "stairs creaking", "creak"],
+    "wood_creak": ["wood creak|wood creaks", "creaking", "creaky floorboard", "floor creaking", "creaking wood",
+                   "stairs creaking", "creak"],
     "heartbeat": ["heartbeat", "heart beating", "heart pounding", "pounding heart", "pulse", "beating heart",
                   "thumping heartbeat", "heart thumping"],
-    "applause": ["applause", "clapping", "audience clapping", "crowd applause", "people clapping", "cheering applause",
+    "applause": ["applause", "clapping", "audience clapping", "crowd applause", "people clapping",
                  "round of applause", "hand claps", "audience applause", "ovation"],
     "pouring_water": ["pouring water", "water pouring", "pouring a drink", "filling a glass", "pouring tea",
                       "pouring coffee", "glass being filled", "water poured into a cup", "pouring juice"],
-    "can_opening": ["can opening", "soda can opening", "opening a soda", "can crack", "can of soda", "pop tab",
+    "can_opening": ["can opening", "soda can opening", "opening a soda can", "can crack", "can of soda", "pop tab",
                     "fizzy can", "beer can opening", "opening a can"],
     "clock_alarm": ["alarm clock", "alarm going off", "alarm ringing", "wake up alarm", "beeping alarm",
                     "alarm beeping", "clock alarm", "timer beeping", "kitchen timer"],
     "punch": ["punch|punches", "hit to the face", "fist hit", "body blow|body blows", "punching", "smack|smacks",
               "fight punch|fight punches", "jab|jabs", "kick|kicks"],
     "sword_clash": ["sword clash|sword clashes", "swords clashing", "blades clashing", "clashing swords",
-                    "sword hit|sword hits", "steel on steel", "metal blades", "sword strike|sword strikes",
-                    "blade clang"],
+                    "sword hit|sword hits", "steel on steel", "metal blades", "sword strike|sword strikes"],
     "gunshot": ["gunshot|gunshots", "gun shot|gun shots", "pistol shot|pistol shots", "rifle shot|rifle shots",
                 "shot|shots", "gunfire", "bang of a gun", "firing a gun", "handgun shot|handgun shots"],
     "car_horn": ["car horn|car horns", "honk|honks", "horn honking", "car honking", "beep of a car horn",
@@ -124,11 +123,11 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "siren": ["siren", "police siren", "ambulance siren", "fire truck siren", "sirens", "emergency siren",
               "wailing siren", "cop car siren"],
     "engine": ["engine", "car engine", "engine revving", "motor running", "engine idling", "truck engine",
-               "motorcycle engine", "revving engine", "engine starting", "car driving by"],
-    "church_bell": ["church bell|church bells", "church bells ringing", "bell tower", "tolling bell", "big bell tolling",
-                    "cathedral bells", "chapel bell", "bell ringing in the distance", "temple bell"],
+               "motorcycle engine", "revving engine", "engine starting"],
+    "church_bell": ["church bell|church bells", "church bells ringing", "bell tower", "tolling bell",
+                    "cathedral bells", "chapel bell", "temple bell"],
     "fireworks": ["fireworks", "firework|fireworks", "fireworks exploding", "firecrackers", "fireworks show",
-                  "new year fireworks", "rockets bursting", "crackling fireworks"],
+                  "new year fireworks", "rockets bursting"],
     "toilet_flush": ["toilet flush|toilet flushes", "flushing toilet", "toilet flushing", "a flush", "flushing the toilet",
                      "loo flushing", "toilet being flushed", "bathroom toilet flush"],
     "vacuum_cleaner": ["vacuum cleaner|vacuum cleaners", "vacuum", "hoover", "vacuuming", "hoovering",
@@ -150,14 +149,14 @@ ROLE_PHRASES: dict[str, list[str]] = {
                    "spent shells", "casings tinkling", "shell drop|shell drops"],
     "sword_draw": ["sword draw", "drawing a sword", "unsheathing a sword", "sword unsheathed", "blade drawn",
                    "sword out of its sheath", "pulling a sword"],
-    "chest_open": ["chest opening", "treasure chest opening", "opening a chest", "wooden chest creaking open",
+    "chest_open": ["chest opening", "treasure chest opening", "opening a chest", "lifting a chest lid",
                    "loot chest", "old trunk opening", "chest lid"],
-    "lever_pull": ["lever pull|lever pulls", "pulling a lever", "heavy lever", "throwing a switch", "lever clunk",
+    "lever_pull": ["lever pull|lever pulls", "pulling a lever", "throwing a lever", "lever clunk",
                    "rusty lever", "ratchet lever"],
     "body_fall": ["body fall|body falls", "body falling", "someone collapsing", "body hits the floor",
                   "falling to the ground", "body drop|body drops", "knocked down"],
     "landing": ["landing|landings", "jump landing", "landing from a jump", "feet landing", "hitting the ground",
-                "landing on the floor", "heavy landing"],
+                "landing on the floor"],
     # the home kit (v2)
     "doorbell": ["doorbell|doorbells", "doorbell ringing", "door chime", "someone ringing the doorbell",
                  "front door bell", "doorbell chime"],
@@ -171,10 +170,10 @@ ROLE_PHRASES: dict[str, list[str]] = {
                       "buzzing phone on a table", "silent mode phone", "vibration alert"],
     "light_switch": ["light switch|light switches", "flicking the light switch", "lights switched on",
                      "flipping a light switch", "wall switch", "lamp switch", "turning on the lights"],
-    "book_close": ["book closing", "closing a book", "book slammed shut", "book shut", "shutting a book",
+    "book_close": ["book closing", "closing a book", "book snapped shut", "book shut", "shutting a book",
                    "hardback book closing", "book being closed"],
     "dripping_tap": ["dripping tap", "a leaky tap", "leaking faucet", "tap dripping into the sink",
-                     "slow drip from a tap", "a faucet that won't stop dripping", "drips from a tap into a basin",
+                     "drip from a tap", "a faucet that won't stop dripping", "drips from a tap into a basin",
                      "drip drip of a leaky faucet"],
     "tap_running": ["running tap", "tap running", "faucet running", "water running from the tap",
                     "kitchen sink running", "turning on the tap", "running water in a sink", "the faucet on"],
@@ -186,7 +185,7 @@ ROLE_PHRASES: dict[str, list[str]] = {
     "rain_on_umbrella": ["rain on an umbrella", "under an umbrella in the rain", "raindrops on an umbrella",
                          "rain pattering on an umbrella", "umbrella in a downpour", "rain drumming on an umbrella",
                          "standing under an umbrella", "drops on an umbrella"],
-    "bath_filling": ["bath filling", "running a bath", "filling the bathtub", "bathtub filling up", "bath tap running",
+    "bath_filling": ["bath filling", "running a bath", "filling the bathtub", "bathtub filling up", "bath taps on",
                      "water filling a tub", "drawing a bath", "the tub filling"],
     "shower": ["shower running", "a running shower", "someone in the shower", "the shower turned on",
                "water from the shower head", "taking a shower", "shower spray", "a hot shower"],
@@ -210,38 +209,38 @@ ROLE_PHRASES: dict[str, list[str]] = {
                     "twig cracking underfoot", "stepping on a twig", "a branch cracks", "snapping a stick"],
     "rock_fall": ["rock fall|rock falls", "falling rocks", "rocks tumbling", "a rockslide", "stones falling",
                   "falling debris", "rubble falling", "a boulder crashing down", "rocks clattering down"],
-    "fire_crackle": ["fire crackling up close", "crackling logs", "logs popping", "popping embers",
+    "fire_crackle": ["a fire crackling", "crackling logs", "logs popping", "popping embers",
                      "fire pops and crackles", "wood crackling in the fireplace", "crackling campfire logs",
                      "embers crackling"],
     # kitchen (v0.2)
-    "frying_sizzle": ["frying", "sizzling", "bacon sizzling", "frying pan", "sizzling pan", "eggs frying",
+    "frying_sizzle": ["frying", "sizzling", "bacon sizzling", "sizzling pan", "eggs frying",
                       "deep fryer", "stir fry", "hot oil sizzling", "steak sizzling", "food frying",
                       "onions frying"],
     "cutlery_clink": ["cutlery clinking", "clinking cutlery", "silverware", "knife and fork", "fork on a plate",
                       "spoon stirring", "stirring a cup", "spoon in a mug", "utensils clinking",
-                      "cutlery in a drawer", "eating with a knife and fork"],
+                      "eating with a knife and fork"],
     "chopping": ["chopping", "chopping vegetables", "knife chopping", "cutting board", "dicing onions",
                  "slicing carrots", "mincing herbs", "cleaver chopping", "chopping onions", "chopping on a board"],
     "microwave_beep": ["microwave beep|microwave beeps", "microwave beeping", "microwave done", "microwave ding",
-                       "microwave running", "microwave oven", "microwave humming", "microwave|microwaves"],
+                       "microwave oven beeping", "microwave|microwaves"],
     "cup_set_down": ["mug set down", "cup set down", "putting a mug down", "setting down a cup",
                      "coffee mug on a table", "cup on a saucer", "mug placed on the table", "teacup on a saucer",
                      "mug on the table"],
     "cabinet_close": ["cabinet closing", "cupboard closing", "cupboard door", "kitchen cabinet",
                       "cabinet door shutting", "drawer closing", "closing a drawer", "shutting the cupboard",
                       "cupboard|cupboards"],
-    "bottle_open_fizz": ["soda bottle opening", "opening a soda bottle", "fizzy drink", "bottle opening",
-                         "beer bottle opening", "bottle cap", "sparkling water", "opening a bottle of soda",
-                         "carbonated drink", "bottle of pop opening"],
+    "bottle_open_fizz": ["soda bottle opening", "opening a soda bottle", "bottle opening",
+                         "beer bottle opening", "bottle cap coming off", "bottle of sparkling water opening",
+                         "opening a bottle of soda", "bottle of pop opening"],
     # street (v0.2)
     "car_door": ["car door|car doors", "car door closing", "car door shutting", "closing a car door",
                  "car door opening", "opening a car door", "shutting the car door", "car door thud",
                  "van door closing", "car door shut"],
     "car_pass": ["car passing|cars passing", "car passing by", "passing car|passing cars", "car going past",
-                 "car driving past", "car whooshing past", "car pass-by", "traffic passing",
+                 "car driving past", "car pass-by", "car driving by",
                  "car zooming past", "car passing on a wet road"],
     "bicycle_bell": ["bicycle bell|bicycle bells", "bike bell|bike bells", "bell on a bike", "ringing a bike bell",
-                     "cyclist ringing a bell", "bicycle bell ringing", "bike bell ring", "ring ring of a bike"],
+                     "cyclist ringing a bell", "bicycle bell ringing", "bike bell ring"],
     "drill": ["drill|drills", "power drill", "cordless drill", "electric drill", "drilling", "drilling a hole",
               "drilling into wood", "drilling into the wall", "screwdriver drill", "hammer drill", "drill whirring"],
     "hammer_nail": ["hammering|hammering nails", "hammer and nail", "hammering a nail", "nailing a board",
@@ -348,15 +347,15 @@ TEXTURE_PLACES: dict[str, list[str]] = {
     "wind": ["on a windy hill", "in the wind", "on a mountain", "in a desert", "on a cliff", "in a blizzard",
              "on a windy day", "outside in strong wind", "on a rooftop in the wind"],
     "city_hum": ["in the city", "in a city", "downtown", "in a busy city", "in an urban area", "in the subway",
-                 "in a mall", "in a cafe", "in a restaurant", "in a train station", "in a busy office"],
+                 "in a mall", "in a cafe", "in a restaurant", "in a busy office"],
     "vinyl": ["on vinyl", "lo-fi", "with vinyl crackle", "like an old record", "retro", "on an old record player",
               "nostalgic lo-fi", "old film style"],
-    "drone": ["in a dark void", "in a cave", "underground", "in a dungeon", "in a haunted house", "in a crypt",
-              "in an abandoned building", "with a dark drone", "in a horror scene", "in a graveyard"],
+    "drone": ["in a void", "in a cave", "underground", "in a dungeon", "in a haunted house", "in a crypt",
+              "in an abandoned building", "with a low drone", "in a horror scene", "in a graveyard"],
     "rain": ["in the rain", "during a rainstorm", "on a rainy day", "with rain falling", "in a downpour",
              "with heavy rain", "on a rainy night", "under the rain", "in a storm"],
-    "fire": ["by a campfire", "by the fireplace", "near a crackling fire", "by a bonfire", "next to a fire",
-             "around a campfire", "by the hearth", "with a fire crackling"],
+    "fire": ["by a campfire", "by the fireplace", "near a fire", "by a bonfire", "next to a fire",
+             "around a campfire", "by the hearth", "with a fire burning"],
     "sci_fi": ["on a spaceship", "in space", "in a sci-fi lab", "aboard a starship", "on a space station",
                "in a futuristic city", "in a cyberpunk alley", "in a reactor room", "in an alien base"],
     "ocean": ["at the beach", "on the beach", "by the sea", "at the seaside", "on the shore", "on a boat",
@@ -366,21 +365,22 @@ TEXTURE_PLACES: dict[str, list[str]] = {
     "forest": ["in the forest", "in the woods", "in a park", "in a garden", "in the jungle", "in a meadow",
                "in the countryside", "in a forest clearing", "at dawn in the woods", "under the trees"],
     "night": ["at night", "on a summer night", "in a swamp", "by a pond at night", "at a campsite at night",
-              "late at night outside", "on a warm night", "in the dark countryside"],
+              "late at night outside", "on a still night", "out in the countryside at night"],
     "traffic": ["on a busy street", "in traffic", "at an intersection", "by the highway", "on a city street",
-                "at a crosswalk", "by a busy road", "in rush hour traffic", "on the road"],
+                "at a junction", "by a busy road", "in rush hour traffic", "on the road"],
 }
 TEXTURE_BARE = {  # the place said as a bed on its own
-    "room_cold": ["room tone", "quiet room tone"], "wind": ["wind", "howling wind ambience"],
+    "room_cold": ["room tone", "empty room tone"],
+    "wind": ["wind", "howling wind", "whistling wind", "wind blowing", "the wind howling", "wind ambience"],
     "city_hum": ["city ambience", "city hum"], "vinyl": ["vinyl crackle", "record crackle"],
-    "drone": ["dark drone", "ominous drone"], "rain": ["rain", "rainfall", "rain ambience"],
-    "fire": ["crackling fire", "fireplace crackle", "campfire"], "sci_fi": ["sci-fi ambience", "spaceship hum"],
+    "drone": ["low drone", "droning ambience"], "rain": ["rain", "rainfall", "rain ambience"],
+    "fire": ["a fire burning", "fireplace ambience", "campfire"], "sci_fi": ["sci-fi ambience", "spaceship hum"],
     "ocean": ["ocean ambience", "the sea"], "stream": ["a babbling brook", "running stream"],
     "forest": ["forest ambience", "woodland ambience"], "night": ["night ambience", "night sounds"],
     "traffic": ["traffic", "street traffic", "traffic noise"],
 }
 MOOD_WORDS: dict[str, list[str]] = {
-    "calm": ["calm", "relaxing", "peaceful", "gentle", "soothing", "quiet", "serene", "chill", "tranquil"],
+    "calm": ["calm", "relaxing", "peaceful", "soothing", "serene", "chill", "tranquil"],
     "warm": ["warm", "cozy", "cosy", "friendly", "homey", "comforting"],
     "playful": ["playful", "fun", "cartoony", "silly", "bouncy", "cute", "whimsical"],
     "hopeful": ["hopeful", "uplifting", "inspiring", "optimistic", "triumphant"],
@@ -389,10 +389,10 @@ MOOD_WORDS: dict[str, list[str]] = {
     "dark": ["dark", "ominous", "gloomy", "sad", "grim", "menacing", "brooding"],
     "eerie": ["eerie", "creepy", "spooky", "scary", "haunting", "unsettling", "mysterious", "ghostly"],
     "neutral": ["neutral", "plain", "simple", "realistic", "natural", "clean"],
-    "intense": ["intense", "epic", "action-packed", "aggressive", "dramatic", "explosive", "chaotic"],
+    "intense": ["intense", "epic", "action-packed", "aggressive", "dramatic", "chaotic"],
 }
 MODS = {
-    "soft": (["soft", "quiet", "gentle", "faint", "subtle", "light", "muffled", "low-volume"], -8.0),
+    "soft": (["soft", "quiet", "gentle", "faint", "subtle", "muffled", "low-volume"], -8.0),
     "distant": (["distant", "far away", "faraway", "far off", "in the distance", "far-off"], -10.0),
     "loud": (["loud", "huge", "massive", "big", "powerful", "booming", "very loud", "heavy"], 4.0),
     "close": (["close", "up close", "close-up", "right next to you", "nearby"], 2.0),
@@ -401,8 +401,50 @@ LENGTH_MODS = {"quick": (["quick", "short", "brief", "fast", "snappy", "tiny"], 
                "long": (["long", "slow", "lingering", "extended", "drawn-out", "sustained"], 1.6)}
 PAN_MODS = {"left": (["on the left", "from the left", "left side", "panned left"], -0.75),
             "right": (["on the right", "from the right", "right side", "panned right"], 0.75)}
-NUMBER_WORDS = {2: ["two", "2", "a couple of", "double"], 3: ["three", "3", "a few"], 4: ["four", "4", "several"],
-                5: ["five", "5", "lots of"]}
+NUMBER_WORDS = {2: ["two", "2", "a couple of", "a pair of", "a couple"], 3: ["three", "3", "a few"],
+                4: ["four", "4", "several"], 5: ["five", "5"]}
+NUM_NAMES = {2: "two", 3: "three", 4: "four", 5: "five"}
+# Vague quantities: one canonical count per word (the only table that says it).
+VAGUE_COUNTS = {"a couple of": 2, "a couple": 2, "a pair of": 2, "a few": 3, "several": 4,
+                "many": 6, "lots of": 6, "a lot of": 6, "a burst of": 6, "a flurry of": 6}
+# A bell or a clock "strikes four": the count said after the verb.
+STRIKES = {"church_bell": ["the church bell strikes {n}", "the bell tower strikes {n}", "a church bell strikes {n}",
+                           "the old clock tower strikes {n}", "{n} strokes of the church bell", "the church bell tolls {n} times"],
+           "bell": ["the bell strikes {n}", "a bell rings {n} times", "{n} strokes of a bell", "the bell chimes {n} times"]}
+# Words that ask for nothing: a clause that must not add an event, a bed or a mood.
+ROLELESS = ["nothing else", "no music please", "make it sound real", "for the opening titles", "use your best judgement",
+            "something like that", "thanks", "please", "if possible", "you know the kind", "like in the movies",
+            "for a school project", "it is for a podcast", "keep the mix balanced", "for my portfolio",
+            "one take is fine", "mono is fine", "for a client demo", "as a placeholder", "nothing fancy",
+            "it plays when the level loads", "for the end of the video", "exactly as described"]
+# A longer request framed as a scene: "{b}" is what is heard.
+FRAMES = ["for my game intro: {b}", "scene for a trailer: {b}", "{b}. it is for a youtube video",
+          "i am making a film and need {b}", "level ambience: {b}", "cutscene: {b}",
+          "set the scene: {b}", "background for a story: {b}", "{b}, all in one cue", "picture this: {b}"]
+# Places the rule reader (`orb.spacewords`) turns into a space, per space.
+SPACE_PLACES: dict[str, list[str]] = {
+    "cathedral": ["in a cathedral", "inside a stone church", "in an old chapel", "in a huge cathedral"],
+    "hall": ["in a big hall", "in an empty warehouse", "in a school gym", "in a concert hall", "in a hotel lobby"],
+    "corridor": ["down the hall", "in a long corridor", "along the corridor", "in a narrow hallway"],
+    "stairwell": ["in a stairwell", "on the stairs", "in a concrete staircase"],
+    "bathroom": ["in a tiled bathroom", "in the shower", "in a small bathroom"],
+    "kitchen": ["in the kitchen", "in a small kitchen"],
+    "closet": ["in a closet", "inside a wardrobe", "in a phone booth"],
+    "tunnel": ["in a tunnel", "in a concrete underpass", "in the sewer", "in a railway tunnel"],
+    "cave": ["in a cave", "in a deep cavern", "inside a dark cave"],
+    "car": ["inside a parked car", "in my car", "from inside the car"],
+    "living_room": ["in the living room", "in my bedroom", "in a small office", "in a quiet house"],
+    "next_room": ["in the next room", "next door", "through the wall", "from upstairs", "behind a closed door"],
+    "street": ["in a narrow alley", "on the street", "in a courtyard", "on a busy street"],
+    "forest": ["in the woods", "in a pine forest", "in a dense forest"],
+    "field": ["in an open field", "outside", "in the backyard", "in a big meadow"],
+}
+# Distance words said after one sound ("a knock far away").
+DIST_WORDS = ["far away", "in the distance", "very far away", "far off", "nearby", "up close", "right next to me",
+              "10 metres away", "3 m away", "20 meters away", "from afar", "across the room"]
+OUTDOOR_BEDS = {"wind", "rain", "ocean", "stream", "forest", "night", "traffic", "city_hum"}
+INDOOR_SPACES = {"cathedral", "hall", "corridor", "stairwell", "bathroom", "kitchen", "closet", "tunnel", "cave", "car",
+                 "living_room", "next_room"}
 TIMES_WORDS = {2: ["twice", "two times", "x2", "2 times"], 3: ["three times", "x3", "3 times", "thrice"],
                4: ["four times", "x4", "4 times"], 5: ["five times", "x5", "5 times"]}
 
@@ -449,7 +491,7 @@ TEXTURE_MOOD = {"rain": "calm", "fire": "warm", "drone": "dark", "forest": "calm
 # Whole places said without listing sounds: a canonical scene.
 SCENE_PHRASES: dict[str, tuple[list[str], str, str, list[tuple[str, int, str | None]]]] = {
     # name -> (phrases, texture, mood, [(role, count, modifier)])
-    "beach": (["a day at the beach", "beach ambience", "a sunny beach", "seaside scene", "beach with seagulls"],
+    "beach": (["a day at the beach", "beach ambience", "a beach in summer", "seaside scene", "beach with birds"],
               "ocean", "calm", [("wave_crash", 1, None), ("bird_chirp", 1, None)]),
     "forest_morning": (["a forest morning", "morning in the woods", "dawn chorus", "sunrise in the forest",
                         "spring morning in the forest"], "forest", "calm", [("bird_chirp", 2, None), ("wind_gust", 1, "soft")]),
@@ -463,7 +505,7 @@ SCENE_PHRASES: dict[str, tuple[list[str], str, str, list[tuple[str, int, str | N
                     "traffic", "neutral", [("engine", 1, None), ("car_horn", 1, "distant"), ("footsteps", 1, None)]),
     "sword_fight": (["a sword fight", "a sword duel", "knights fighting", "a medieval duel", "a samurai duel"],
                     "wind", "intense", [("sword_clash", 3, None), ("whoosh", 1, None), ("punch", 1, None)]),
-    "haunted_house": (["a haunted house", "a creepy old house", "a ghost story", "a horror hallway",
+    "haunted_house": (["a haunted house", "a crumbling old house", "a ghost story", "a horror hallway",
                        "an abandoned mansion"], "drone", "eerie", [("wood_creak", 1, None), ("door_slam", 1, "distant"), ("heartbeat", 1, None)]),
     "storm": (["a thunderstorm", "a storm", "a stormy night", "a rainstorm", "storm rolling in"],
               "rain", "dark", [("thunder", 2, None)]),
@@ -477,7 +519,7 @@ SCENE_PHRASES: dict[str, tuple[list[str], str, str, list[tuple[str, int, str | N
                  NO_BED, "bright", [("riser", 1, "quick"), ("ui_pop", 2, None), ("bell", 1, None)]),
     "game_over": (["a game over", "losing a life", "game over sound", "you died", "mission failed"],
                   NO_BED, "dark", [("glitch", 1, None), ("impact", 1, None), ("sub_drop", 1, None)]),
-    "trailer": (["a trailer hit", "a movie trailer intro", "a cinematic intro", "a trailer opener", "an epic intro"],
+    "trailer": (["a trailer hit", "a movie trailer intro", "a cinematic intro", "a trailer opener", "a film intro"],
                 NO_BED, "intense", [("riser", 1, None), ("impact", 1, "loud"), ("sub_drop", 1, None)]),
     "transition": (["a transition", "a scene transition", "a slide transition", "a swipe transition",
                     "a video transition"], NO_BED, "neutral", [("whoosh", 1, None), ("noise_sweep", 1, "soft")]),
@@ -495,7 +537,7 @@ SCENE_PHRASES: dict[str, tuple[list[str], str, str, list[tuple[str, int, str | N
               "traffic", "tense", [("glass_break", 1, None), ("siren", 1, None), ("engine", 1, None)]),
     "stadium": (["a stadium crowd", "a sports arena", "a goal scored", "a touchdown", "the winning point"],
                 "city_hum", "intense", [("applause", 1, "loud"), ("whoosh", 1, None)]),
-    "cabin_storm": (["a cabin in a storm", "a cozy cabin during a storm", "a stormy night in a cabin"],
+    "cabin_storm": (["a cabin in a storm", "a log cabin during a storm", "a stormy night in a cabin"],
                     "rain", "warm", [("thunder", 1, "distant"), ("wood_creak", 1, None)]),
     "harbor": (["a harbor", "a fishing port", "the docks", "a marina"],
                "ocean", "calm", [("wave_crash", 1, "soft"), ("bird_chirp", 1, None), ("metal_clang", 1, "distant")]),
@@ -537,12 +579,12 @@ PAR_JOIN = [" and ", ", ", " with ", " plus ", " & ", " along with ", " over ", 
 # Sentence forms ("a door slams", "the phone rings"), so prompts written as a
 # little story ("when the character walks in, a door slams") read the same.
 _VERB_FORMS = {
-    "whoosh": ["something whooshes past", "a car zooming past", "an arrow flying by"],
-    "impact": ["something hits hard", "a heavy object lands", "the logo slams in"],
+    "whoosh": ["something whooshes past", "something swooshes by"],
+    "impact": ["something hits hard", "an object thuds down", "the logo hits"],
     "ui_pop": ["a bubble pops", "an item gets picked up", "the player picks up a coin"],
     "riser": ["the tension builds", "it builds up", "the music-free build rises"],
     "swell": ["a shimmer swells up", "a magical sparkle swells"],
-    "click": ["a button gets clicked", "a switch flips", "a toggle clicks"],
+    "click": ["a button gets clicked", "a toggle clicks"],
     "bell": ["a bell rings", "a chime plays", "an email arrives", "a message comes in", "a task completes"],
     "sub_drop": ["the bass drops", "a deep boom hits"],
     "glitch": ["the screen glitches", "the signal breaks up", "a robot malfunctions", "a glitchy buzz"],
@@ -552,12 +594,12 @@ _VERB_FORMS = {
     "knock": ["someone knocks", "someone knocks on the door", "a knock at the door", "the mailman knocks"],
     "footsteps": ["someone walks in", "a character walks", "someone runs down the hall", "footsteps approach",
                   "someone walks down the stairs"],
-    "water_drop": ["water drips", "a tap drips", "drops fall from the ceiling"],
+    "water_drop": ["water drips", "drops fall from the ceiling"],
     "explosion": ["something explodes", "a bomb goes off", "a cannon fires", "a cannon blast", "a car explodes"],
     "bird_chirp": ["birds sing", "a bird sings", "birds are chirping", "the birds wake up"],
     "crickets": ["crickets chirp", "the crickets are out"],
     "wave_crash": ["waves crash", "the waves roll in", "waves break on the rocks"],
-    "wind_gust": ["the wind howls", "the wind picks up", "a gust blows through"],
+    "wind_gust": ["a gust blows through", "a gust of wind hits"],
     "splash": ["something splashes", "a rock is thrown into the water", "someone dives in", "a fish jumps"],
     "frog": ["frogs croak", "a frog croaks"],
     "owl": ["an owl hoots", "an owl calls out"],
@@ -565,26 +607,25 @@ _VERB_FORMS = {
                     "a mug breaks on the floor"],
     "clock_tick": ["a clock ticks", "the clock is ticking", "time ticks away"],
     "phone_ring": ["the phone rings", "a phone starts ringing", "phones ringing", "the phone rings and rings"],
-    "keyboard_typing": ["someone types", "a hacker types fast", "someone types an email", "the password is typed"],
+    "keyboard_typing": ["someone types", "a hacker types", "someone types an email", "the password is typed"],
     "mouse_click": ["someone clicks the mouse", "a mouse clicks", "the dev clicks"],
     "camera_shutter": ["a photo is taken", "someone snaps a picture", "a camera snaps"],
     "paper_rustle": ["pages turn", "someone flips a page", "papers rustle", "a letter is unfolded"],
     "cork_pop": ["a cork pops", "the champagne pops", "someone pops the champagne"],
     "coin_drop": ["coins drop", "a coin falls", "a cash register opens", "change spills on the counter"],
-    "metal_clang": ["metal clangs", "a hammer hits an anvil", "a pipe falls", "a pot drops"],
-    "wood_creak": ["a floorboard creaks", "the door creaks open", "a squeaky door opens", "the stairs creak",
-                   "a rocking chair creaks"],
-    "heartbeat": ["a heart pounds", "the heart races", "my heart beats fast"],
-    "applause": ["the crowd claps", "everyone claps", "the audience applauds", "the stadium cheers"],
+    "metal_clang": ["metal clangs", "a blacksmith strikes the anvil", "a pipe falls", "a pot drops"],
+    "wood_creak": ["a floorboard creaks", "the stairs creak", "a rocking chair creaks"],
+    "heartbeat": ["a heart pounds", "the heart races", "my heart beats"],
+    "applause": ["the crowd claps", "everyone claps", "the audience applauds"],
     "pouring_water": ["water pours", "someone pours a drink", "a glass is filled", "coffee is poured into a mug"],
-    "can_opening": ["a can cracks open", "someone opens a soda", "a soda can pops open"],
+    "can_opening": ["a can cracks open", "someone opens a soda can", "a soda can pops open"],
     "clock_alarm": ["the alarm goes off", "an alarm clock rings", "the timer goes off"],
     "punch": ["someone gets punched", "a fist connects", "a punch lands", "a guy gets hit"],
     "sword_clash": ["swords clash", "blades meet", "a sword is drawn and clashes"],
     "gunshot": ["a gun fires", "someone fires a pistol", "a shot rings out", "shots ring out"],
     "car_horn": ["a car honks", "a driver honks", "a taxi honks"],
-    "siren": ["a siren wails", "sirens wail", "the police arrive", "an ambulance speeds by"],
-    "engine": ["an engine starts", "a car speeds by", "a car pulls away", "an engine roars", "a car zooms off"],
+    "siren": ["a siren wails", "sirens wail", "the police arrive", "an ambulance siren wails"],
+    "engine": ["an engine starts", "a car pulls away", "an engine roars", "a motor starts up"],
     "church_bell": ["a church bell rings", "the bells toll", "the bell tower chimes"],
     "fireworks": ["fireworks go off", "fireworks light up the sky", "rockets burst overhead"],
     "toilet_flush": ["someone flushes the toilet", "the toilet flushes", "a toilet is flushed"],
@@ -601,17 +642,17 @@ _VERB_FORMS = {
     "frying_sizzle": ["bacon sizzles in the pan", "eggs fry in a pan", "something sizzles in the pan"],
     "cutlery_clink": ["someone eats with a knife and fork", "a spoon stirs a mug", "cutlery clinks"],
     "chopping": ["someone chops vegetables", "a knife chops on a board", "the chef chops onions"],
-    "microwave_beep": ["the microwave beeps", "the microwave finishes", "someone heats food in the microwave"],
+    "microwave_beep": ["the microwave beeps", "the microwave finishes", "the microwave beeps that the food is ready"],
     "cup_set_down": ["someone sets a mug down", "a cup is put down on the table", "a mug lands on the table"],
-    "cabinet_close": ["a cupboard door shuts", "someone closes the cabinet", "a drawer slides shut"],
-    "bottle_open_fizz": ["someone opens a soda bottle", "a bottle of soda is opened", "a fizzy drink is opened"],
+    "cabinet_close": ["a cupboard shuts", "someone closes the cabinet", "a drawer bumps shut"],
+    "bottle_open_fizz": ["someone opens a soda bottle", "a bottle of soda is opened", "a fizzy bottle is opened"],
     "car_door": ["someone shuts the car door", "a car door closes", "she gets out of the car"],
     "car_pass": ["a car drives past", "a car goes by on the road", "cars pass on the street"],
     "bicycle_bell": ["a cyclist rings the bell", "a bike bell rings", "someone rings a bicycle bell"],
     "drill": ["someone drills a hole", "a drill whirs into the wall", "he drills into the wood"],
     "hammer_nail": ["someone hammers a nail", "a carpenter hammers", "he nails a board down"],
     "lawn_mower": ["someone mows the lawn", "a neighbour mows the grass", "a lawn mower starts up"],
-    "traffic_light_beep": ["the crossing signal beeps", "the pedestrian light beeps", "the walk signal ticks"],
+    "traffic_light_beep": ["the crossing signal beeps", "the pedestrian light beeps", "the walk signal beeps"],
     "velcro_rip": ["someone rips open a velcro strap", "he undoes the velcro", "she rips the velcro open"],
     "paper_tear": ["someone tears a sheet of paper", "she rips up the letter", "he tears out a page"],
     "match_strike": ["someone strikes a match", "a match is struck", "she lights a match"],
@@ -633,12 +674,12 @@ for _r, _v in _VERB_FORMS.items():
 _MORE_PLACES = {
     "room_cold": ["in a library", "in a cabin", "in a classroom", "in a lobby", "in a bank", "in an elevator",
                   "in a garage", "in a studio", "at home"],
-    "wind": ["in a canyon", "on a mountain top", "on the tundra", "in a western town", "on an open plain"],
+    "wind": ["in a canyon", "on a mountain top", "on the tundra", "in a western town", "on an open moor"],
     "city_hum": ["in a stadium", "at a construction site", "in a saloon", "at a market", "in a hotel lobby",
                  "at an arcade", "at a festival"],
     "fire": ["in a blacksmith forge", "by a wood stove", "in a cabin by the fire"],
-    "drone": ["in a bunker", "in a dark corridor", "in a sewer", "in a tomb"],
-    "night": ["at dusk", "at midnight outside", "on a dark road at night"],
+    "drone": ["in a bunker", "in a disused corridor", "in a sewer", "in a tomb"],
+    "night": ["at dusk", "at midnight outside", "on a country road at night"],
     "forest": ["at a picnic", "in a backyard", "on a hiking trail", "in a rainforest"],
     "ocean": ["on a ship deck", "at a lighthouse", "on a sailboat"],
     "rain": ["in a cabin during a storm", "on a tin roof in the rain", "at a bus stop in the rain"],
@@ -688,8 +729,8 @@ _FURNITURE_PHRASES = {
                      "wardrobe sliding door", "closet sliding door", "door rolling on its track",
                      "someone slides the patio door open", "the sliding door rolls shut"],
     "bed_creak": ["bed creaking", "creaky bed", "squeaky bed", "bed springs", "squeaking bed springs",
-                  "old mattress springs", "bouncing on a bed", "rolling over in bed", "box spring squeak",
-                  "someone sits on a creaky bed", "the bed springs squeak", "a kid bounces on the bed"],
+                  "old mattress springs", "jumping on a bed", "rolling over in bed", "box spring squeak",
+                  "someone sits on a creaky bed", "the bed springs squeak", "a kid jumps on the bed"],
 }
 ROLE_PHRASES.update(_FURNITURE_PHRASES)
 HOLD.update({"door_open_creak": 1.8, "chair_scrape": 0.8, "sliding_door": 1.5, "bed_creak": 1.2})
@@ -706,6 +747,10 @@ class Item:
     level: str | None = None  # soft / distant / loud / close
     length: str | None = None  # quick / long
     side: str | None = None  # left / right
+    said: str | None = None  # the level word that was said (set by `_phrase`)
+    dist_word: str | None = None  # "far away", "10 metres away" ... (said after the sound)
+    at: str | None = None  # "start" / "middle" / "end": a place in the clip, outside the order of the steps
+    after: str | None = None  # "pause" / "right_after": the gap before this item's step; "with": same time as the hit before
 
 
 @dataclass
@@ -717,22 +762,85 @@ class Intent:
     words: dict = field(default_factory=dict)  # bookkeeping for the phrasing
 
 
+# How loud each level sets a sound, in dB on its default gain. MODS holds the
+# four the templates say; the natural source also asks for the two extremes.
+LEVEL_DB = {**{k: v[1] for k, v in MODS.items()}, "very_soft": -14.0, "very_loud": 7.0}
+AT_PLACES = ("start", "middle", "end")
+GAPS = {"pause": 1.5, "right_after": None}  # seconds added before the step; None: no gap at all
+# The levels that say how loud a sound is (not how far away it is).
+INTENSITY_LEVELS = frozenset({"very_soft", "soft", "loud", "very_loud"})
+
+
+@dataclass(frozen=True)
+class GenMode:
+    """Switches on how an intent becomes a label.
+
+    `intensity_gain`: a soft / loud level moves the event's gain by LEVEL_DB
+    (the v10 rule). Off in v11: intensity will be a field on the event (Part 2),
+    so the label keeps the role's default gain until then. Distance levels
+    ("distant", "close") keep their offset in every mode.
+    `with_first_repeat`: in one step, a hit said together with a counted run
+    ("four bounces together with a doorbell") starts with the run's first hit.
+    Off (legacy) it queues after the run's last hit, as v10 data has it.
+    """
+
+    name: str = "legacy"
+    intensity_gain: bool = True
+    with_first_repeat: bool = False
+
+
+LEGACY = GenMode()  # exactly the v10 template rules: the v10 data reproduces bit for bit
+V11 = GenMode("v11", intensity_gain=False, with_first_repeat=True)
+
+
+def unsupported_events(mentions: list[dict]) -> list[SpecEvent]:
+    """The events a mention of something ORB cannot make adds to the label.
+
+    `mentions` are {"text", "label", "negated"} dicts (a dog barking, music, a
+    voice). Today none: the label leaves them out. In Part 2 a mention that is
+    not negated becomes an `unknown` event here, and only here. A negated
+    mention ("no music") never adds anything.
+    """
+    return []
+
+
 def _cont(role: str) -> bool:
     return role in CONTINUOUS
 
 
-def compose(intent: Intent) -> Spec:
+def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
     """Lay an intent out as a Spec, deterministically.
 
     Continuous sources (typing, birds, a siren) start together and run under
     everything else; impulsive ones (a knock, a gunshot) queue one after the
     other with a natural gap. A counted run spaces its hits by `SPACING`. A
     later step ("... then ...") starts when the step before has had its say.
+
+    Timing words move items: `Item.at` "start" opens the clip, "end" closes it
+    (at the very end of a stated duration), "middle" sits halfway through;
+    `Item.after` "pause" leaves a gap before the item's step, "right_after"
+    starts it the moment the step before ends. An intent with more events than
+    MAX_EVENTS is an error, never cut: a label must hold every sound asked for.
+    `mode` holds the switches that differ between v10 and v11 labels (`GenMode`).
     """
+    if n_events(intent) > MAX_EVENTS:
+        raise ValueError(f"intent has {n_events(intent)} events, more than MAX_EVENTS={MAX_EVENTS}")
     start0 = 0.5 if intent.texture != NO_BED else 0.1
-    placed: list[tuple[str, float, float, float, float]] = []  # role, t, dur, gain, pan
+    placed: list[tuple[str, float, float, float, float, str | None]] = []  # role, t, dur, gain, pan, at
+    items = [it for step in intent.steps for it in step]
+    starts = [it for it in items if it.at == "start"]
+    ends = [it for it in items if it.at == "end"]
+    middles = [it for it in items if it.at == "middle"]
+    flow = [[it for it in step if it.at is None] for step in intent.steps]
+    steps = ([starts] if starts else []) + [s for s in flow if s] + ([ends] if ends else [])
     cursor = start0
-    for step in intent.steps:
+    prev_hits = False
+    for si, step in enumerate(steps):
+        gap = next((it.after for it in step if it.after), None) if si > 0 else None
+        if gap == "pause":
+            cursor += GAPS["pause"]
+        elif gap == "right_after":
+            cursor = max(start0, cursor - 0.2 - (0.25 if prev_hits else 0.0))
         conts = [it for it in step if _cont(it.role)]
         hits = [it for it in step if not _cont(it.role)]
         step_end = cursor
@@ -741,31 +849,53 @@ def compose(intent: Intent) -> Spec:
             t = cursor + 0.3 * j
             for k in range(it.count if it.role in COUNTABLE else 1):
                 pan = _pan(it, k, it.count if it.role in COUNTABLE else 1)
-                placed.append((it.role, t, dur, _gain(it, k), pan))
+                placed.append((it.role, t, dur, _gain(it, k, mode), pan, it.at))
             step_end = max(step_end, t + min(dur, 2.5 if hits else dur))
         hit_t = cursor + (0.5 if conts else 0.0)
+        last_start = None
+        last_run = False  # the hit item before was a counted run (more than one event)
         for it in hits:
-            dur = _dur(it)
-            n = it.count if it.role in COUNTABLE else 1
-            for k in range(n):
-                placed.append((it.role, hit_t, dur, _gain(it, k), _pan(it, k, n)))
-                if k < n - 1:
-                    hit_t += SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
-            hold = HOLD.get(it.role, min(dur, 0.6))
-            hit_t += dur if hold is None else min(hold, dur)
-            hit_t += 0.25
+            if it.after == "with" and last_start is not None:  # "at the same time" as the hit before
+                step_end = max(step_end, _lay_hits(it, last_start, placed, mode))
+                continue
+            if mode.with_first_repeat and last_run:  # together with a run: start with its first hit
+                end = _lay_hits(it, last_start, placed, mode)
+                hit_t = max(hit_t, end)
+                step_end = max(step_end, hit_t)
+                last_run = False
+                continue
+            last_start = hit_t
+            last_run = it.role in COUNTABLE and it.count > 1
+            hit_t = _lay_hits(it, hit_t, placed, mode)
             step_end = max(step_end, hit_t)
+        prev_hits = bool(hits)
         cursor = step_end + 0.2
-    natural_end = max([t + d for _, t, d, _, _ in placed], default=start0 + 2.0)
+    flow_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
+    if middles:
+        mid = 0.5 * (float(intent.duration) if intent.duration is not None else flow_end)
+        for it in middles:
+            if _cont(it.role):
+                for k in range(it.count if it.role in COUNTABLE else 1):
+                    placed.append((it.role, mid, _dur(it), _gain(it, k, mode), _pan(it, k, 1), "middle"))
+            else:
+                _lay_hits(it, mid, placed, mode)
+    natural_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
     if intent.duration is not None:
         duration = float(intent.duration)
     else:
         duration = min(30.0, max(2.0, np.ceil((natural_end + (0.6 if intent.texture != NO_BED else 0.3)) * 2) / 2))
+    if ends and intent.duration is not None and natural_end <= duration - 0.2:
+        # "at the end" of a stated length: the closing items finish just before it ends
+        tail = [p for p in placed if p[5] == "end"]
+        shift = (duration - 0.3) - max(t + d for _, t, d, _, _, _ in tail)
+        if shift > 0:
+            placed = [(r, t + shift, d, g, p, a) if a == "end" else (r, t, d, g, p, a) for r, t, d, g, p, a in placed]
+        natural_end = max(t + d for _, t, d, _, _, _ in placed)
     scale = 1.0
     if intent.duration is not None and natural_end > duration - 0.2:
         scale = max(0.05, (duration - 0.2) / max(natural_end, 1e-6))
     events: list[SpecEvent] = []
-    for role, t, dur, gain, pan in placed[:MAX_EVENTS]:
+    for role, t, dur, gain, pan, _ in placed:
         t = quantize_time(min(t * scale, duration - 0.1))
         d = dur * scale if scale < 1.0 else dur
         if intent.duration is not None and _cont(role) and scale == 1.0:
@@ -781,6 +911,24 @@ def compose(intent: Intent) -> Spec:
     return Spec(float(duration), texture, intent.mood, events)
 
 
+def n_events(intent: Intent) -> int:
+    """How many events `compose` lays out for `intent`: a counted run is one event per hit."""
+    return sum(it.count if it.role in COUNTABLE else 1 for step in intent.steps for it in step)
+
+
+def _lay_hits(it: Item, hit_t: float, placed: list, mode: GenMode = LEGACY) -> float:
+    """Place an impulsive item's run from `hit_t`; return when the next one may start."""
+    dur = _dur(it)
+    n = it.count if it.role in COUNTABLE else 1
+    for k in range(n):
+        placed.append((it.role, hit_t, dur, _gain(it, k, mode), _pan(it, k, n), it.at))
+        if k < n - 1:
+            hit_t += SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
+    hold = HOLD.get(it.role, min(dur, 0.6))
+    hit_t += dur if hold is None else min(hold, dur)
+    return hit_t + 0.25
+
+
 def _dur(it: Item) -> float:
     d = EVENT_STYLE[it.role][3]
     if it.length:
@@ -788,8 +936,9 @@ def _dur(it: Item) -> float:
     return d
 
 
-def _gain(it: Item, k: int) -> float:
-    g = EVENT_STYLE[it.role][2] + (MODS[it.level][1] if it.level else 0.0)
+def _gain(it: Item, k: int, mode: GenMode = LEGACY) -> float:
+    lv = it.level if it.level and (mode.intensity_gain or it.level not in INTENSITY_LEVELS) else None
+    g = EVENT_STYLE[it.role][2] + (LEVEL_DB[lv] if lv else 0.0)
     if it.role == "bird_chirp" and k % 2 == 1:
         g -= 4.0
     return float(np.clip(g, -30.0, 0.0))
@@ -887,6 +1036,7 @@ def sample_intent(rng: np.random.Generator) -> Intent:
             intent.mood = m
             intent.words["mood"] = m
         _maybe_duration(rng, intent)
+        _maybe_space(rng, intent, say_distance=False)
         return intent
     # Pick a place first (or none), then sounds that fit it, with some strays.
     place_mode = rng.random()
@@ -898,6 +1048,11 @@ def sample_intent(rng: np.random.Generator) -> Intent:
     n_items = int(rng.choice([1, 1, 1, 2, 2, 2, 3, 3, 4]))
     if r < 0.17:
         n_items = 0  # just a bed: "rain on a window", "forest ambience"
+        if tex == NO_BED:
+            tex = str(rng.choice(TEXTURES_ALL))
+    big = r < 0.27 and n_items > 0  # a longer request: three to five sounds over a named bed, framed as a scene
+    if big:
+        n_items = int(rng.choice([3, 3, 4, 4, 5]))
         if tex == NO_BED:
             tex = str(rng.choice(TEXTURES_ALL))
     roles: list[str] = []
@@ -922,8 +1077,8 @@ def sample_intent(rng: np.random.Generator) -> Intent:
         items.append(it)
     # Keep within MAX_EVENTS.
     while sum(it.count for it in items) > MAX_EVENTS:
-        big = max(items, key=lambda x: x.count)
-        big.count -= 1
+        most = max(items, key=lambda x: x.count)
+        most.count -= 1
     # Steps: all at once, all in sequence, or a mix.
     steps: list[list[Item]] = []
     seq = rng.random()
@@ -934,7 +1089,7 @@ def sample_intent(rng: np.random.Generator) -> Intent:
     else:
         cut = int(rng.integers(1, len(items)))
         steps = [items[:cut], items[cut:]]
-    texture_said = tex != NO_BED and rng.random() < 0.75
+    texture_said = tex != NO_BED and (big or rng.random() < 0.75)
     if not texture_said:
         tex = _implied_texture(items)
     if not items and tex == NO_BED:
@@ -946,8 +1101,34 @@ def sample_intent(rng: np.random.Generator) -> Intent:
     intent = Intent(steps, tex, mood)
     intent.words["texture_said"] = texture_said
     intent.words["mood_said"] = mood_said
+    if big:
+        intent.words["frame"] = str(rng.choice(FRAMES))
     _maybe_duration(rng, intent)
+    _maybe_space(rng, intent)
+    if rng.random() < 0.15:
+        intent.words["roleless"] = str(rng.choice(ROLELESS))
     return intent
+
+
+SPACE_P = 0.2  # share of prompts that name a place the rules read as a space
+
+
+def _maybe_space(rng, intent: Intent, say_distance: bool = True) -> None:
+    """Sometimes say where it is ("in a cathedral") and how far one sound is."""
+    if rng.random() >= SPACE_P:
+        return
+    space = str(rng.choice(list(SPACE_PLACES)))
+    intent.words["space_phrase"] = str(rng.choice(SPACE_PLACES[space]))
+    if space in INDOOR_SPACES and intent.words.get("texture_said") and intent.texture in OUTDOOR_BEDS:
+        intent.words["texture_said"] = False  # not "at the beach in a closet"
+        items = [it for step in intent.steps for it in step]
+        intent.texture = _implied_texture(items) if items else "room_cold"
+    items = [it for step in intent.steps for it in step]
+    if say_distance and items and rng.random() < 0.5:
+        it = items[int(rng.integers(len(items)))]
+        it.dist_word = str(rng.choice(DIST_WORDS))
+        if it.level in ("distant", "close"):
+            it.level = None
 
 
 def _maybe_duration(rng, intent: Intent) -> None:
@@ -971,8 +1152,20 @@ def _implied_mood(items: list[Item], tex: str) -> str:
     return TEXTURE_MOOD.get(tex, "neutral")
 
 
-def _phrase(rng, it: Item) -> str:
-    raw = str(rng.choice(ROLE_PHRASES[it.role]))
+@dataclass(frozen=True)
+class Lexicon:
+    """The phrase tables `say` draws from: role phrases, bed places, beds said bare."""
+
+    roles: dict
+    places: dict
+    bare: dict
+
+
+LEGACY_LEX = Lexicon(ROLE_PHRASES, TEXTURE_PLACES, TEXTURE_BARE)  # the v10 tables (v11 grows them: orb.freetext_v11)
+
+
+def _phrase(rng, it: Item, lex: Lexicon = LEGACY_LEX) -> str:
+    raw = str(rng.choice(lex.roles[it.role]))
     sing, _, plural = raw.partition("|")
     count = it.count if it.role in COUNTABLE or it.role == "bird_chirp" else 1
     if it.role == "bird_chirp":
@@ -980,7 +1173,12 @@ def _phrase(rng, it: Item) -> str:
         sing = sing if count > 1 or "a " in sing or sing in ("chirps",) else str(rng.choice(["a bird chirping", "a little bird", "a single bird", "one bird singing"]))
         count = 1
     text = sing
-    if count > 1:
+    if count > 1 and it.role in STRIKES and rng.random() < 0.4:
+        n = NUM_NAMES[count] if rng.random() < 0.7 else str(count)
+        text = str(rng.choice(STRIKES[it.role])).format(n=n)
+    elif count > 1 and rng.random() < 0.12:
+        text = f"{sing} {count} times"  # "knock 3 times", digits and all
+    elif count > 1:
         if plural and rng.random() < 0.7:
             text = f"{rng.choice(NUMBER_WORDS[count])} {plural}"
         else:
@@ -989,12 +1187,15 @@ def _phrase(rng, it: Item) -> str:
         text = ("an " if text[0] in "aeiou" else "a ") + text
     if it.level:
         w = str(rng.choice(MODS[it.level][0]))
+        it.said = w
         text = _modify(rng, text, w)
     if it.length:
         w = str(rng.choice(LENGTH_MODS[it.length][0]))
         text = _modify(rng, text, w)
     if it.side:
         text = f"{text} {rng.choice(PAN_MODS[it.side][0])}"
+    if it.dist_word:
+        text = f"{text} {it.dist_word}"
     return text
 
 
@@ -1010,14 +1211,18 @@ def _modify(rng, text: str, w: str) -> str:
     return f"{w} {text}"
 
 
-def say(rng: np.random.Generator, intent: Intent) -> str:
-    """One free-text way to ask for `intent`."""
+def say(rng: np.random.Generator, intent: Intent, lex: Lexicon = LEGACY_LEX, mentions: list | None = None) -> str:
+    """One free-text way to ask for `intent` (a `sample_intent` intent).
+
+    `mentions`, when given, receives each mention of something ORB cannot make
+    that the text puts in, as {"text", "frame"} (the v11 source records them on
+    the intent, for `unsupported_events`). It draws nothing from `rng`."""
     if "scene" in intent.words:
         body = intent.words["scene"]
         if intent.words.get("mood"):
             body = _with_mood(rng, body, intent.mood)
     else:
-        steps = [[_phrase(rng, it) for it in step] for step in intent.steps]
+        steps = [[_phrase(rng, it, lex) for it in step] for step in intent.steps]
         groups = []
         for parts in steps:
             if len(parts) == 1:
@@ -1031,11 +1236,11 @@ def say(rng: np.random.Generator, intent: Intent) -> str:
         place = ""
         if intent.words.get("texture_said"):
             if sounds and rng.random() < 0.8:
-                place = str(rng.choice(TEXTURE_PLACES[intent.texture]))
+                place = str(rng.choice(lex.places[intent.texture]))
             else:
-                place = str(rng.choice(TEXTURE_BARE[intent.texture] + TEXTURE_PLACES[intent.texture]))
+                place = str(rng.choice(lex.bare[intent.texture] + lex.places[intent.texture]))
         if not sounds:
-            body = place or str(rng.choice(TEXTURE_BARE[intent.texture]))
+            body = place or str(rng.choice(lex.bare[intent.texture]))
         elif not place:
             body = sounds
         else:
@@ -1045,22 +1250,33 @@ def say(rng: np.random.Generator, intent: Intent) -> str:
             elif o < 0.75:
                 body = f"{place}, {sounds}" if place.startswith(("in ", "on ", "at ", "by ", "near ", "next ", "under ", "around ", "aboard ", "during ", "with ", "late ", "outside ", "inside", "indoors")) else f"{place} with {sounds}"
             elif o < 0.9:
-                bare = str(rng.choice(TEXTURE_BARE[intent.texture]))
+                bare = str(rng.choice(lex.bare[intent.texture]))
                 body = f"{sounds} {rng.choice(['over', 'with', 'and', 'in', 'under'])} {bare}"
             else:
                 body = f"{sounds}. {place}"
         if intent.words.get("mood_said"):
             body = _with_mood(rng, body, intent.mood)
+    space_phrase = intent.words.get("space_phrase")
+    if space_phrase:
+        body = f"{body} {space_phrase}" if rng.random() < 0.7 else f"{space_phrase}, {body}"
+    if intent.words.get("frame"):
+        body = intent.words["frame"].format(b=body)
     if intent.duration is not None:
         body = _with_duration(rng, body, intent.duration)
     if rng.random() < 0.15:
         x = str(rng.choice(UNSUPPORTED))
-        frame = str(rng.choice(UNSUPPORTED_FRAMES))
+        # With a place, "a dog in the distance" would put every sound far away.
+        frame = str(rng.choice(UNSUPPORTED_FRAMES[:-1] if space_phrase else UNSUPPORTED_FRAMES))
         if frame.startswith(("no ", "without ", "(no ", "but no ", "minus ")):
             x = x.split(" ", 1)[1] if x.startswith(("a ", "an ")) else x
+        if mentions is not None:
+            mentions.append({"text": x, "frame": frame})
         frame = frame.format(x=x)
         body = f"{body}, {frame}" if rng.random() < 0.7 else f"{frame}, {body}"
-    text = str(rng.choice(FILLERS)) + body + str(rng.choice(SUFFIXES))
+    if intent.words.get("roleless"):
+        body = f"{body}, {intent.words['roleless']}" if rng.random() < 0.6 else f"{body}. {intent.words['roleless']}"
+    filler = str(rng.choice(FILLERS))
+    text = ("" if intent.words.get("frame") else filler) + body + str(rng.choice(SUFFIXES))
     text = _typos(rng, text)
     c = rng.random()
     if c < 0.08:
@@ -1127,6 +1343,32 @@ def _typos(rng, text: str) -> str:
     return " ".join(words)
 
 
-def sample_pair(rng: np.random.Generator) -> tuple[str, Spec]:
+def label(text: str, intent: Intent, mode: GenMode = LEGACY) -> Spec:
+    """The Spec for a prompt: `compose`, with the place and distances read by the
+    same rules the prompt path uses (`orb.spacewords`), so the planner's space
+    and distance tokens agree with them. With a place the rules take the distance
+    words out of the planner's text, so a "distant" sound keeps its gain and gets
+    a distance instead. Mentions of things ORB cannot make go through
+    `unsupported_events` (none today)."""
+    _, hint = read_space(text)
+    if not hint:
+        spec = compose(intent, mode)
+    else:
+        steps = [[Item(it.role, it.count, None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
+                       else it.level, it.length, it.side, at=it.at, after=it.after) for it in step]
+                 for step in intent.steps]
+        plain = Intent(steps, intent.texture, intent.mood, intent.duration, intent.words)
+        spec = apply_space(compose(plain, mode), hint)
+    extra = unsupported_events(intent.words.get("unsupported") or [])
+    if extra:
+        spec = Spec(spec.duration, spec.texture, spec.mood, sorted(spec.events + extra, key=lambda e: (e.t, e.role)),
+                    spec.bed_db, space=spec.space)
+    return spec
+
+
+def sample_pair(rng: np.random.Generator, mode: GenMode = LEGACY) -> tuple[str, Spec]:
+    """One v10 template pair. `mode` changes only the label (`GenMode`); the
+    v11 template source with the error classes is `orb.freetext_v11`."""
     intent = sample_intent(rng)
-    return say(rng, intent), compose(intent)
+    text = say(rng, intent)
+    return text, label(text, intent, mode)
