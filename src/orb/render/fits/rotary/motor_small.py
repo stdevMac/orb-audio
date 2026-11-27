@@ -151,7 +151,7 @@ PRESET = {
  "handset": ['stop_compress'],
  "thin": 0,
  "event": 0,
- "head_db": -1.85,
+ "head_db": -6.29,
 }
 
 PROVENANCE = (

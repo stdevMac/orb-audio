@@ -1,6 +1,7 @@
 """Fit the rotary engine's machine families from open recordings.
 
     PYTHONPATH=src:scripts python scripts/fit_rotary.py [family ...] [--jobs 4] [--dry]
+    PYTHONPATH=src:scripts python scripts/fit_rotary.py family ... --rehead   (head_db only, no fit)
 
 Each family is fitted from its clips (CC0 / CC-BY, FSD50K) minus a quarter
 of the uploaders, held out for `scripts/eval_rotary.py`, and written to
@@ -28,9 +29,13 @@ def main(argv=None) -> int:
     ap.add_argument("--diag", default=os.path.expanduser("~/orb-work/rotary/diag.json"))
     ap.add_argument("--resume", action="store_true",
                     help="skip families whose preset and diagnostics this run already wrote (after a crash)")
+    ap.add_argument("--rehead", action="store_true",
+                    help="no fit: recompute head_db (rotary.headroom) of the presets as installed and rewrite them")
     a = ap.parse_args(argv)
-    man = rotary.manifest()
     out_dir = a.out or rotary.OUT
+    if a.rehead:
+        return rehead(a.families, out_dir)
+    man = rotary.manifest()
     os.makedirs(os.path.dirname(a.diag), exist_ok=True)
     for name in a.families:
         old = {}
@@ -52,6 +57,24 @@ def main(argv=None) -> int:
             json.dump(old, fh, indent=1, default=str)
         os.replace(tmp, a.diag)
         sys.stdout.flush()
+    return 0
+
+
+def rehead(families: list[str], out_dir: str) -> int:
+    """head_db of each installed preset recomputed by `rotary.headroom` (every other number
+    kept as written) and the preset rewritten through `rotary.write_preset`, provenance
+    and note kept. For a fix of the headroom alone, without refitting."""
+    import importlib
+
+    for name in families:
+        mod = importlib.import_module(f"orb.render.fits.rotary.{name}")
+        preset = dict(mod.PRESET)
+        old = float(preset.get("head_db", 0.0))
+        preset["head_db"], peak = rotary.headroom(preset)
+        note = mod.__doc__.split("Numbers only (no audio). ", 1)[1].rstrip("\n")
+        print(f"{name}: head_db {old:g} -> {preset['head_db']:g} (probe peak before the ceiling {peak:.4f})", flush=True)
+        if preset["head_db"] != old:
+            rotary.write_preset(name, preset, list(mod.PROVENANCE), out_dir, note=note)
     return 0
 
 

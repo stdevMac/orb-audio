@@ -1,7 +1,212 @@
-# Rotary engine (P9): results, 2026-11-26
+# Rotary engine (P9): results
+
+The exit section comes first (P3 presets, 2026-11-27). The g12 round (2026-11-26) follows unchanged below it.
+Every number here was run on orb5; nothing was computed on the Mac.
+
+## Exit, 2026-11-27: P3 presets and the headroom fix
+
+Tree: the stage copy at b6244df (v02/rotary 0c2be4d + P3 presets + this pass). It was gated on orb5, and the
+source md5 was checked unchanged from the start of the run to its end.
+
+Raw outputs, with every log, are in `~/orb-results/rotary/final/`:
+- `evidence_rotary.tsv` / `.json`
+- `eval_final.json`
+- `probe_clicks.txt` and `clicks_table.txt`
+
+### What changed since g12
+- **P2** (35493ca..8709ff0):
+  - No peak above the ceiling. The tilt draw is counted once, the whine reference is taken as rendered, and a
+    static backstop sits at 0.99.
+  - Firing dies out after drive-off.
+  - eval_rotary reads the rpm law by whole-comb shift.
+  - Fan: the blade pass is its own order, at +16.9 dB.
+  - Calibrate deflates jitter and drift and keeps its best read.
+  - Each family has its own nominal-speed quantile; the chainsaw is set at cutting speed (136 Hz).
+  - The whine nearest the blade order is dropped.
+- **P3** (0c2be4d, refit on orb5): calibrate reads the line target at the sweep's resolution (8192 frames,
+  hop 240).
+- **Headroom fix** (2cb21de, 76695eb, daf7829):
+  - The bug: `orb.fit.rotary.headroom()` read the probe peak after the engine's ceiling. A probe that reached the
+    ceiling read 0.99, which gave head_db = 20 log10(0.8 / 0.99) = -1.85 dB however far over it went.
+    motor_small and toothbrush had exactly that value. motor_small still hit the ceiling on 2-3 of 8 default renders.
+  - The fix: the probe now renders again at a lower `level` until it is under the ceiling, and scales the peak back.
+  - `fit_rotary.py --rehead` rewrote only `head_db`: motor_small went from -1.85 to -6.29 (true peak 1.65), and
+    toothbrush from -1.85 to -2.52 (true peak 1.07).
+  - After the fix, motor_small's default path does not reach the ceiling at any vary (max 0.97).
+  - A dry `--rehead` of all 14 (`rehead.txt`) also gave new values for four presets whose probe peak stays
+    under the ceiling: drill -1.57 to -0.71, engine_idle 0 to -0.51, engine_rev 0 to -0.99 and fan 0 to -0.50
+    (peaks 0.85-0.90).
+    - Only the two presets capped by the bug were rewritten. The four were left as gated: none of them reaches
+      the ceiling on a default path.
+    - Why their fitted value differs from today's probe was not traced. One possibility is that the fit probed
+      the preset before `write_preset` rounding.
+- **`scripts/evidence_rotary.py`** (new) builds the exit evidence table, the hygiene battery and the listening set.
+
+### Gates (orb5)
+- `scripts/eval_noise.py`: `targets: OK`. eval_noise renders roles, textures and UI cues but no rotary preset. The
+  hygiene column's noise check therefore means "gate passed on this tree", not a per-preset measurement.
+- `tests/test_render_baseline.py`: `188 passed in 74.02s (0:01:14)`. Bit-identical.
+- `tests/test_rotary.py`: `76 passed in 294.85s (0:04:54)`
+- `pytest tests`: `1790 passed, 14 skipped, 9 warnings in 2455.46s (0:40:55)`
+- `eval_rotary.py`: `families failing: 10/11 (+ 3 thin, not counted)`, `targets: 10 FAILED`. Same as P2 and P3.
+
+### eval_rotary, P2 against P3
+Columns: fused engine / real floor / CLAP top-1 engine / CLAP real / failed targets.
+
+| family | P2 | P3 (= final) |
+|---|---|---|
+| engine_idle | 0.738 / 0.402 / 0.00 / 0.00 / 5 | same |
+| engine_rev | 0.806 / 0.423 / 0.00 / 0.50 / 5 | same |
+| fan | 0.311 / 0.347 / 0.50 / 0.125 / 0 | same |
+| drill | 0.779 / 0.451 / 0.125 / 0.75 / 4 | same |
+| vacuum | 0.432 / 0.301 / 0.00 / 0.00 / 2 | **0.423** / 0.301 / 0.00 / 0.00 / 2 |
+| motor_hum | 1.107 / 0.586 / 0.00 / - / 3 | same |
+| motor_small | 1.004 / 0.586 / 0.00 / 0.00 / 3 | same |
+| lawn_mower | 0.710 / 0.405 / 0.50 / 0.375 / 2 | same |
+| chainsaw | 0.798 / 0.296 / 0.00 / 0.875 / 5 | same |
+| toothbrush | 1.099 / 0.376 / 0.125 / 0.625 / 6 | same |
+| circular_saw | 0.753 / 0.457 / 0.00 / 0.60 / 1 | same |
+| helicopter | 0.782 / 0.330 / 0.125 / 1.00 / 3 | same |
+| blender | - / - / 0.25 / - / 1 | - / - / **0.50** / - / 1 |
+| hair_dryer | - / - / 1.00 / - / 3 | same |
+
+The final run (after the rehead) equals P3 on every fused, CLAP and failure line. refdist is level-normalised, so
+the gain change only moved the eval's own peak reading: motor_small 0.99 to 0.617, toothbrush 0.787 to 0.729.
+
+### Evidence table (`evidence_rotary.tsv`, one row per sound)
+
+How the table was measured:
+- Each preset and each incumbent gets 24 default-path renders (seeds 1000-1023).
+- `fused` is the median of three sets of 8, each set against the class's real reference with the fitted clips
+  excluded. `floor` is that reference's real leave-one-out floor at the same set size.
+- The CLAP judge is top-1 over the 14 rotary prompts, a closed set. It is read on the renders and on every real
+  clip of the family. Because the set is closed, hair_dryer and blender act as catch-alls for broadband sound,
+  so the real clips' share on the same wrong label is given in brackets.
+- The AST judge (top-1 on the class's AudioSet labels) is in the TSV note column.
+- `proto` is always `all`, because the rotary engine has no prototypes.
+- Hygiene is checked on 96 renders per preset (8 seeds x 4 ramps x vary 0/1/2). The checks are clicks, the first
+  and last sample, DC, determinism, the stop tail and the ceiling.
+  - `evidence_rotary.py` also runs the ceiling check on the 24 table renders.
+  - A box-only probe (`clicks_table.txt`) runs the click check on them: there are 0 clicks on every preset
+    except motor_small, which has 5 clicks on seed 1021.
+
+| sound | ref (n real) | fused | floor | ratio | CLAP render / real | confused with (real) | AST render / real | incumbent: fused, CLAP, AST | tier | best |
+|---|---|---|---|---|---|---|---|---|---|---|
+| engine_idle | fsd Idling (46) | 0.723 | 0.402 | 1.80 | 0.00 / 0.00 | helicopter 0.46 (0.06) | 0.00 / 0.14 | role:engine 0.735, 0.00, 0.33 | C | incumbent |
+| engine_rev | fsd Accelerating (45) | 0.806 | 0.423 | 1.91 | 0.00 / 0.52 | hair_dryer 0.46 (0.01) | 0.00 / 0.11 | role:engine 0.857, 0.00, 0.50 | C | incumbent |
+| fan | fsd Mechanical_fan (31) | 0.311 | 0.347 | 0.90 | 0.25 / 0.25 | hair_dryer 0.54 (0.28) | 0.00 / 0.02 | core:fan 0.372, 0.08, 0.00 | **A** | **engine** |
+| drill | fsd Drill (88) | 0.737 | 0.451 | 1.63 | 0.29 / 0.60 | hair_dryer 0.50 (0.03) | 0.21 / 0.21 | role:drill 0.593, 0.75, 0.00 | C | incumbent |
+| vacuum | esc+fsd (59) | 0.423 | 0.301 | 1.41 | 0.00 / 0.05 | blender 0.71 (0.19) | 0.00 / 0.26 | role:vacuum_cleaner 0.307, 0.00, 0.42 | C | incumbent |
+| motor_hum | fsd motor tags (103) | 1.107 | 0.586 | 1.89 | 0.00 / 0.12 | hair_dryer 0.33 (0.12) | 0.00 / 0.00 | role:washing_machine 1.012, 0.33, 0.00 | C | incumbent |
+| motor_small | fsd motor tags (104) | 1.004 | 0.586 | 1.71 | 0.00 / 0.00 | toothbrush 0.79 (0.12) | 0.00 / 0.12 | role:washing_machine 0.939, 0.00, 0.00 | **F** | incumbent |
+| lawn_mower | fsd tags (25) | 0.725 | 0.405 | 1.79 | 0.38 / 0.78 | hair_dryer 0.50 (0.00) | 0.25 / 0.42 | role:lawn_mower 0.779, 0.00, 0.00 | C | incumbent |
+| chainsaw | esc+fsd (46) | 0.799 | 0.296 | 2.70 | 0.08 / 0.78 | blender 0.50 (0.04) | 0.00 / 0.33 | role:chainsaw 0.573, 0.38, 0.92 | C | incumbent |
+| toothbrush | esc+fsd (76) | 1.092 | 0.376 | 2.90 | 0.38 / 0.54 | hair_dryer 0.54 (0.04) | 0.00 / 0.19 | role:brushing_teeth 0.769, 1.00, 0.00 | C | incumbent |
+| circular_saw | fsd Power_tool (153) | 0.717 | 0.457 | 1.57 | 0.00 / 0.58 | blender 0.67 (0.26) | 0.08 / 0.11 | role:hand_saw 0.871, 0.00, 0.00 | C | incumbent |
+| helicopter | esc+fsd (51) | 0.786 | 0.330 | 2.38 | 0.04 / 0.89 | hair_dryer 0.62 (0.00) | 0.00 / 0.29 | role:helicopter 0.437, 1.00, 0.75 | C | incumbent |
+| blender | - | - | - | - | 0.42 / 0.25 | hair_dryer 0.58 (0.50) | - | - | C | none |
+| hair_dryer | - | - | - | - | 1.00 / 1.00 | - | - | - | C | none |
+
+**Tier counts:** A 1 (fan), B 0, C 12, F 1 (motor_small). **Best:** engine 1, incumbent 11, none 2.
+
+Tier B needs two things: fused < 0.8, and no more confusion than the real clips have. Seven C presets meet the
+fused test and miss on confusion alone:
+- engine_idle
+- drill
+- vacuum
+- lawn_mower
+- chainsaw (0.799)
+- circular_saw
+- helicopter
+
+engine_rev misses on fused (0.806). motor_hum and toothbrush miss on fused > 1.
+
+Outliers, flagged:
+- **Far from real.** chainsaw is at 2.70 times its floor and toothbrush at 2.90. motor_hum, motor_small and
+  toothbrush have fused ≥ 1.0.
+- **The median depends on the draw** (set-to-set spread over 0.05):
+  - engine_rev 0.806 / 0.803 / 0.869
+  - engine_idle 0.738 / 0.723 / 0.689
+  - circular_saw 0.753 / 0.717 / 0.686
+  - vacuum 0.423 / 0.389 / 0.449
+- **The judge does not hear the class** while it does for the real clips:
+  - engine_rev CLAP 0.00 against 0.52
+  - circular_saw 0.00 against 0.58
+  - helicopter 0.04 against 0.89
+  - chainsaw 0.08 against 0.78
+- **Thin or in-sample:** motor_hum (8 clips, none held out), blender (4) and hair_dryer (1).
+- **Data overlap:** FSD clip 258049 is in the held-out sets of both motor_small and toothbrush. That may be part
+  of why CLAP hears motor_small as toothbrush 79% of the time.
+- **Ceiling guard off the default path only** (start_stop / rev at vary ≥ 1, out of 96 battery renders):
+  - drill 2
+  - vacuum 1
+  - chainsaw 1
+  - motor_small 2
+
+  No preset engages the guard on the default path, in the battery or on the 24 table renders.
+
+### Which presets should replace a role
+- **Replace: fan.** The engine preset replaces `core:fan`. It is closer to real than core:fan (0.311 against
+  0.372, below the real floor), better on CLAP (0.25 against 0.08, equal to the real clips) and equal on AST.
+- **Do not replace, but these are the next candidates: lawn_mower and circular_saw.**
+  - Each is closer to real than its incumbent and no worse on either judge:
+    - lawn_mower 0.725 against role:lawn_mower 0.779, with CLAP 0.38 against 0.00 and AST 0.25 against 0.00;
+    - circular_saw 0.717 against role:hand_saw 0.871, which is not a circular saw anyway.
+  - Each is tier C only because CLAP's closed set calls it hair_dryer (0.50, real 0.00) or blender (0.67, real
+    0.26).
+  - Under the rule they stay with the incumbent. They are the first to revisit when the tiers are recalibrated
+    against the user's ears.
+- **Do not replace: engine_idle, engine_rev, drill, vacuum, motor_hum, motor_small, chainsaw, toothbrush,
+  helicopter.**
+  - For each, the incumbent is closer to real, better on a judge, or both.
+  - engine_idle and engine_rev are slightly closer than role:engine (0.723 against 0.735, and 0.806 against
+    0.857) but worse on AST (0.00 against 0.33 / 0.50). core:engine_idle (0.489) is closer than both.
+- **No incumbent: blender and hair_dryer.** They are tier C because there is no reference to measure them against.
+  The resolver should not point at them; they are served by an honest "unknown" unless the user's ears say
+  otherwise.
+
+### Columns written as `-`, and why
+- blender and hair_dryer:
+  - ref_class, n_real, fused, floor, ratio, incumbent, inc_fused and inc_judge are `-`. There is no reference
+    class with enough open recordings (4 and 1 clips, all used in the fit), and no role covers either sound.
+  - The AST judge needs a reference label set and is not computed.
+  - The tier is capped at C, because A and B need a distance.
+- hair_dryer `confused_with`: every render was named hair_dryer, so there is no wrong class.
+- `proto`: only `all`, as above.
+
+### motor_small: tier F (clicks), diagnosed, not fixed
+- **Where it clicks:**
+  - 6 of 96 battery renders: seed 6 at rev/vary 1 and at auto, steady, rev and start_stop at vary 2, plus
+    seed 3 at start_stop/vary 2.
+  - 1 of the 24 table renders (seed 1021, 5 clicks).
+  - No other preset clicks anywhere.
+- **Cause** (`probe_clicks.txt`):
+  - motor_small is the only preset whose fitted harmonic phases (`ph`) are all zero. Each cycle's pulse is
+    therefore a zero-phase band-limited impulse.
+  - It also has by far the widest f0 spread: `var.f0` is 1.82 oct, and the next widest is 0.93.
+  - When a draw or a rev puts f0 near 400 Hz, the impulse is 1-2 samples wide (up to 54 harmonics, to
+    21.6 kHz). Every cycle then trips the detector: the median spacing is 2.4 ms (one click per cycle), the jump
+    is 38% of the peak, and 13% of the energy is above 16 kHz.
+  - rev/vary 1/seed 6 has a single jump of 71% of the peak.
+- **Fix, stated but not applied:** give motor_small's pulse non-zero phases (fit them, or spread them where the
+  fit leaves zeros), cap its f0 spread, and refit motor_small only. It would not change what ships: at fused 1.004
+  it stays C at best, and role:washing_machine (0.939) stays closer.
+
+### Still open (unchanged by this pass)
+- circular_saw: f0 is about 3 oct off and there is no whine.
+- chainsaw: f0 is about 1 oct off (eval f0 error 1.03 oct).
+- fan: the main line is h2.
+- vacuum: the g2/g3 lines are missing.
+- engine_rev: too pure.
+- engine_idle: reads as a helicopter.
+- toothbrush and the two motors: fused about 1.0-1.1.
+- The rpm-law slope failures on engine_idle, engine_rev and helicopter are partly an eval artifact (see below).
+
+---
+
+# g12 round, 2026-11-26
 
 Presets: g12, commit c78b6c7 on v02/rotary, fitted on orb5 from FSD50K with leave-uploaders-out.
-Every number below was run on orb5; nothing was computed on the Mac.
 
 ## What changed in this pass
 

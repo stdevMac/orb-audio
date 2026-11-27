@@ -1386,7 +1386,13 @@ def headroom(preset: dict, secs: float = 3.0, seeds: int = 4) -> tuple[float, fl
     reference level. Not a limiter: one number for the whole preset, the waveform and
     the crest are untouched. Needed where the fitted level swings (slow modulation, revs)
     and crest of the real clips do not fit under full scale at the reference RMS.
-    -> (head_db, peak before)."""
+    -> (head_db, peak before).
+
+    The peak is read before the engine's ceiling: a probe render that reached the ceiling
+    was lowered by it (its peak reads CEILING whatever it was), so it is rendered again at
+    a lower `level` (a pure gain, applied before the ceiling) and scaled back. Reading the
+    lowered peak gave motor_small and toothbrush head_db -1.85 (= 0.8 / 0.99) and left
+    motor_small on the ceiling in a quarter of its default renders."""
     from ..render.engines import rotary as eng
 
     p = dict(preset)
@@ -1395,8 +1401,14 @@ def headroom(preset: dict, secs: float = 3.0, seeds: int = 4) -> tuple[float, fl
     n = int(secs * SR)
     for kw, vary in HEAD_PROBE:
         for s in range(seeds):
-            y = eng.render(p, n, SR, np.random.default_rng(100 + s), vary=vary, **kw)
-            peak = max(peak, float(np.abs(y).max()))
+            level = 1.0
+            while True:
+                y = eng.render(p, n, SR, np.random.default_rng(100 + s), vary=vary, level=level, **kw)
+                pk = float(np.abs(y).max())
+                if pk < eng.CEILING * (1.0 - 1e-9) or level < 1e-3:
+                    break
+                level *= 0.25
+            peak = max(peak, pk / level)
     head = min(0.0, 20.0 * np.log10(HEAD_PEAK / max(peak, 1e-9)))
     return float(np.round(head, 2)), peak
 
