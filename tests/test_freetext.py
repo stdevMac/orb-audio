@@ -363,7 +363,9 @@ def test_strikes_and_n_times_say_the_count():
     assert said == {True}
     texts = [freetext._phrase(rng, freetext.Item("knock", count=3)) for _ in range(300)]
     assert any(t.endswith("3 times") for t in texts)
-    assert any(t.startswith("several ") for t in texts) and any(t.startswith("a few ") for t in texts)
+    assert any(t.startswith("a few ") for t in texts) and not any(t.startswith("several ") for t in texts)
+    four = [freetext._phrase(rng, freetext.Item("knock", count=4)) for _ in range(300)]
+    assert any(t.startswith("several ") for t in four)
     two = [freetext._phrase(rng, freetext.Item("knock", count=2)) for _ in range(300)]
     assert any(t.startswith("a pair of ") for t in two) and any(t.startswith("a couple ") for t in two)
 
