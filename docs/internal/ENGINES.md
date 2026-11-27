@@ -312,3 +312,53 @@ analysis or the choice of clips and fit again; physical exponents
 - FSD50K clips are mono, so `coh` is not fitted from them
   (`orb.fit.texture.coherence` fits it from stereo material); the default
   coherence curve applies.
+
+## Engine: air
+
+`src/orb/render/engines/air.py` (presets in `src/orb/render/fits/air/`, fit by
+`orb.fit.air` through `scripts/fit_air.py`, proof `scripts/eval_air.py`,
+tests `tests/test_air.py`). The module docstring is the full reference; in
+short:
+
+| Kind | Families | Model |
+|---|---|---|
+| `bed` | wind, howl (wind through gaps), trees (wind in leaves), steam, whistle (kettle and steam whistles), hiss | Gaussian band noise with fitted band levels, its level moved in dB by one common gust process and eight band-group processes, variances per octave of modulation rate (0.03-32 Hz); fitted tones (whistles) |
+| `whoosh` | whoosh | the analysed events themselves: rise / fall envelope shapes, centroid trajectory (speed and Doppler), spectrum around the centroid, Aeolian tone |
+| `burst` | spray | attack / hold / release, hold spectrum, brighter onset, slow drift |
+
+- The modulation is fitted as the **excess over the floor**: a render of the
+  same spectrum with no modulation is measured exactly as the recording, and
+  an octave gets modulation only when the recording's variance is over that
+  floor by more than its sampling scatter. A steady hiss gets none, so it
+  does not wobble ("bubbles"); wind keeps its gusts and buffeting.
+- Physics over the fit: flow noise ~ U^6, jets ~ U^8 (Lighthill), whistle
+  pitch ~ U (Strouhal), U ~ sqrt(pressure); `decay` drops level and pitch
+  together; leaves in trees (hand-built, no reference class) ~ U^3.
+- Controls are keyword only and checked per family (`CONTROLS`); beds loop
+  seamlessly with `loop=True`. `gustiness` runs 0-2: at 3 the gustiest
+  fitted recordings put the extreme corner 13 dB over the default peak.
+  Inside a bed, the level 2 sd above the median (`HOLD_Z`) sits where the
+  fitted mean power would, whatever the gust strength, and a whistle or
+  leaves share that level with the noise; the render as a whole is then
+  levelled on its active RMS (below). Gustier air gets deeper lulls, not
+  louder peaks. The fit renders with the mean
+  held (`hold=False`), which is what its statistics are matched on.
+- howl, trees and whistle are chosen by the uploader's title inside the
+  broad classes (the corpus has no finer label) and come before the broad
+  families. A kettle-only family would have 3 clips by 3 uploaders, too few
+  for an uploader-held-out proof, so kettles are fitted with steam whistles.
+- Level (no limiter): every render is levelled on what was drawn, one
+  static gain: its active RMS (100 ms frames within 20 dB of the loudest)
+  is the preset's `rms`, the median of the family's training recordings as
+  uploaded, so a default sits where a real clip does; a render whose peak
+  would then pass `ceil` (0.63, 0.7 less a 10 % margin) is put with its
+  peak there instead. The level process is log-normal, so a few draws in
+  ten crest 20-25 dB (as the real clips do: their median crest is 14-25
+  dB); with the gain bounded instead by the worst draw and corner, as
+  before, defaults sat 4-18 dB under the real clips (whistle, steam,
+  whoosh, spray). `cal` in each preset records the levels, the peaks and
+  the share of default draws held at the ceiling. Fold fits are calibrated
+  on their own training clips. The expected-power hold (`HOLD_Z`) still
+  sets the relative level of whistles and leaves inside a bed.
+- No grammar role or token uses the engine yet; the comparison with the
+  hand-written roles is in `eval_air.py`.
