@@ -174,7 +174,8 @@ def used_first(refs: Path) -> set[str]:
 
 
 def build_embed(
-    cache: Path, jobs: int, chunk: int = 256, models: tuple[str, ...] = ("ast", "clap"), first: set[str] | None = None
+    cache: Path, jobs: int, chunk: int = 256, models: tuple[str, ...] = ("ast", "clap"), first: set[str] | None = None,
+    shard: tuple[int, int] = (0, 1),
 ) -> None:
     """AST + CLAP embeddings of every reference clip, in resumable chunks (``cache/embed_parts``).
 
@@ -183,6 +184,11 @@ def build_embed(
     running. The AST label probabilities are written for whatever clips have
     them (NaN rows for the rest): the purity check works on those. Clips whose
     key is in ``first`` are embedded before the others.
+
+    ``shard = (i, n)`` embeds only every n-th clip still to do, starting at i,
+    so n processes can share one pass. A shard run writes parts only; a later
+    run without a shard (any model list, e.g. ``clap`` once it is complete)
+    assembles ``embed.npz``.
     """
     import multiprocessing as mp
 
@@ -206,7 +212,8 @@ def build_embed(
         todo = [c for c in clips if c["key"] not in have]
         if first:
             todo.sort(key=lambda c: c["key"] not in first)  # stable: the used classes first
-        log(f"{model}: {len(have)} clips cached, {len(todo)} to do")
+        todo = todo[shard[0] :: shard[1]]
+        log(f"{model}: {len(have)} clips cached, {len(todo)} to do" + (f" (shard {shard[0]}/{shard[1]})" if shard[1] > 1 else ""))
         for a in range(0, len(todo), chunk):
             part = todo[a : a + chunk]
             keys = [c["key"] for c in part]
@@ -214,23 +221,36 @@ def build_embed(
                 xs = pool.map(_load_for_embed, [c["path"] for c in part], chunksize=16)
             if model == "ast":
                 e, probs, labels = ast_embed(xs)
-                (cache / "ast_labels.json").write_text(json.dumps(labels))
+                lab_tmp = cache / f"ast_labels.{os.getpid()}.tmp"
+                lab_tmp.write_text(json.dumps(labels))
+                os.replace(lab_tmp, cache / "ast_labels.json")
                 np.savez(tmp, keys=np.array(keys), e=e, probs=probs)
             else:
                 np.savez(tmp, keys=np.array(keys), e=clap_embed(xs))
             os.replace(tmp, parts / f"{model}_k{int(time.time() * 1000):013d}.npz")
             log(f"{model} {min(a + chunk, len(todo))}/{len(todo)}  {time.time() - t0:.0f} s")
+    if shard[1] > 1:
+        log("shard run: parts written, embed.npz left to a run without --shard")
+        return
     out: dict = {}
     order = [c["key"] for c in clips]
     for model in ("ast", "clap"):
         rows: dict = {}
         prob: dict = {}
+        want = set(order)
         for p in sorted(parts.glob(f"{model}_*.npz")):
+            # Read each array once and copy the rows out: z["e"][i] re-reads the whole array per key, and a
+            # view keeps that copy alive, which ran out of memory on an 8 GB box at 14k clips.
             with np.load(p) as z:
+                e = z["e"]
+                pr = z["probs"] if model == "ast" else None
                 for i, k in enumerate(z["keys"]):
-                    rows[str(k)] = z["e"][i]
-                    if model == "ast":
-                        prob[str(k)] = z["probs"][i]
+                    k = str(k)
+                    if k not in want:  # a clip pruned from the corpus
+                        continue
+                    rows[k] = e[i].copy()
+                    if pr is not None:
+                        prob[k] = pr[i].copy()
         if model == "ast" and prob:
             nan = np.full(len(next(iter(prob.values()))), np.nan, np.float16)
             out["probs"] = np.stack([prob.get(k, nan) for k in order])
@@ -774,6 +794,7 @@ def main() -> None:
     ap.add_argument("--refs", default="~/orb-work/refs")
     ap.add_argument("--build", choices=["features", "embed", "index"], default=None)
     ap.add_argument("--embed-models", default="ast,clap", help="with --build embed: which passes to run (parts are resumable)")
+    ap.add_argument("--shard", default="0/1", help="with --build embed: I/N, embed every N-th clip left to do from I (parallel passes)")
     ap.add_argument("--validate", action="store_true")
     ap.add_argument("--no-degradations", action="store_true", help="with --validate: skip (c), the slow part")
     a = ap.parse_args()
@@ -789,7 +810,11 @@ def main() -> None:
         print(f"features in {time.time() - t:.0f} s")
         return
     if a.build == "embed":
-        build_embed(cache, jobs, models=tuple(m for m in a.embed_models.split(",") if m in ("ast", "clap")), first=used_first(refs))
+        si, sn = (int(v) for v in a.shard.split("/"))
+        if not 0 <= si < sn:
+            raise SystemExit(f"--shard {a.shard}: want I/N with 0 <= I < N")
+        build_embed(cache, jobs, models=tuple(m for m in a.embed_models.split(",") if m in ("ast", "clap")),
+                    first=used_first(refs), shard=(si, sn))
         return
     if a.build == "index":
         build_index(refs, cache)
