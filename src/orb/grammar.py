@@ -263,6 +263,12 @@ SPACES = ("closet", "bathroom", "kitchen", "living_room", "corridor", "stairwell
 NO_SPACE = "none"
 SPACE_CHOICES = SPACES + (NO_SPACE,)
 DISTANCE_RANGE = (0.25, 300.0)  # m
+# The distances the planner can say (log-spaced metres; `spec_tokenizer` has a
+# token for each). A hand-written Spec may use any distance in DISTANCE_RANGE.
+DIST_BUCKETS = (0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0)
+# The farthest bucket that fits in each space, for sampled training Specs.
+SPACE_MAX_DIST = {"closet": 1.0, "bathroom": 2.0, "car": 1.0, "kitchen": 4.0, "living_room": 4.0, "next_room": 6.0,
+                  "corridor": 16.0, "stairwell": 12.0, "hall": 32.0, "cathedral": 48.0, "tunnel": 48.0, "cave": 32.0}
 
 
 def quantize_time(x: float) -> float:
@@ -482,7 +488,30 @@ def sample_scene(rng: np.random.Generator, kind: str | None = None) -> Spec:
     return Spec(duration, texture, mood, events)
 
 
-def sample_spec(rng: np.random.Generator) -> Spec:
+def sample_spec(rng: np.random.Generator, space_p: float = 0.0) -> Spec:
+    """A random Spec. With `space_p` > 0 that share of Specs also get a space
+    and some events a distance (`with_space`); at 0 the draws are as before."""
+    spec = _sample_spec(rng)
+    if space_p > 0.0 and rng.random() < space_p:
+        spec = with_space(rng, spec)
+    return spec
+
+
+def with_space(rng: np.random.Generator, spec: Spec) -> Spec:
+    """`spec` in a random space, some of its events at a plausible distance
+    (one of `DIST_BUCKETS`); one in five gets distances in a free field instead."""
+    space = NO_SPACE if rng.random() < 0.2 else str(rng.choice(SPACES))
+    top = SPACE_MAX_DIST.get(space, DIST_BUCKETS[-1])
+    choices = [d for d in DIST_BUCKETS if d <= top]
+    p_dist = 1.0 if space == NO_SPACE else 0.5
+    events = [SpecEvent(e.role, e.t, e.dur, e.gain_db, e.pan, e.seed, e.params,
+                        float(rng.choice(choices)) if rng.random() < p_dist else None) for e in spec.events]
+    if space == NO_SPACE and not any(e.distance is not None for e in events):
+        return spec
+    return Spec(spec.duration, spec.texture, spec.mood, events, spec.bed_db, space=space)
+
+
+def _sample_spec(rng: np.random.Generator) -> Spec:
     if rng.random() < SCENE_P:
         return sample_scene(rng)
     # Half-second steps from 2 s to 30 s: agents ask for short UI cues as well
@@ -596,8 +625,8 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
     )
 
 
-def sample_score(rng: np.random.Generator, with_music: bool = True) -> Score:
-    return score_from_spec(sample_spec(rng), with_music=with_music)
+def sample_score(rng: np.random.Generator, with_music: bool = True, space_p: float = 0.0) -> Score:
+    return score_from_spec(sample_spec(rng, space_p), with_music=with_music)
 
 
 def caption(score: Score) -> str:

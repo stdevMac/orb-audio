@@ -97,7 +97,10 @@ def test_spec_tokenizer_round_trips_new_roles():
     tok = SpecTokenizer()
     from orb.score import TEXTURES
 
-    assert tok.vocab_size == VOCAB_SIZE == 342 + len(EVENT_ROLES) + len(TEXTURES) - 8 + 1  # +1: NOBED
+    from orb.grammar import DIST_BUCKETS, SPACES
+
+    # +1: NOBED; then the space and distance markers, one token per space and per distance bucket
+    assert tok.vocab_size == VOCAB_SIZE == 342 + len(EVENT_ROLES) + len(TEXTURES) - 8 + 1 + 2 + len(SPACES) + len(DIST_BUCKETS)
     rng = np.random.default_rng(4)
     seen = set()
     for _ in range(400):

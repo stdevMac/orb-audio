@@ -300,7 +300,7 @@ def plan(caption: str, tokenizer, planner, device: str = "cpu") -> Spec:
     """Caption -> Spec with constrained decoding, so the result is always valid."""
     import torch
 
-    from .model.spec_tokenizer import NOBED, SpecGrammar
+    from .model.spec_tokenizer import SpecGrammar
 
     prompt = tokenizer.prompt(caption)
     out = planner.generate(
@@ -309,7 +309,7 @@ def plan(caption: str, tokenizer, planner, device: str = "cpu") -> Spec:
         temperature=1e-6,
         top_p=1.0,
         eos_id=tokenizer.eos_id,
-        grammar=SpecGrammar(no_bed=planner.tok_emb.num_embeddings > NOBED),
+        grammar=SpecGrammar.for_vocab(planner.tok_emb.num_embeddings),
     )
     return tokenizer.decode_spec(out[0, len(prompt) :].tolist())
 

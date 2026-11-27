@@ -53,7 +53,9 @@ def spec_dict(spec) -> dict:
     return {
         "duration": float(spec.duration), "texture": spec.texture, "mood": spec.mood,
         "events": [{"role": e.role, "t": float(e.t), "dur": float(e.dur), "gain_db": float(e.gain_db),
-                    "pan": float(e.pan), "seed": int(e.seed)} for e in spec.events],
+                    "pan": float(e.pan), "seed": int(e.seed),
+                    **({"distance": float(e.distance)} if e.distance is not None else {})} for e in spec.events],
+        **({"space": spec.space} if spec.space != "none" else {}),
     }
 
 

@@ -28,6 +28,8 @@ def main() -> None:
     ap.add_argument("--out", default="data/scores.jsonl")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-music", action="store_true", help="v1 scope: SFX + texture only")
+    ap.add_argument("--space-p", type=float, default=0.0,
+                    help="share of scores given a space and some event distances (v10 planner data)")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -36,7 +38,7 @@ def main() -> None:
 
     with out.open("w") as f:
         for _ in range(args.n):
-            score = sample_score(rng, with_music=not args.no_music)
+            score = sample_score(rng, with_music=not args.no_music, space_p=args.space_p)
             score.validate()
             f.write(json.dumps({"caption": caption(score), "score": score.to_dict()}) + "\n")
 

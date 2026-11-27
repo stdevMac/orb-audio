@@ -10,14 +10,18 @@ the model learn decimal-to-bin arithmetic; digits make it a copy.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from ..grammar import (
+    DIST_BUCKETS,
     GAIN_LEVELS,
     MAX_EVENTS,
     MOODS,
     NO_BED,
+    NO_SPACE,
     PAN_LABELS,
+    SPACES,
     Spec,
     SpecEvent,
     gain_index,
@@ -63,8 +67,19 @@ TEXEXT = ROLEVAL + len(EVENT_ROLES)
 # free-text prompt like "a notification ding" can plan a dry cue (v0.4). A
 # planner trained before v0.4 has no such row; `SpecGrammar(no_bed=False)`
 # keeps it out of the mask.
-NOBED = TEXEXT + max(0, len(TEXTURES) - TEX_BASE_SLOTS)  # 394
-VOCAB_SIZE = NOBED + 1  # 395; 394 in v0.3, 358 in v0.2, 352 in v0.1
+NOBED = TEXEXT + max(0, len(TEXTURES) - TEX_BASE_SLOTS)  # 467 in v9
+# The acoustic space and the per-event distance (v10). Both are optional in
+# the stream, so a Spec without them encodes exactly as before:
+#   ... MOOD moodval [SPACE spaceval] EVENTS ...
+#   ... EVENT role T dddd D dddd G gain P pan S hh [DIST distval] ...
+# A distance is one of grammar.DIST_BUCKETS (log-spaced metres); encoding snaps any
+# other value to the nearest bucket in log distance. Planners trained before
+# v10 have no such rows: `SpecGrammar(space=False)` keeps them out of the mask.
+SPACE_MARK = NOBED + 1
+DIST_MARK = NOBED + 2
+SPACEVAL = NOBED + 3  # one per grammar.SPACES entry
+DISTVAL = SPACEVAL + len(SPACES)
+VOCAB_SIZE = DISTVAL + len(DIST_BUCKETS)  # 498 with v9's roles; 468 in v9, 395 in v0.4
 
 DIGITS = tuple(range(DIGIT, DIGIT + 10))
 GAINS = tuple(range(GAIN, GAIN + GAIN_LEVELS))
@@ -87,10 +102,23 @@ def tex_from_token(tok: int) -> int | None:
 TEXVALS = tuple(tex_token(i) for i in range(len(TEXTURES)))
 MOODVALS = tuple(range(MOODVAL, MOODVAL + len(MOODS)))
 ROLEVALS = tuple(range(ROLEVAL, ROLEVAL + len(EVENT_ROLES)))
+SPACEVALS = tuple(range(SPACEVAL, SPACEVAL + len(SPACES)))
+DISTVALS = tuple(range(DISTVAL, DISTVAL + len(DIST_BUCKETS)))
 
 TEX_TO_ID = {t: i for i, t in enumerate(TEXTURES)}
 MOOD_TO_ID = {m: i for i, m in enumerate(MOODS)}
 ROLE_TO_ID = {r: i for i, r in enumerate(EVENT_ROLES)}
+SPACE_TO_ID = {s: i for i, s in enumerate(SPACES)}
+
+
+def distance_bucket(metres: float) -> int:
+    """Index of the DIST_BUCKETS value nearest `metres` in log distance."""
+    x = math.log(max(float(metres), 1e-6))
+    return min(range(len(DIST_BUCKETS)), key=lambda i: abs(math.log(DIST_BUCKETS[i]) - x))
+
+
+def quantize_distance(metres: float | None) -> float | None:
+    return None if metres is None else DIST_BUCKETS[distance_bucket(metres)]
 
 
 _STRUCT_NAMES = ("spec", "end_spec", "dur", "tex", "mood", "events", "end_events", "event", "t", "d", "g", "p", "s")
@@ -115,6 +143,9 @@ def token_names() -> list[str]:
     names += [f"role:{r}" for r in EVENT_ROLES]
     names += [f"tex:{t}" for t in TEXTURES[TEX_BASE_SLOTS:]]
     names += ["nobed"]
+    names += ["space", "dist"]
+    names += [f"space:{s}" for s in SPACES]
+    names += [f"dist:{d:g}" for d in DIST_BUCKETS]
     assert len(names) == VOCAB_SIZE, (len(names), VOCAB_SIZE)
     return names
 
@@ -176,11 +207,16 @@ class SpecTokenizer:
             raise ValueError("event params cannot be tokenized: the planner always emits the role defaults")
         out += [SPEC, DUR] + _digits(round(spec.duration * 100), 5)
         tex = NOBED if spec.texture == NO_BED else tex_token(TEX_TO_ID[spec.texture])
-        out += [TEX, tex, MOOD, MOODVAL + MOOD_TO_ID[spec.mood], EVENTS]
+        out += [TEX, tex, MOOD, MOODVAL + MOOD_TO_ID[spec.mood]]
+        if spec.space != NO_SPACE:
+            out += [SPACE_MARK, SPACEVAL + SPACE_TO_ID[spec.space]]
+        out += [EVENTS]
         for ev in spec.events:
             out += [EVENT, ROLEVAL + ROLE_TO_ID[ev.role], T] + _digits(round(ev.t * 100), 4)
             out += [D] + _digits(round(ev.dur * 100), 4)
             out += [G, GAIN + gain_index(ev.gain_db), P, PAN + pan_index(ev.pan), S] + _hex(ev.seed)
+            if ev.distance is not None:
+                out += [DIST_MARK, DISTVAL + distance_bucket(ev.distance)]
         out += [END_EVENTS, END_SPEC]
         if add_special:
             out.append(EOS)
@@ -227,6 +263,10 @@ class SpecTokenizer:
         texture = NO_BED if tex_tok == NOBED else TEXTURES[tex_i]
         take(MOOD)
         mood = MOODS[one_of(MOODVAL, MOODVAL + len(MOODS), "mood")]
+        space = NO_SPACE
+        if p < len(toks) and toks[p] == SPACE_MARK:
+            take(SPACE_MARK)
+            space = SPACES[one_of(SPACEVAL, SPACEVAL + len(SPACES), "space")]
         take(EVENTS)
 
         events: list[SpecEvent] = []
@@ -248,13 +288,17 @@ class SpecTokenizer:
                 if not (HEX <= tok < HEX + 16):
                     raise ValueError(f"expected hex digit, got {tok}")
                 seed = seed * 16 + (tok - HEX)
+            distance = None
+            if p < len(toks) and toks[p] == DIST_MARK:
+                take(DIST_MARK)
+                distance = DIST_BUCKETS[one_of(DISTVAL, DISTVAL + len(DIST_BUCKETS), "distance")]
             if len(events) >= MAX_EVENTS:
                 raise ValueError(f"more than {MAX_EVENTS} events")
-            events.append(SpecEvent(role, t, dur, gain, pan, seed))
+            events.append(SpecEvent(role, t, dur, gain, pan, seed, distance=distance))
 
         take(END_EVENTS)
         take(END_SPEC)
-        spec = Spec(quantize_time(duration), texture, mood, events)
+        spec = Spec(quantize_time(duration), texture, mood, events, space=space)
         for ev in spec.events:
             if ev.t + ev.dur > spec.duration + 1e-6:
                 raise ValueError(f"event {ev.role} at {ev.t} exceeds duration {spec.duration}")
@@ -280,8 +324,11 @@ class SpecGrammar:
     enforced during generation, so a decoded Spec is always valid.
     """
 
-    def __init__(self, no_bed: bool = True) -> None:
+    def __init__(self, no_bed: bool = True, space: bool = False) -> None:
         self.no_bed = no_bed  # False for planners trained before the NOBED token
+        self.space = space  # True for planners with the space/distance tokens (v10)
+        self._spaced = False
+        self._can_dist = False
         self._bedless = False
         self.state = "START"
         self._left = 0
@@ -289,6 +336,11 @@ class SpecGrammar:
         self._value = 0
         self._duration_cs = 0
         self._t_cs = 0
+
+    @classmethod
+    def for_vocab(cls, vocab: int) -> SpecGrammar:
+        """The mask for a planner with `vocab` embedding rows: only tokens it has."""
+        return cls(no_bed=vocab > NOBED, space=vocab >= VOCAB_SIZE)
 
     def _digits_below(self, limit: int) -> set[int]:
         """Digits that keep the final value <= limit, given the prefix so far."""
@@ -313,11 +365,16 @@ class SpecGrammar:
         if s == "MOOD_VAL":
             return set(MOODVALS)
         if s == "EVENTS":
-            return {EVENTS}
+            return {EVENTS, SPACE_MARK} if self.space and not self._spaced else {EVENTS}
+        if s == "SPACE_VAL":
+            return set(SPACEVALS)
         if s == "EVENT_OR_END":
+            dist = {DIST_MARK} if self.space and self._can_dist else set()
             if self._bedless and self._events == 0:
                 return {EVENT}  # a cue with no bed needs at least one event
-            return {EVENT, END_EVENTS} if self._events < MAX_EVENTS else {END_EVENTS}
+            return ({EVENT, END_EVENTS} if self._events < MAX_EVENTS else {END_EVENTS}) | dist
+        if s == "DIST_VAL":
+            return set(DISTVALS)
         if s == "ROLE":
             return set(ROLEVALS)
         if s == "T":
@@ -371,13 +428,24 @@ class SpecGrammar:
         elif s == "MOOD_VAL":
             self.state = "EVENTS"
         elif s == "EVENTS":
-            self.state = "EVENT_OR_END"
+            if token == SPACE_MARK:
+                self._spaced = True
+                self.state = "SPACE_VAL"
+            else:
+                self.state = "EVENT_OR_END"
+        elif s == "SPACE_VAL":
+            self.state = "EVENTS"
         elif s == "EVENT_OR_END":
+            self._can_dist = False
             if token == EVENT:
                 self._events += 1
                 self.state = "ROLE"
+            elif token == DIST_MARK:
+                self.state = "DIST_VAL"
             else:
                 self.state = "END_SPEC"
+        elif s == "DIST_VAL":
+            self.state = "EVENT_OR_END"
         elif s == "ROLE":
             self.state = "T"
         elif s == "T":
@@ -413,5 +481,6 @@ class SpecGrammar:
                 # Always pass through EVENT_OR_END so END_EVENTS is emitted,
                 # even at MAX_EVENTS; allowed() blocks further EVENT tokens.
                 self.state = "EVENT_OR_END"
+                self._can_dist = True  # the event's distance may follow its seed
         elif s == "END_SPEC":
             self.state = "DONE"

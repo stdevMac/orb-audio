@@ -116,12 +116,12 @@ class NumpyPlanner:
 
     def plan_ids(self, caption: str, max_new_tokens: int = 1024) -> list[int]:
         """Caption -> Spec token ids (greedy, grammar-constrained)."""
-        from orb.model.spec_tokenizer import BOS, EOS, NOBED, SEP, SpecGrammar
+        from orb.model.spec_tokenizer import BOS, EOS, SEP, SpecGrammar
 
         prompt = [BOS] + list(caption.encode("utf-8")) + [SEP]
         if len(prompt) >= self.ctx:
             raise ValueError(f"caption too long ({len(prompt)} tokens, context {self.ctx})")
-        grammar = SpecGrammar(no_bed=self.vocab > NOBED)
+        grammar = SpecGrammar.for_vocab(self.vocab)
         cache: list = [None] * self.layers
         out: list[int] = []
         allowed = grammar.allowed()
