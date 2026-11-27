@@ -369,17 +369,29 @@ def chain(action: str, obj: str | None, material: str | None, on: str | None,
     own = _steps(action, obj, material, on, rows)
     related = [c for r in related_actions(action) for s in _steps(r, obj, material, on, rows) for c in s]
     steps = [(own[0], EXACT), (own[1], FAMILY), (own[2], FAMILY), (related, NEAREST)]
-    for cands, q in steps:  # engines (and exact legacy roles) first, at every step
+    def legacy(ref, q):
+        a2, o2, m2 = ref
+        return _Pick(LEGACY, LEGACY_EXACT[ref], act_address(a2, o2, m2, None), q, (o2, m2, None))
+
+    for i, (cands, q) in enumerate(steps):  # engines first, at every step
         for kind, ref in cands:
             if kind == "row":
                 r = rows[ref]
                 if r.status == ACTIVE and r.candidate and registered(r.candidate):
                     return _Pick(ENGINE, r.candidate, ref, q, _row_parts(ref))
-        for kind, ref in cands:
-            if kind == "legacy":
-                a2, o2, m2 = ref
-                return _Pick(LEGACY, LEGACY_EXACT[ref], act_address(a2, o2, m2, None), q, (o2, m2, None))
-    for cands, _ in steps[:3]:  # then the stand-ins of steps 1-3
+        if i == 0:  # the legacy role that is this exact address
+            for kind, ref in cands:
+                if kind == "legacy":
+                    return legacy(ref, EXACT)
+    # then, step by step, the rows' stand-ins and the exact legacy roles of the
+    # sibling addresses (family at steps 2-3; a related action's is nearest)
+    # (a sibling's legacy role is that address's own measured sound, so within a
+    # step it goes before the rows' stand-ins)
+    for i, (cands, q) in enumerate(steps):
+        if i > 0:
+            for kind, ref in cands:
+                if kind == "legacy":
+                    return legacy(ref, q)
         for kind, ref in cands:
             if kind == "row" and rows[ref].stand_in:
                 s = rows[ref].stand_in

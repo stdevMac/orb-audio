@@ -92,6 +92,24 @@ def test_stand_ins_then_the_action_then_silence():
     assert res.via == "silence" and res.quality == "none"
 
 
+def test_a_related_action_beats_the_action_stand_in():
+    # crack/cup/glass: no crack row says cup or glass; break/cup/glass is the legacy
+    # role "glass_break" (the action's own stand-in would be branch_snap)
+    res = rs.resolve_event(_ev(action="crack", obj="cup", material="glass"))
+    assert res.via == "legacy" and res.sound == "glass_break" and res.quality == "nearest"
+    assert res.row == "act:break/cup/glass" and res.ignored == ()
+
+
+def test_an_exact_address_stand_in_beats_a_sibling_legacy_role():
+    # drop/cutlery/metal has its own stand-in; drop/coin/metal (coin_drop) is only a sibling
+    res = rs.resolve_event(_ev(action="drop", obj="cutlery"))
+    assert res.via == "stand_in" and res.sound == "cutlery_clink" and res.row == "act:drop/cutlery/metal"
+    # a sibling's legacy role, where the exact address has no stand-in: family
+    res = rs.resolve_event(_ev(action="drop", obj="lid", material="metal"),
+                           {k: v for k, v in rs.table().items() if k != "act:drop/lid/metal"})
+    assert res.via == "legacy" and res.sound == "coin_drop" and res.quality == "family"
+
+
 def test_related_pairs():
     assert rs.related_actions("shake") == ["rattle"]
     assert rs.related_actions("scrape") == ["scratch", "rub", "drag", "slide"]
@@ -106,12 +124,13 @@ def test_quality_on_every_path_and_in_the_report():
     assert rs.resolve_bed("rain").quality == "exact"
     for a in ACTIONS:
         assert rs.resolve_event(_ev(action=a)).quality in rs.QUALITIES
+    from orb.api import dict_to_spec
     from orb.tools import validate_spec
 
     v = validate_spec({"duration": 3.0, "texture": "cafe", "mood": "neutral",
                        "events": [{"role": "act", "t": 0.5, "action": "drop", "obj": "coin"}]})
     assert v["valid"], v["errors"]
-    rep = rs.resolve_spec_report(v["spec"])
+    rep = rs.resolve_spec_report(dict_to_spec(v["spec"]))
     assert all("quality" in r for r in rep)
     assert {r["event"]: r["quality"] for r in rep}[0] == "exact"
 
