@@ -425,13 +425,19 @@ def export_pack(pack: dict[str, Any], out_dir: str | Path, *, ogg: bool | None =
             wav = out / f"{stem}.wav"
             save_wav(y, wav, SR, bits=16, dither=dither, seed=i)
             rec = {"wav": wav.name, **_file_record(y, e["kind"] == "loop"), "source": src}
+            crep = (rep.get("clips") or [{}])[0 if e["kind"] == "loop" else i]
+            # How the master read this file's loudness: "integrated" for programme,
+            # "momentary" (loudest 400 ms) for a short sound.
+            rec["loudness_mode"] = crep.get("mode")
+            rec["gain_reduction_db"] = crep.get("gain_reduction_db")
             if exe is not None:
                 ogg_path = out / f"{stem}.ogg"
                 _write_ogg(exe, wav, ogg_path, e["kind"] == "loop")
                 rec["ogg"] = ogg_path.name
             files.append(rec)
         snd: dict[str, Any] = {"kind": e["kind"], "bus": e["bus"], "files": files,
-                               "master": {"gain_db": rep.get("gain_db"), "limited_by": rep.get("limited_by")}}
+                               "master": {"gain_db": rep.get("gain_db"), "reached": rep.get("reached"),
+                                          "limited_by": rep.get("limited_by")}}
         if e["weights"] is not None:
             if len(e["weights"]) != len(files):
                 raise ValueError(f"{sid}: weights must have one number per variation")

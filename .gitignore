@@ -11,6 +11,7 @@ __pycache__/
 
 # Generated output
 /out/
+/examples/game-demo/pack/
 /orb_out/
 /runs/
 /web/out/

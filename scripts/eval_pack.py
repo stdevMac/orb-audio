@@ -206,15 +206,46 @@ def sets_after() -> dict:
     return out
 
 
+def _decode_ogg(path: Path) -> np.ndarray:
+    import subprocess
+
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).astype(np.float64)
+
+
+def measure_pack(pack_dir: Path) -> dict:
+    """The files an export wrote: every loop (WAV, and OGG decoded) and every set."""
+    from orb.io import read_wav
+
+    man = json.loads((pack_dir / "manifest.json").read_text())
+    loops, sets = {}, {}
+    for sid, s in man["sounds"].items():
+        if s["kind"] == "loop":
+            f = s["files"][0]
+            x, _ = read_wav(pack_dir / f["wav"])
+            loops[f"{sid}.wav"] = loop_metrics(np.asarray(x, dtype=np.float64))
+            if f.get("ogg"):
+                o = _decode_ogg(pack_dir / f["ogg"])
+                r = loop_metrics(o)
+                r["frames_match"] = bool(len(o) == f["frames"])
+                loops[f"{sid}.ogg"] = r
+        else:
+            takes = [np.asarray(read_wav(pack_dir / f["wav"])[0], dtype=np.float64) for f in s["files"]]
+            sets[sid] = {"corr": set_corr(takes) if len(takes) > 1 else 0.0, "n": len(takes)}
+    return {"loops": loops, "sets": sets}
+
+
 # -- report ------------------------------------------------------------------
 
 
 def loop_table(res: dict) -> str:
-    head = f"{'bed':<10}{'dip dB':>8}{'clicks':>8}{'band dB':>9}   {'ctl dip':>8}{'ctl clk':>8}{'ctl band':>9}  pass"
+    w = max([10] + [len(k) + 1 for k in res])
+    head = f"{'bed':<{w}}{'dip dB':>8}{'clicks':>8}{'band dB':>9}   {'ctl dip':>8}{'ctl clk':>8}{'ctl band':>9}  pass"
     lines = [head, "-" * len(head)]
     for nm, r in res.items():
         lines.append(
-            f"{nm:<10}{r['dip']:8.2f}{r['clicks']:8d}{r['band']:9.2f}   {r['ctl_dip']:8.2f}{r['ctl_clicks']:8d}"
+            f"{nm:<{w}}{r['dip']:8.2f}{r['clicks']:8d}{r['band']:9.2f}   {r['ctl_dip']:8.2f}{r['ctl_clicks']:8d}"
             f"{r['ctl_band']:9.2f}  {'yes' if r['pass'] else 'NO'}"
         )
     return "\n".join(lines)
@@ -227,6 +258,7 @@ def main() -> int:
     ap.add_argument("--no-sets", action="store_true", help="skip the variation sets")
     ap.add_argument("--no-rotate", action="store_true", help="with --after: keep the loop point where the renderer puts it")
     ap.add_argument("--bed-seed", type=int, default=0, help="render seed of the beds (default 0)")
+    ap.add_argument("--pack", default=None, help="measure an exported pack directory (WAV and decoded OGG) instead")
     ap.add_argument("--bed-dur", type=float, default=12.0, help="bed length, s (default 12)")
     ap.add_argument("--wav-dir", default=None, help="write every loop played twice here (listening)")
     ap.add_argument("--json", default=None)
@@ -236,6 +268,24 @@ def main() -> int:
 
     global BED_SEED, BED_DUR
     BED_SEED, BED_DUR = args.bed_seed, args.bed_dur
+
+    if args.pack:
+        res = measure_pack(Path(args.pack))
+        print(f"PACK {args.pack}: loops as written (played twice)")
+        print(loop_table(res["loops"]))
+        bad = [k for k, r in res["loops"].items() if not r["pass"] or r.get("frames_match") is False]
+        for k, r in res["loops"].items():
+            if r.get("frames_match") is False:
+                print(f"  {k}: decoded length differs from the WAV")
+        print(f"\nvariation sets as written: max pairwise correlation")
+        for sid, r in res["sets"].items():
+            print(f"  {sid:<14}{r['n']:3d} takes {r['corr']:7.3f}  {'ok' if r['corr'] < CORR_MAX else 'NO'}")
+        bad += [f"set/{k}" for k, r in res["sets"].items() if r["corr"] >= CORR_MAX]
+        print()
+        print("pack targets: OK" if not bad else "pack targets: FAIL " + ", ".join(bad))
+        if args.json:
+            Path(args.json).write_text(json.dumps(res, indent=2))
+        return 0 if not bad else 1
 
     names = [b for b in TEXTURES if b != "none"] if args.beds is None else args.beds.split(",")
     if args.after:
