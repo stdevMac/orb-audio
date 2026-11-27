@@ -103,3 +103,33 @@ shots are excluded by the stem), "kick" for punch, "cutting paper" for scissors_
 for pouring_water, "drawer closing" for cabinet_close, "in a quiet house" and "in a big hall" as places (a
 place word does not modify a sound, and `label()` reads the space from the text). "a horse neighing" stays in
 UNSUPPORTED: `orb.unknowns` reads it as a horse's voice with no closest sound, so it adds nothing.
+
+`compose` now places the timing words (Item.at start / middle / end, Item.after pause / right_after / with)
+and raises ValueError past MAX_EVENTS instead of dropping events silently.
+
+## 1d. Natural prompts (tools and first tranche)
+
+`src/orb/natural_prompts.py`: glosses (ROLE_GLOSS 120, BED_GLOSS 13 + none, MOOD_GLOSS 10), 14 style cards,
+51 purposes, the unsupported pool (UNSUPPORTED items the unknowns reader drops with no closest sound), the
+sampler, writer rows and the text checks. Stored pair = (intent, text); the label is
+`freetext.label(text, intent)` at build time, so a written text gets exactly the template path's label.
+
+Sampler: class shares plain 30 %, vague / count_forms / long / framing / unsupported / soft_loud / duration /
+timing 8 % each, repeats 6 % (rows also pick up secondary classes: a said length 12 %, a purpose 8 %, an
+unsupported mention 4 %, a level 8 % per sound). Background said 55 % (bed by deficit), unspecified 30 %
+(texture implied from the sounds), "no background" 15 %. Mood said 40 %, else implied. First role by deficit
+half the time. A place (12 %) clears distant / close levels; a repeated role never gets distant / close,
+because a distance word is read per clause by sound name.
+
+Checks (`check_text`): length 4..700 chars; not an eval prompt (normalised); numbers (time expressions
+equal the said length, no time without one; other numbers are counts, 1, or digits inside phrase tables;
+vague words match a count; every count >= 2 said); unknowns (labels only from the row's unsupported list,
+no closest sound); foreign sounds (`roles_named` after masking false friends such as "can you", "type of",
+"wide shot", "thunder clap" must be within `may_say` of the intent roles); moods (no strong mood word of a
+different mood); space (the place read is the row's, or one the said bed names; every distance range lands
+on exactly the sounds that have distant / close).
+
+Tranche: batches 1..34 (13,600 rows; 31..34 are the dev set), seed 1411, one balance across all batches:
+role uses 225..728, said-bed uses 583..584. Smoke run on a 12-row batch (0900) with texts I wrote: 11/12
+passed first time; the reject ("thunder clap" read as applause) became a false friend; readback 11/12 with a
+deliberate swell -> riser confusion reported as such.
