@@ -93,6 +93,40 @@ MOOD_TO_ID = {m: i for i, m in enumerate(MOODS)}
 ROLE_TO_ID = {r: i for i, r in enumerate(EVENT_ROLES)}
 
 
+_STRUCT_NAMES = ("spec", "end_spec", "dur", "tex", "mood", "events", "end_events", "event", "t", "d", "g", "p", "s")
+
+
+def token_names() -> list[str]:
+    """Every token id's name, in id order: ``byte:65``, ``role:footsteps_wood``,
+    ``tex:rain``, ``nobed``, ...
+
+    Ids move when roles or textures are added (the textures after the first 8
+    and the no-bed token sit after the roles); names do not. A checkpoint's
+    rows are carried to a new vocabulary by name (`scripts/remap_planner_vocab.py`).
+    """
+    names = [f"byte:{i}" for i in range(256)] + ["pad", "bos", "eos", "sep"]
+    names += list(_STRUCT_NAMES)
+    names += [f"digit:{i}" for i in range(10)]
+    names += [f"gain:{i}" for i in range(GAIN_LEVELS)]
+    names += [f"pan:{i}" for i in range(len(PAN_LABELS))]
+    names += [f"hex:{i:x}" for i in range(16)]
+    names += [f"tex:{t}" for t in TEXTURES[:TEX_BASE_SLOTS]]
+    names += [f"mood:{m}" for m in MOODS]
+    names += [f"role:{r}" for r in EVENT_ROLES]
+    names += [f"tex:{t}" for t in TEXTURES[TEX_BASE_SLOTS:]]
+    names += ["nobed"]
+    assert len(names) == VOCAB_SIZE, (len(names), VOCAB_SIZE)
+    return names
+
+
+def token_group(name: str) -> str:
+    """The family a token name belongs to: ``role``, ``tex``, ``byte``, ...;
+    ``struct`` for the structural markers."""
+    if ":" in name:
+        return name.split(":", 1)[0]
+    return name if name in ("pad", "bos", "eos", "sep", "nobed") else "struct"
+
+
 def _digits(n: int, width: int) -> list[int]:
     s = f"{int(n):0{width}d}"
     if len(s) != width:
@@ -118,6 +152,10 @@ class SpecTokenizer:
     bos_id = BOS
     eos_id = EOS
     sep_id = SEP
+
+    @staticmethod
+    def token_names() -> list[str]:
+        return token_names()
 
     def encode_caption(self, text: str, add_special: bool = True) -> list[int]:
         body = list(text.encode("utf-8"))
