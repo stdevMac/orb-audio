@@ -34,6 +34,8 @@ act:shake			coins_jingle	action fallback
 act:stir			cutlery_clink	action fallback
 act:open			chest_open	action fallback
 act:close			cabinet_close	action fallback
+act:rustle			paper_rustle	action fallback
+act:lock			click	action fallback: a latch or key click
 act:hit/-/wood			knock	a wooden hit falls back to a knock, not a metal clang
 act:break/bottle/glass	solids/break_bottle	candidate	glass_break
 act:break/cup/ceramic	solids/break_cup	candidate	glass_break
@@ -98,7 +100,7 @@ act:roll/bottle/glass	solids/roll_bottle	candidate
 act:roll/can/metal	solids/roll_can	candidate
 act:roll/coin/metal	solids/roll_coin	candidate
 act:roll/marble/glass	solids/roll_marble	candidate
-act:roll/wheel/rubber	solids/roll_wheel	candidate	skateboard_roll
+act:roll/wheel/plastic	solids/roll_wheel	candidate	skateboard_roll	a plastic wheel on a stone floor
 act:scrape/-/glass	solids/scrape_glass	candidate
 act:scrape/-/metal	solids/scrape_metal	candidate
 act:scrape/-/plastic	solids/scrape_plastic	candidate
@@ -114,7 +116,13 @@ act:tap/-/glass	solids/tap_glass	candidate	mouse_click
 act:tap/table/wood	solids/tap_table	candidate	knock
 act:crumple/-/paper	granular/paper_crumple	candidate	paper_rustle
 act:tear/-/paper	granular/paper_tear	candidate	paper_tear	legacy role paper_tear says the same sound
-act:crumple/bag/plastic	granular/plastic_bag	candidate	plastic_bag_rustle	legacy role plastic_bag_rustle says the same sound
+act:rustle/bag/plastic	granular/plastic_bag	candidate	plastic_bag_rustle	legacy exact: plastic_bag_rustle
+act:rustle/-/paper			paper_rustle	legacy exact: paper_rustle
+role:hand_clap				no engine preset yet: renders silence
+role:finger_snap				no engine preset yet: renders silence
+role:kettle_whistle				no engine preset yet: renders silence
+role:electric_buzz				no engine preset yet: renders silence
+role:electric_spark				no engine preset yet: renders silence
 role:bubbles	liquids/bubbles	candidate	boiling_water
 role:drain	liquids/drain	candidate	pouring_water
 role:trickle	liquids/trickle	candidate	tap_running	second candidate: liquids/stream

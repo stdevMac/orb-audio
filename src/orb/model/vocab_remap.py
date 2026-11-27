@@ -91,9 +91,33 @@ def remap_rows(old: torch.Tensor, old_names: list[str], new_names: list[str], no
     return new, report
 
 
+POS_INIT_STD = 0.02  # `Planner._init`: every embedding starts N(0, 0.02)
+
+
+def extend_positions(ckpt: dict, ctx: int, generator: torch.Generator | None = None) -> int:
+    """Grow a checkpoint's position table to `ctx` rows, in place.
+
+    The old rows are kept exactly; each new row gets the model's normal init
+    (N(0, 0.02), as `Planner._init`). The checkpoint's model config says the
+    new ctx. Returns the old row count. A smaller `ctx` raises.
+    """
+    model = ckpt["model"]
+    pos = model["pos_emb.weight"]
+    old = int(pos.shape[0])
+    if ctx < old:
+        raise ValueError(f"ctx {ctx} is smaller than the checkpoint's {old} positions")
+    if ctx > old:
+        fresh = torch.randn((ctx - old,) + tuple(pos.shape[1:]), generator=generator) * POS_INIT_STD
+        model["pos_emb.weight"] = torch.cat([pos, fresh.to(pos.dtype)], dim=0)
+    cfg = ckpt.setdefault("config", {}).setdefault("model", {})
+    cfg["ctx"] = int(ctx)
+    return old
+
+
 def remap_checkpoint(ckpt: dict, new_names: list[str], old_names: list[str] | None = None,
-                     noise: float = 0.02, seed: int = 0) -> dict:
-    """Rewrite a checkpoint's tied embedding/head rows in place for `new_names`."""
+                     noise: float = 0.02, seed: int = 0, ctx: int | None = None) -> dict:
+    """Rewrite a checkpoint's tied embedding/head rows in place for `new_names`,
+    and, with `ctx`, grow its position table to that context (`extend_positions`)."""
     old_names = old_names or names_of(ckpt)
     g = torch.Generator().manual_seed(seed)
     model = ckpt["model"]
@@ -104,6 +128,8 @@ def remap_checkpoint(ckpt: dict, new_names: list[str], old_names: list[str] | No
     ckpt["vocab"] = len(new_names)
     ckpt["token_names"] = list(new_names)
     ckpt.pop("optimizer", None)
+    if ctx is not None:
+        report["ctx"] = (extend_positions(ckpt, ctx, g), int(ctx))
     return report
 
 

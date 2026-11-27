@@ -152,7 +152,7 @@ EVENT_ROLES = (
     # time), then the named roles of the physical engines. Appended.
     *V11_ROLES,
 )
-INSTRUMENTS =("pad", "pluck", "bass", "bell", "perc", "strings")
+INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
     "room_cold",
     "wind",

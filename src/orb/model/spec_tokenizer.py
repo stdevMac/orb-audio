@@ -103,7 +103,7 @@ _next = V10_END + len(MARKERS)
 for _fam, _vals in FAMILIES.items():
     FAMVAL[_fam] = _next
     _next += len(_vals)
-VOCAB_SIZE = _next  # 667 in v11; 498 in v10, 468 in v9, 395 in v0.4
+VOCAB_SIZE = _next  # 675 in v11; 498 in v10, 468 in v9, 395 in v0.4
 del _next
 BEDLVL_MARK = MARK[BED_LEVEL_MARKER]
 MOVE_MARK = MARK[MOTION_FIELD[2]]
@@ -382,15 +382,21 @@ class SpecTokenizer:
         return spec
 
     def encode_pair(self, caption: str, spec: Spec, max_len: int | None = None) -> EncodedSpecPair:
+        """One training row: ``BOS caption SEP body EOS``, loss on the body.
+
+        Raises (never cuts) on a caption over `MAX_CAPTION_BYTES` or a row
+        longer than `max_len`: a cut row would teach the planner a Spec with
+        no end.
+        """
+        check_caption(caption)
         cap = list(caption.encode("utf-8"))
         body = self.encode_spec(spec, add_special=False)
         input_ids = [BOS] + cap + [SEP] + body + [EOS]
         labels = [-100] * (1 + len(cap) + 1) + body + [EOS]
         weights = [0.0] * (1 + len(cap) + 1) + [1.0] * len(body) + [1.0]
-        if max_len is not None:
-            input_ids = input_ids[:max_len]
-            labels = labels[:max_len]
-            weights = weights[:max_len]
+        if max_len is not None and len(input_ids) > max_len:
+            raise ValueError(f"row is {len(input_ids)} tokens ({len(cap)} caption bytes, {len(body)} Spec "
+                             f"tokens), over max_len {max_len}")
         return EncodedSpecPair(input_ids, labels, weights)
 
 
@@ -647,3 +653,47 @@ class SpecGrammar:
                 self._can_move = self._role != UNKNOWN_ROLE  # and its motion (never on unknown)
         elif s == "END_SPEC":
             self.state = "DONE"
+
+
+# -- sequence length ---------------------------------------------------------
+
+# The planner's context (v11): prompt + Spec + the three specials must fit.
+CTX = 1536
+PAIR_SPECIALS = 3  # BOS, SEP, EOS around caption and body (`SpecTokenizer.encode_pair`)
+
+
+def worst_case_spec_tokens(grammar: SpecGrammar | None = None) -> int:
+    """The longest Spec body (``SPEC`` .. ``END_SPEC``) `grammar` accepts.
+
+    Walks the grammar and, at every step, takes the choice that adds tokens: a
+    bed level, a space, every event field in order, a distance and a motion on
+    every event, the role with the most fields (``act``), and events up to
+    `MAX_EVENTS`. Every other choice (a digit, a value) has a fixed length, so
+    the smallest allowed id is taken. The default is the current full grammar.
+    """
+    g = grammar if grammar is not None else SpecGrammar(no_bed=True, space=True, semantics=True)
+    act = ROLEVAL + ROLE_TO_ID[ACT_ROLE]
+    opening = (BEDLVL_MARK, SPACE_MARK, DIST_MARK, MOVE_MARK, EVENT, *FIELD_MARKS)
+    n = 0
+    while g.state != "DONE":
+        allowed = g.allowed()
+        pick = next((t for t in opening if t in allowed), None)
+        if pick is None:
+            pick = act if act in allowed else min(allowed)
+        g.advance(pick)
+        n += 1
+    return n
+
+
+WORST_CASE_SPEC_TOKENS = worst_case_spec_tokens()  # 674 in v11 (16 events, every field)
+# The largest round number of caption bytes that keeps the longest Spec within CTX.
+MAX_CAPTION_BYTES = 850
+assert MAX_CAPTION_BYTES + WORST_CASE_SPEC_TOKENS + PAIR_SPECIALS <= CTX
+
+
+def check_caption(caption: str) -> None:
+    """Raise ValueError on a caption the planner cannot read in full."""
+    n = len(caption.encode("utf-8"))
+    if n > MAX_CAPTION_BYTES:
+        raise ValueError(f"prompt is {n} bytes; the planner reads at most {MAX_CAPTION_BYTES} "
+                         f"(ctx {CTX} = prompt + the longest Spec, {WORST_CASE_SPEC_TOKENS} tokens, + 3)")

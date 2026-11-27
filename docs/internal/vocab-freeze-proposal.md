@@ -22,7 +22,7 @@ the new fields, it encodes to exactly the v10 token names in the v10 order.
 
 ## Final lists
 
-### Roles: 24 appended after the 120 legacy roles (EVENT_ROLES 120 -> 144)
+### Roles: 29 appended after the 120 legacy roles (EVENT_ROLES 120 -> 149)
 
 | role | kind | character | apex | gain dB | dur s | engine preset |
 |---|---|---|---|---|---|---|
@@ -50,16 +50,26 @@ the new fields, it encodes to exactly the v10 token names in the v10 order.
 | wind_howl | continuous | howling, cold | 0.4 | -12 | 5 | air/howl |
 | wind_whistle | continuous | whistling, thin | 0.4 | -16 | 4 | air/whistle |
 | trees_rustle | continuous | rustling, leafy | 0 | -16 | 5 | air/trees |
+| hand_clap | hit | sharp, dry | 0 | -10 | 0.3 | (none yet: silence) |
+| finger_snap | hit | tight, crisp | 0 | -14 | 0.2 | (none yet: silence) |
+| kettle_whistle | continuous | rising, piercing | 0.6 | -14 | 4 | (none yet: silence) |
+| electric_buzz | continuous | steady, harsh | 0 | -18 | 3 | (none yet: silence) |
+| electric_spark | hit | sharp, crackling | 0 | -12 | 0.5 | (none yet: silence) |
+
+The last five (added at the freeze) have no engine preset yet. Their table row
+has no candidate and no stand-in, so they render silence and the report says
+so. No legacy role is close enough to stand in honestly.
 
 **Hit / continuous split for the new named roles** (`semantics.V11_ROLE_KIND`,
 in the same sense as `freetext.COUNTABLE` / `CONTINUOUS`):
-- hit (counted, "two zips"): `engine_rev`, `zipper`, `spray`, `unknown`.
+- hit (counted, "two zips"): `engine_rev`, `zipper`, `spray`, `hand_clap`,
+  `finger_snap`, `electric_spark`, `unknown`.
   Each one is a single gesture with a start and an end. velcro_rip and
   paper_tear are COUNTABLE in freetext for the same reason.
 - continuous (has a rate or a length, not a count): bubbles, drain, trickle,
   bottle_fill, blender, circular_saw, fan, hair_dryer, motor_hum, small_motor,
   electric_toothbrush, hail, sand_pour, rain_on_roof, hiss, steam, wind_howl,
-  wind_whistle, trees_rustle. These match the legacy machines (drill, chainsaw,
+  wind_whistle, trees_rustle, kettle_whistle, electric_buzz. These match the legacy machines (drill, chainsaw,
   vacuum_cleaner) and the legacy liquids (tap_running, boiling_water), which are
   CONTINUOUS in freetext.
 - `act` takes its kind from its action (table below).
@@ -98,6 +108,8 @@ Each row is set close to the legacy role it generalises. Apex is 0 for impacts.
 | stir | continuous | 3.0 | -16 | 0 | |
 | open | hit | 1.0 | -12 | 0 | can_opening |
 | close | hit | 1.0 | -10 | 0 | cabinet_close |
+| rustle | continuous | 2.0 | -16 | 0 | plastic_bag_rustle, paper_rustle |
+| lock | hit | 0.6 | -14 | 0 | (lock, unlock, latch, bolt, a key turning) |
 
 An act event with no action is invalid, so act's own EVENT_STYLE row
 (`ACT_STYLE`: physical, everyday / 0 / -12 / 1.0) exists only to satisfy
@@ -135,8 +147,8 @@ storm, cave, city_night, campfire
 
 | marker | field | family | values | count |
 |---|---|---|---|---|
-| ACT | action | act | the 28 actions above | 28 |
-| OBJ | obj | obj | bottle cup plate bowl jar vase pan pot lid tray can bucket barrel bin coin keys chain cutlery dice marble ball pebble rock block stick branch plank log box crate door gate drawer cabinet table chair tile pane sheet bar pipe wheel pills book pencil bag lightbulb cube | 48 |
+| ACT | action | act | the 30 actions above | 30 |
+| OBJ | obj | obj | bottle cup plate bowl jar vase pan pot lid tray can bucket barrel bin coin keys chain cutlery dice marble ball pebble rock block stick branch plank log box crate door gate drawer cabinet table chair tile pane sheet bar pipe wheel pills book pencil bag lightbulb cube card | 49 |
 | MAT | material | mat | wood metal glass ceramic stone plastic cardboard paper rubber ice concrete brick fabric leather carpet foil grass sand gravel dirt mud snow leaves water | 24 |
 | ON | on (surface) | mat | (shared with MAT) | 0 new |
 | KIND | kind (unknown only) | kind | voice animal music machine other | 5 |
@@ -160,11 +172,11 @@ any list.
 | block | v10 | v11 |
 |---|---|---|
 | specials, bytes, digits, moods, spaces, dist, ... (unchanged) | 365 | 365 |
-| roles | 120 | 144 (+24) |
+| roles | 120 | 149 (+29) |
 | beds | 13 | 31 (+18) |
 | markers | 0 | 12 (BEDLVL ACT OBJ MAT ON KIND SIZE FORCE RATE PITCH TONE MOVE) |
-| value tokens | 0 | 115 (act 28 + obj 48 + mat 24 + kind 5 + lvl 4 + move 6) |
-| **total** | **498** | **667** (+169) |
+| value tokens | 0 | 118 (act 30 + obj 49 + mat 24 + kind 5 + lvl 4 + move 6) |
+| **total** | **498** | **675** (+177) |
 
 The new roles are appended at the end of the role block, and the new beds after
 the existing texture block. The marker and value families come after DIST.
@@ -196,16 +208,20 @@ MAX_EVENTS: 8 -> 16 in the Spec, the tokenizer and every grammar mask.
    plastic_bag, rain_on_window, velcro, whoosh, fire, cutlery, bathtub and
    drip. `docs/internal/vocab-overlap.tsv` lists the address of each of the 131
    presets.
-6. ACTIONS, MATERIALS, OBJECTS, LEVELS, MOTIONS and UNKNOWN_KINDS are unchanged
-   from the starting lists.
+6. MATERIALS, LEVELS, MOTIONS and UNKNOWN_KINDS are unchanged from the starting
+   lists. At the freeze, ACTIONS gained `rustle` and `lock`, OBJECTS gained
+   `card`, and the named roles gained hand_clap, finger_snap, kettle_whistle,
+   electric_buzz and electric_spark (each appended at the end of its list).
 7. **Convention:** obj=cup with material=glass means a drinking glass
    (solids/break_glass, hit_glass_cup). marble is always the glass toy.
 
 ## Legacy-exact act addresses
 
-These act triples name a sound that a legacy role already makes. The resolver
-treats the legacy role as the exact target until the engine row is promoted.
-The data builder may write either form.
+These act triples (`semantics.LEGACY_EXACT`) name a sound that a legacy role
+already makes. **The legacy role is the only form that labels and the data
+builder write.** The resolver renders an act event at one of these addresses
+exactly as the legacy role does, after `semantics.OBJECT_MATERIAL` fills a
+missing material (so knock / door / - is `knock`).
 
 | act address | legacy role |
 |---|---|
@@ -217,7 +233,29 @@ The data builder may write either form.
 | rattle / coin / metal | coins_jingle |
 | snap / branch / wood | branch_snap |
 | tear / - / paper | paper_tear |
-| crumple / bag / plastic | plastic_bag_rustle |
+| rustle / bag / plastic | plastic_bag_rustle |
+| rustle / - / paper | paper_rustle |
+
+### Default material per object (`semantics.OBJECT_MATERIAL`)
+
+The material the resolver assumes when an act event names an object and no
+material. Every object has one.
+
+| material | objects |
+|---|---|
+| glass | bottle, jar, marble, pane, lightbulb |
+| ceramic | cup, plate, bowl, vase, tile |
+| metal | pan, pot, lid, tray, can, bucket, bin, coin, keys, chain, cutlery, gate, sheet, bar, pipe |
+| plastic | dice, wheel, pills, bag |
+| wood | barrel, block, stick, branch, plank, log, crate, door, drawer, cabinet, table, chair, pencil |
+| stone | pebble, rock |
+| rubber | ball |
+| cardboard | box |
+| ice | cube |
+| paper | book, card |
+
+`solids/roll_wheel` sits at roll / wheel / plastic (a plastic wheel on a stone
+floor).
 
 ## For the data builder
 
@@ -232,26 +270,38 @@ The data builder may write either form.
 - An act event takes its timing and level from `ACTION_STYLE[action]`
   (`grammar.event_style(role, action)`).
 
-## Open questions
+## Questions (answered at the freeze)
 
-1. **engine_rev, zipper and spray as hit.** Each is one gesture, but each lasts
-   1-2.5 s. If the generator should give them a rate instead ("revving
-   repeatedly"), flip them in `NEW_ROLE_STYLE`.
-2. **Beds without an engine candidate** (airplane_cabin, kitchen, workshop,
-   subway, train_interior, harbor, city_night) render their legacy stand-in bed
-   until someone builds an engine bed. Should they stay in the frozen list? I
-   kept them: the planner can name them now, and the render improves later
-   without retraining.
-3. **small_motor and wind_whistle** follow my reading of the preset names. I
-   could not check the preset descriptions (see the report).
-4. **drag_box material.** I chose cardboard. A wooden crate drag reaches it
-   through the nearest-material fallback.
-5. **bed_level** (resolved in Phase 2) is a gain offset on the default bed level:
-   vlow -12, low -6, high +6, vhigh +12 dB (`orb.semantics.BED_LEVEL_DB`). It
+1. **engine_rev, zipper and spray stay hit.**
+2. **All 18 beds stay**, including the seven without an engine candidate
+   (airplane_cabin, kitchen, workshop, subway, train_interior, harbor,
+   city_night). They render their legacy stand-in bed until an engine bed
+   exists.
+3. **small_motor and wind_whistle** are right as read.
+4. **drag_box is cardboard.**
+5. **bed_level** is a gain offset on the default bed level: vlow -12, low -6,
+   high +6, vhigh +12 dB (`orb.semantics.BED_LEVEL_DB`). Accepted for now. It
    works for every bed, legacy or v11. A hand-written `bed_db` overrides it.
-6. **Sequence length.** A plain event costs 19 tokens. A typical act event
-   (action, obj, on) costs 25. An event with every field, plus DIST and MOVE,
-   costs 41. The worst Spec body is 674 tokens (16 events, every field set). The
-   longest v10 prompt is 405 tokens, so prompt plus body can reach about 1082,
-   which is over ctx 1024. The data builder must keep prompt plus label at or
-   under ctx: cap the events, or the fields per event, on rows with long prompts.
+6. **Context length: 1536.** A plain event costs 19 tokens. A typical act
+   event (action, obj, on) costs 25. An event with every field, plus DIST and
+   MOVE, costs 41. The Spec header and footer cost 14 (18 with a bed level and
+   a space). `spec_tokenizer.worst_case_spec_tokens()` walks the grammar and
+   gives the worst Spec body: **674 tokens** (16 events, every field), pinned by
+   a test. `MAX_CAPTION_BYTES = 850` is the largest round number that keeps
+   prompt + worst Spec + BOS/SEP/EOS within 1536 (850 + 674 + 3 = 1527).
+   `encode_pair` raises on a longer caption or a row over `max_len` (it used to
+   cut silently), `api.plan` and `api.generate` refuse a longer prompt, and
+   `Planner.generate` never crops: at ctx it raises `ContextFull` with the
+   incomplete sequence. `scripts/remap_planner_vocab.py --ctx 1536` grows
+   `pos_emb.weight` (the first 1024 rows kept exactly, new rows N(0, 0.02)) and
+   writes ctx 1536 in the checkpoint config.
+
+   | events | plain events | typical act events | every field |
+   |---|---|---|---|
+   | 4 | 90 | 114 | 182 |
+   | 8 | 166 | 214 | 346 |
+   | 12 | 242 | 314 | 510 |
+   | 16 | 318 | 414 | 674 |
+
+   The trainer's `max_len` (`src/orb/train/`, default 1024) must be set to
+   1536 in the v11 config; a longer row now raises instead of being cut.

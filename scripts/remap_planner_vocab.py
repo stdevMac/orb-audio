@@ -10,6 +10,7 @@ writes a checkpoint the trainer's `init_from` loads with matching shapes. The
 checkpoint carries its ``token_names``, so it can be remapped again later.
 
     python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v10_init.pt
+    python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v11_init.pt --ctx 1536
 
 A checkpoint without ``token_names`` must have the frozen v9 layout (468
 rows, `src/orb/model/vocab_v9.txt`), or name its layout with --src-names.
@@ -36,6 +37,8 @@ def main() -> None:
     ap.add_argument("--noise", type=float, default=0.02)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--src-names", default=None, help="text file, one token name per line, for the source rows")
+    ap.add_argument("--ctx", type=int, default=None,
+                    help="grow the position table to this context (v11: 1536); old rows kept, new rows N(0, 0.02)")
     args = ap.parse_args()
 
     ckpt = torch.load(args.src, map_location="cpu", weights_only=False)
@@ -45,10 +48,12 @@ def main() -> None:
     old_names = old_names or names_of(ckpt)
     new_names = token_names()
     old_rows = tuple(ckpt["model"]["tok_emb.weight"].shape)
-    report = remap_checkpoint(ckpt, new_names, old_names, noise=args.noise, seed=args.seed)
+    report = remap_checkpoint(ckpt, new_names, old_names, noise=args.noise, seed=args.seed, ctx=args.ctx)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     torch.save(ckpt, args.out)
     print(f"tok_emb/head: {old_rows} -> {tuple(ckpt['model']['tok_emb.weight'].shape)}")
+    if "ctx" in report:
+        print(f"pos_emb: {report['ctx'][0]} -> {report['ctx'][1]} rows (first {report['ctx'][0]} kept exactly)")
     print(f"kept {report['kept']} rows by name; dropped {len(report['dropped'])} {report['dropped'][:8]}")
     for k, v in report["fresh"].items():
         print(f"new {k}: {len(v)} {v[:6]}{' ...' if len(v) > 6 else ''}")

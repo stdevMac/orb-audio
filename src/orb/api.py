@@ -330,11 +330,16 @@ def load_detail(path: str | Path | None = DEFAULT_DETAIL, device: str = "cpu"):
 
 
 def plan(caption: str, tokenizer, planner, device: str = "cpu") -> Spec:
-    """Caption -> Spec with constrained decoding, so the result is always valid."""
+    """Caption -> Spec with constrained decoding, so the result is always valid.
+
+    Raises ValueError on a prompt over `spec_tokenizer.MAX_CAPTION_BYTES`
+    (prompt + the longest Spec must fit the planner's context).
+    """
     import torch
 
-    from .model.spec_tokenizer import SpecGrammar
+    from .model.spec_tokenizer import SpecGrammar, check_caption
 
+    check_caption(caption)
     prompt = tokenizer.prompt(caption)
     # A planner loaded by `load_planner` knows which token names it was
     # trained on; only those are offered.
@@ -452,7 +457,12 @@ def generate(
     ``master`` is a delivery preset (:func:`master_audio`); with one,
     ``out["master"]`` is the mastering report and the audit is of the mastered
     audio. It is applied to the whole cue, the tail of a space included.
+
+    A prompt over `spec_tokenizer.MAX_CAPTION_BYTES` raises ValueError.
     """
+    from .model.spec_tokenizer import check_caption
+
+    check_caption(caption)
     try:
         direct = parse_caption(caption)
     except ValueError:  # grammar-shaped but not a valid Spec: let the planner read it

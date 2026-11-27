@@ -103,7 +103,7 @@ def test_spec_tokenizer_round_trips_new_roles():
     assert V10_END == 342 + len(EVENT_ROLES) + len(TEXTURES) - 8 + 1 + 2 + len(SPACES) + len(DIST_BUCKETS)
     # v11: the field markers, then the family values, follow the v10 block
     assert min(MARK.values()) == V10_END and min(FAMVAL.values()) == V10_END + len(MARK)
-    assert tok.vocab_size == VOCAB_SIZE == 667
+    assert tok.vocab_size == VOCAB_SIZE == 675
     rng = np.random.default_rng(4)
     seen = set()
     for _ in range(400):

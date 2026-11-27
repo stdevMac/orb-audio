@@ -62,7 +62,7 @@ solids	roll_bottle	act:roll/bottle/glass
 solids	roll_can	act:roll/can/metal
 solids	roll_coin	act:roll/coin/metal
 solids	roll_marble	act:roll/marble/glass
-solids	roll_wheel	act:roll/wheel/rubber		a small wheel or castor; skateboard_roll is the legacy skateboard
+solids	roll_wheel	act:roll/wheel/plastic		a small plastic wheel or castor on a stone floor; skateboard_roll is the legacy skateboard
 solids	scrape_glass	act:scrape/-/glass
 solids	scrape_metal	act:scrape/-/metal
 solids	scrape_plastic	act:scrape/-/plastic
@@ -115,7 +115,7 @@ granular	hail	new-role:hail
 granular	keyboard	role:keyboard_typing
 granular	paper_crumple	act:crumple/-/paper		the act triple says it exactly, so no paper_crumple role (two names for one sound)
 granular	paper_tear	role:paper_tear		act:tear/-/paper resolves here too
-granular	plastic_bag	role:plastic_bag_rustle		act:crumple/bag/plastic resolves here too
+granular	plastic_bag	role:plastic_bag_rustle		act:rustle/bag/plastic resolves here too
 granular	rain	bed:rain		the legacy rain bed; also the engine candidate for the storm bed
 granular	rain_on_surface	new-role:rain_on_roof		rain on a roof, a car or the ground; rain_on_window and rain_on_umbrella are legacy
 granular	rain_on_window	role:rain_on_window

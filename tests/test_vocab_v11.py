@@ -12,7 +12,21 @@ from orb.model import spec_tokenizer as st
 from orb.model.spec_tokenizer import SpecGrammar, SpecTokenizer
 from orb.render import resolve as rs
 from orb.score import EVENT_ROLES, LEGACY_EVENT_ROLES, LEGACY_TEXTURES, TEXTURES
-from orb.semantics import ACT_ROLE, NEW_ROLES, NEW_TEXTURES, UNKNOWN_ROLE, V11_ROLES
+from orb.semantics import (
+    ACT_ROLE,
+    ACTIONS,
+    LEGACY_EXACT,
+    MATERIALS,
+    NEW_ROLES,
+    NEW_TEXTURES,
+    OBJECT_MATERIAL,
+    OBJECTS,
+    UNKNOWN_ROLE,
+    V11_ROLES,
+)
+
+# The named roles that have no engine preset yet and render silence (their table row says so).
+SILENT_ROLES = ("hand_clap", "finger_snap", "kettle_whistle", "electric_buzz", "electric_spark")
 from orb.tools import validate_spec
 
 SR = 48000
@@ -44,10 +58,35 @@ def test_lists_are_append_only():
     assert len(LEGACY_EVENT_ROLES) == 120 and len(LEGACY_TEXTURES) == 13
 
 
+def test_frozen_list_counts():
+    assert len(ACTIONS) == 30 and ACTIONS[-2:] == ("rustle", "lock")
+    assert len(OBJECTS) == 49 and OBJECTS[-1] == "card"
+    assert len(MATERIALS) == 24
+    assert len(NEW_ROLES) == 27 and NEW_ROLES[-5:] == (
+        "hand_clap", "finger_snap", "kettle_whistle", "electric_buzz", "electric_spark")
+    assert len(V11_ROLES) == 29 and len(NEW_TEXTURES) == 18
+
+
+def test_every_object_has_a_default_material():
+    assert set(OBJECT_MATERIAL) == set(OBJECTS)
+    assert set(OBJECT_MATERIAL.values()) <= set(MATERIALS)
+    assert OBJECT_MATERIAL["wheel"] == "plastic" and OBJECT_MATERIAL["box"] == "cardboard"
+
+
+def test_legacy_exact_pairs():
+    assert len(LEGACY_EXACT) == 10
+    assert LEGACY_EXACT[("rustle", "bag", "plastic")] == "plastic_bag_rustle"
+    assert LEGACY_EXACT[("rustle", None, "paper")] == "paper_rustle"
+    assert ("crumple", "bag", "plastic") not in LEGACY_EXACT
+    for (a, o, m), role in LEGACY_EXACT.items():
+        assert a in ACTIONS and (o is None or o in OBJECTS) and m in MATERIALS
+        assert role in LEGACY_EVENT_ROLES
+
+
 def test_v10_names_are_a_prefix_of_the_v11_layout():
     names = st.token_names()
     v10 = st.frozen_names(498)
-    assert len(names) == st.VOCAB_SIZE == 667 == len(set(names))
+    assert len(names) == st.VOCAB_SIZE == 675 == len(set(names))
     # every v10 name is still there; the ones before the new roles/beds keep their id
     assert set(v10) <= set(names)
     assert names[: st.ROLEVAL + len(LEGACY_EVENT_ROLES)] == v10[: st.ROLEVAL + len(LEGACY_EVENT_ROLES)]
@@ -137,6 +176,82 @@ def test_adapt_state_dict_keeps_v10_rows():
     Planner(st.VOCAB_SIZE, **small).load_state_dict(new)
 
 
+def test_remap_grows_the_context_and_loads_with_no_key_skipped():
+    torch = pytest.importorskip("torch")
+    from orb.model.planner import Planner
+    from orb.model.vocab_remap import remap_checkpoint, v10_names
+
+    small = dict(d=32, layers=2, heads=2, ctx=96, dropout=0.0)
+    torch.manual_seed(0)
+    state = {k: v.clone() for k, v in Planner(len(v10_names()), **small).state_dict().items()}
+    ckpt = {"model": dict(state), "config": {"model": dict(small)}}
+    report = remap_checkpoint(ckpt, st.token_names(), v10_names(), ctx=144)
+    assert report["ctx"] == (96, 144) and ckpt["config"]["model"]["ctx"] == 144
+    pos = ckpt["model"]["pos_emb.weight"]
+    assert pos.shape[0] == 144 and torch.equal(pos[:96], state["pos_emb.weight"])
+    assert 0.01 < float(pos[96:].std()) < 0.03  # the model's normal init, N(0, 0.02)
+    model = Planner(st.VOCAB_SIZE, **ckpt["config"]["model"])
+    missing, unexpected = model.load_state_dict(ckpt["model"], strict=True)
+    assert not missing and not unexpected
+
+
+# ---------------------------------------------------------------- sequence length
+
+def _worst_spec() -> Spec:
+    from orb.grammar import SPACES
+
+    every = dict(action="drop", obj="coin", material="metal", on="wood", size="low", force="high",
+                 rate="low", pitch="high", tone="vlow", motion="approach", distance=4.0)
+    events = [SpecEvent("act", i * 1.0, 0.5, -6.0, 0.0, i, **every) for i in range(16)]
+    return Spec(20.0, "rain", "neutral", events, space=SPACES[-1], bed_level="high")
+
+
+def test_worst_case_spec_length_comes_from_the_grammar():
+    assert st.worst_case_spec_tokens() == st.WORST_CASE_SPEC_TOKENS == 674
+    assert len(SpecTokenizer().encode_spec(_worst_spec(), add_special=False)) == 674
+    # the frozen v10 grammar (8 events, no v11 fields) is far shorter
+    assert st.worst_case_spec_tokens(SpecGrammar.for_vocab(498)) < 674
+
+
+def test_caption_cap_fits_the_context():
+    assert st.CTX == 1536
+    assert st.MAX_CAPTION_BYTES + st.WORST_CASE_SPEC_TOKENS + st.PAIR_SPECIALS <= st.CTX
+    assert st.MAX_CAPTION_BYTES + 50 + st.WORST_CASE_SPEC_TOKENS + st.PAIR_SPECIALS > st.CTX
+    pair = SpecTokenizer().encode_pair("x" * st.MAX_CAPTION_BYTES, _worst_spec(), max_len=st.CTX)
+    assert len(pair.input_ids) <= st.CTX and pair.input_ids[-1] == st.EOS
+
+
+def test_encode_pair_raises_instead_of_cutting():
+    tok = SpecTokenizer()
+    with pytest.raises(ValueError, match="at most"):
+        tok.encode_pair("x" * (st.MAX_CAPTION_BYTES + 1), _v11_spec())
+    with pytest.raises(ValueError, match="over max_len"):
+        tok.encode_pair("a short prompt", _worst_spec(), max_len=600)
+
+
+def test_plan_and_generate_refuse_a_long_prompt():
+    from orb import api
+
+    long = "a door knocks " * 70  # 980 bytes
+    with pytest.raises(ValueError, match="at most"):
+        api.plan(long, SpecTokenizer(), None)
+    with pytest.raises(ValueError, match="at most"):
+        api.generate(long, planner_path=None)
+
+
+def test_generate_never_crops_the_context():
+    torch = pytest.importorskip("torch")
+    from orb.model.planner import ContextFull, Planner
+
+    torch.manual_seed(0)
+    model = Planner(64, d=32, layers=1, heads=2, ctx=8).eval()
+    with pytest.raises(ContextFull) as err:
+        model.generate(torch.tensor([[1, 2, 3, 4, 5, 6]]), max_new_tokens=10, temperature=1.0, top_p=1.0)
+    assert err.value.ids.shape == (1, 8) and err.value.ctx == 8
+    with pytest.raises(ValueError):
+        model.generate(torch.zeros((1, 9), dtype=torch.long), max_new_tokens=1)
+
+
 # ---------------------------------------------------------------- api / tools
 
 def test_spec_dict_roundtrip_and_validation():
@@ -184,6 +299,11 @@ def _one(ev: dict, texture: str = "none") -> np.ndarray:
 @pytest.mark.parametrize("role", NEW_ROLES)
 def test_every_new_role_renders(role):
     x = _one({"role": role, "t": 0.5})
+    if role in SILENT_ROLES:  # no preset and no honest stand-in yet
+        row = rs.load_table()[f"role:{role}"]
+        assert not row.candidate and not row.stand_in and "silence" in row.note
+        assert not np.any(x)
+        return
     assert np.isfinite(x).all() and np.abs(x).max() > 1e-4
 
 

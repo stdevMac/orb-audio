@@ -50,6 +50,7 @@ ACTIONS = (
     "scrape", "scratch", "drag", "slide", "rub", "squeak", "creak",
     "roll", "spin", "wobble", "rattle", "shake", "stir",
     "open", "close",
+    "rustle", "lock",  # freeze additions (lock: lock, unlock, latch, bolt, a key turning)
 )
 
 # Also the values of `on` (the surface).
@@ -66,7 +67,23 @@ OBJECTS = (
     "box", "crate", "door", "gate", "drawer", "cabinet", "table", "chair", "tile",
     "pane", "sheet", "bar", "pipe", "wheel", "pills", "book", "pencil", "bag",
     "lightbulb", "cube",
+    "card",  # freeze addition
 )
+
+# The material the resolver assumes when an act event names an object and no
+# material ("drop a bottle" is a glass bottle). One entry per object.
+OBJECT_MATERIAL: dict[str, str] = {
+    "bottle": "glass", "cup": "ceramic", "plate": "ceramic", "bowl": "ceramic", "jar": "glass",
+    "vase": "ceramic", "pan": "metal", "pot": "metal", "lid": "metal", "tray": "metal",
+    "can": "metal", "bucket": "metal", "barrel": "wood", "bin": "metal", "coin": "metal",
+    "keys": "metal", "chain": "metal", "cutlery": "metal", "dice": "plastic", "marble": "glass",
+    "ball": "rubber", "pebble": "stone", "rock": "stone", "block": "wood", "stick": "wood",
+    "branch": "wood", "plank": "wood", "log": "wood", "box": "cardboard", "crate": "wood",
+    "door": "wood", "gate": "metal", "drawer": "wood", "cabinet": "wood", "table": "wood",
+    "chair": "wood", "tile": "ceramic", "pane": "glass", "sheet": "metal", "bar": "metal",
+    "pipe": "metal", "wheel": "plastic", "pills": "plastic", "book": "paper", "pencil": "wood",
+    "bag": "plastic", "lightbulb": "glass", "cube": "ice", "card": "paper",
+}
 
 LEVELS = ("vlow", "low", "high", "vhigh")  # absent = normal
 MODIFIERS = ("size", "force", "rate", "pitch", "tone")
@@ -111,8 +128,28 @@ ACTION_STYLE: dict[str, tuple[str, float, float, float]] = {
     "stir": (CONTINUOUS, 3.00, -16.0, 0.00),  # a spoon in a cup, quiet
     "open": (HIT, 1.00, -12.0, 0.00),  # can_opening, chest_open
     "close": (HIT, 1.00, -10.0, 0.00),  # cabinet_close, book_close
+    "rustle": (CONTINUOUS, 2.00, -16.0, 0.00),  # plastic_bag_rustle, paper_rustle
+    "lock": (HIT, 0.60, -14.0, 0.00),  # a latch or a key turning
 }
 ACT_CHARACTER = "physical, everyday"  # the caption character of every act event
+
+# Act addresses whose sound a legacy role already makes:
+# (action, obj or None, material) -> legacy role. The legacy role is the only
+# form labels and the data builder write; the resolver renders an act event at
+# one of these addresses (after `OBJECT_MATERIAL` fills a missing material)
+# exactly as the legacy role does.
+LEGACY_EXACT: dict[tuple[str, str | None, str], str] = {
+    ("knock", "door", "wood"): "knock",
+    ("creak", None, "wood"): "wood_creak",
+    ("creak", "door", "wood"): "door_open_creak",
+    ("drop", "coin", "metal"): "coin_drop",
+    ("break", "cup", "glass"): "glass_break",
+    ("rattle", "coin", "metal"): "coins_jingle",
+    ("snap", "branch", "wood"): "branch_snap",
+    ("tear", None, "paper"): "paper_tear",
+    ("rustle", "bag", "plastic"): "plastic_bag_rustle",
+    ("rustle", None, "paper"): "paper_rustle",
+}
 
 # -- new named roles (appended to EVENT_ROLES after "act" and "unknown") ---------
 # role: (character, apex fraction, default gain dB, default duration s, kind)
@@ -145,6 +182,12 @@ NEW_ROLE_STYLE: dict[str, tuple[str, float, float, float, str]] = {
     "wind_howl": ("howling, cold", 0.40, -12.0, 5.00, CONTINUOUS),
     "wind_whistle": ("whistling, thin", 0.40, -16.0, 4.00, CONTINUOUS),
     "trees_rustle": ("rustling, leafy", 0.00, -16.0, 5.00, CONTINUOUS),
+    # freeze additions: no engine preset yet, they render silence (resolver table)
+    "hand_clap": ("sharp, dry", 0.00, -10.0, 0.30, HIT),
+    "finger_snap": ("tight, crisp", 0.00, -14.0, 0.20, HIT),
+    "kettle_whistle": ("rising, piercing", 0.60, -14.0, 4.00, CONTINUOUS),
+    "electric_buzz": ("steady, harsh", 0.00, -18.0, 3.00, CONTINUOUS),
+    "electric_spark": ("sharp, crackling", 0.00, -12.0, 0.50, HIT),
 }
 NEW_ROLES = tuple(NEW_ROLE_STYLE)
 
@@ -272,5 +315,8 @@ def role_kind(role: str, action: str | None = None) -> str | None:
 
 assert set(ACTION_STYLE) == set(ACTIONS), "ACTION_STYLE needs one row per action"
 assert len(set(V11_ROLES)) == len(V11_ROLES)
+assert set(OBJECT_MATERIAL) == set(OBJECTS), "OBJECT_MATERIAL needs one row per object"
+assert set(OBJECT_MATERIAL.values()) <= set(MATERIALS)
+assert all(a in ACTIONS and (o is None or o in OBJECTS) and m in MATERIALS for a, o, m in LEGACY_EXACT)
 for _fam, _vals in FAMILIES.items():
     assert len(set(_vals)) == len(_vals), f"duplicate value in {_fam}"
