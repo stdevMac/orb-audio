@@ -87,9 +87,19 @@ def _rss_gb() -> float:
     return r / (1024 ** 3 if r > 1 << 32 else 1024 ** 2)
 
 
-def _init_from(model: Planner, path: str, tok) -> None:
-    """Warm start. A checkpoint that names its tokens must name the same ones (in
-    order) or a prefix of them: `scripts/remap_planner_vocab.py` makes it so."""
+_ROW_KEYS = ("tok_emb.weight", "head.weight")
+
+
+def _init_from(model: Planner, path: str, tok, allow: list[str] | tuple[str, ...] = ()) -> dict[str, str]:
+    """Strict warm start. Every key is printed as ``loaded`` (same shape), ``extended``
+    (a token table with fewer rows, its rows copied and the new rows left at their fresh
+    init: allowed only when the key is in `allow`) or ``skipped``. Any key of the model or
+    the checkpoint that is not loaded raises, unless it is in `allow` (the config's
+    ``init_allow``). The position table is never extended here: a checkpoint for a longer
+    context comes from ``scripts/remap_planner_vocab.py --ctx N``.
+
+    A checkpoint that names its tokens must name the same ones (in order) or a prefix of
+    them: `scripts/remap_planner_vocab.py` makes it so."""
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
     src = ckpt["model"]
     names = ckpt.get("token_names")
@@ -97,15 +107,34 @@ def _init_from(model: Planner, path: str, tok) -> None:
     if names is not None and own_names is not None and list(own_names[: len(names)]) != list(names):
         raise ValueError(f"{path}: its token names do not match this tokenizer; "
                          "run scripts/remap_planner_vocab.py --src it --out <new> first")
+    allow = set(allow)
     own = model.state_dict()
-    for k, v in src.items():
-        if k in own and own[k].shape == v.shape:
+    status: dict[str, str] = {}
+    for k in sorted(set(own) | set(src)):
+        v = src.get(k)
+        if k not in own:
+            status[k] = "skipped (not in the model)"
+        elif v is None:
+            status[k] = "skipped (not in the checkpoint: fresh init)"
+        elif own[k].shape == v.shape:
             own[k] = v
-        elif k in own and k in ("tok_emb.weight", "head.weight") and own[k].shape[1:] == v.shape[1:]:
-            # Rows for tokens it did not have keep their fresh init (append-only layouts).
+            status[k] = "loaded"
+        elif (k in _ROW_KEYS and k in allow and own[k].shape[1:] == v.shape[1:]
+              and v.shape[0] < own[k].shape[0]):
             own[k][: v.shape[0]] = v
+            status[k] = f"extended ({v.shape[0]} -> {own[k].shape[0]} rows)"
+        else:
+            status[k] = f"skipped (shape {tuple(v.shape)} vs the model's {tuple(own[k].shape)})"
+        print(f"  init {status[k].split(' ')[0]:8s} {k}  {status[k]}")
+    bad = [k for k, s in status.items() if s != "loaded" and k not in allow]
+    if bad:
+        raise ValueError(f"{path}: {len(bad)} keys not loaded and not in init_allow: "
+                         + "; ".join(f"{k} {status[k]}" for k in bad[:8]))
     model.load_state_dict(own)
-    print(f"init from {path} (step {ckpt.get('step')}, {src['tok_emb.weight'].shape[0]} rows)")
+    n_loaded = sum(s == "loaded" for s in status.values())
+    print(f"init from {path} (step {ckpt.get('step')}, {src['tok_emb.weight'].shape[0]} rows): "
+          f"{n_loaded} loaded, {len(status) - n_loaded} allowed otherwise")
+    return status
 
 
 def _resolve_resume(resume: str | None, out: Path) -> str | None:
@@ -149,7 +178,7 @@ def train_planner(
 
     model = Planner(tok.vocab_size, **cfg.get("model", {})).to(device)
     if cfg.get("init_from") and not resume:
-        _init_from(model, cfg["init_from"], tok)
+        _init_from(model, cfg["init_from"], tok, cfg.get("init_allow", ()))
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=cfg.get("lr", 3e-4),
