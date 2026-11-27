@@ -404,6 +404,9 @@ PAN_MODS = {"left": (["on the left", "from the left", "left side", "panned left"
 NUMBER_WORDS = {2: ["two", "2", "a couple of", "a pair of", "a couple"], 3: ["three", "3", "a few"],
                 4: ["four", "4", "several"], 5: ["five", "5"]}
 NUM_NAMES = {2: "two", 3: "three", 4: "four", 5: "five"}
+# Vague quantities: one canonical count per word (the only table that says it).
+VAGUE_COUNTS = {"a couple of": 2, "a couple": 2, "a pair of": 2, "a few": 3, "several": 4,
+                "many": 6, "lots of": 6, "a lot of": 6, "a burst of": 6, "a flurry of": 6}
 # A bell or a clock "strikes four": the count said after the verb.
 STRIKES = {"church_bell": ["the church bell strikes {n}", "the bell tower strikes {n}", "a church bell strikes {n}",
                            "the old clock tower strikes {n}", "{n} strokes of the church bell", "the church bell tolls {n} times"],
@@ -746,6 +749,8 @@ class Item:
     side: str | None = None  # left / right
     said: str | None = None  # the level word that was said (set by `_phrase`)
     dist_word: str | None = None  # "far away", "10 metres away" ... (said after the sound)
+    at: str | None = None  # "start" / "middle" / "end": a place in the clip, outside the order of the steps
+    after: str | None = None  # "pause" / "right_after": the gap before this item's step; "with": same time as the hit before
 
 
 @dataclass
@@ -755,6 +760,13 @@ class Intent:
     mood: str
     duration: float | None = None
     words: dict = field(default_factory=dict)  # bookkeeping for the phrasing
+
+
+# How loud each level sets a sound, in dB on its default gain. MODS holds the
+# four the templates say; the natural source also asks for the two extremes.
+LEVEL_DB = {**{k: v[1] for k, v in MODS.items()}, "very_soft": -14.0, "very_loud": 7.0}
+AT_PLACES = ("start", "middle", "end")
+GAPS = {"pause": 1.5, "right_after": None}  # seconds added before the step; None: no gap at all
 
 
 def _cont(role: str) -> bool:
@@ -768,11 +780,31 @@ def compose(intent: Intent) -> Spec:
     everything else; impulsive ones (a knock, a gunshot) queue one after the
     other with a natural gap. A counted run spaces its hits by `SPACING`. A
     later step ("... then ...") starts when the step before has had its say.
+
+    Timing words move items: `Item.at` "start" opens the clip, "end" closes it
+    (at the very end of a stated duration), "middle" sits halfway through;
+    `Item.after` "pause" leaves a gap before the item's step, "right_after"
+    starts it the moment the step before ends. An intent with more events than
+    MAX_EVENTS is an error, never cut: a label must hold every sound asked for.
     """
+    if n_events(intent) > MAX_EVENTS:
+        raise ValueError(f"intent has {n_events(intent)} events, more than MAX_EVENTS={MAX_EVENTS}")
     start0 = 0.5 if intent.texture != NO_BED else 0.1
-    placed: list[tuple[str, float, float, float, float]] = []  # role, t, dur, gain, pan
+    placed: list[tuple[str, float, float, float, float, str | None]] = []  # role, t, dur, gain, pan, at
+    items = [it for step in intent.steps for it in step]
+    starts = [it for it in items if it.at == "start"]
+    ends = [it for it in items if it.at == "end"]
+    middles = [it for it in items if it.at == "middle"]
+    flow = [[it for it in step if it.at is None] for step in intent.steps]
+    steps = ([starts] if starts else []) + [s for s in flow if s] + ([ends] if ends else [])
     cursor = start0
-    for step in intent.steps:
+    prev_hits = False
+    for si, step in enumerate(steps):
+        gap = next((it.after for it in step if it.after), None) if si > 0 else None
+        if gap == "pause":
+            cursor += GAPS["pause"]
+        elif gap == "right_after":
+            cursor = max(start0, cursor - 0.2 - (0.25 if prev_hits else 0.0))
         conts = [it for it in step if _cont(it.role)]
         hits = [it for it in step if not _cont(it.role)]
         step_end = cursor
@@ -781,31 +813,45 @@ def compose(intent: Intent) -> Spec:
             t = cursor + 0.3 * j
             for k in range(it.count if it.role in COUNTABLE else 1):
                 pan = _pan(it, k, it.count if it.role in COUNTABLE else 1)
-                placed.append((it.role, t, dur, _gain(it, k), pan))
+                placed.append((it.role, t, dur, _gain(it, k), pan, it.at))
             step_end = max(step_end, t + min(dur, 2.5 if hits else dur))
         hit_t = cursor + (0.5 if conts else 0.0)
+        last_start = None
         for it in hits:
-            dur = _dur(it)
-            n = it.count if it.role in COUNTABLE else 1
-            for k in range(n):
-                placed.append((it.role, hit_t, dur, _gain(it, k), _pan(it, k, n)))
-                if k < n - 1:
-                    hit_t += SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
-            hold = HOLD.get(it.role, min(dur, 0.6))
-            hit_t += dur if hold is None else min(hold, dur)
-            hit_t += 0.25
+            if it.after == "with" and last_start is not None:  # "at the same time" as the hit before
+                step_end = max(step_end, _lay_hits(it, last_start, placed))
+                continue
+            last_start = hit_t
+            hit_t = _lay_hits(it, hit_t, placed)
             step_end = max(step_end, hit_t)
+        prev_hits = bool(hits)
         cursor = step_end + 0.2
-    natural_end = max([t + d for _, t, d, _, _ in placed], default=start0 + 2.0)
+    flow_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
+    if middles:
+        mid = 0.5 * (float(intent.duration) if intent.duration is not None else flow_end)
+        for it in middles:
+            if _cont(it.role):
+                for k in range(it.count if it.role in COUNTABLE else 1):
+                    placed.append((it.role, mid, _dur(it), _gain(it, k), _pan(it, k, 1), "middle"))
+            else:
+                _lay_hits(it, mid, placed)
+    natural_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
     if intent.duration is not None:
         duration = float(intent.duration)
     else:
         duration = min(30.0, max(2.0, np.ceil((natural_end + (0.6 if intent.texture != NO_BED else 0.3)) * 2) / 2))
+    if ends and intent.duration is not None and natural_end <= duration - 0.2:
+        # "at the end" of a stated length: the closing items finish just before it ends
+        tail = [p for p in placed if p[5] == "end"]
+        shift = (duration - 0.3) - max(t + d for _, t, d, _, _, _ in tail)
+        if shift > 0:
+            placed = [(r, t + shift, d, g, p, a) if a == "end" else (r, t, d, g, p, a) for r, t, d, g, p, a in placed]
+        natural_end = max(t + d for _, t, d, _, _, _ in placed)
     scale = 1.0
     if intent.duration is not None and natural_end > duration - 0.2:
         scale = max(0.05, (duration - 0.2) / max(natural_end, 1e-6))
     events: list[SpecEvent] = []
-    for role, t, dur, gain, pan in placed[:MAX_EVENTS]:
+    for role, t, dur, gain, pan, _ in placed:
         t = quantize_time(min(t * scale, duration - 0.1))
         d = dur * scale if scale < 1.0 else dur
         if intent.duration is not None and _cont(role) and scale == 1.0:
@@ -821,6 +867,24 @@ def compose(intent: Intent) -> Spec:
     return Spec(float(duration), texture, intent.mood, events)
 
 
+def n_events(intent: Intent) -> int:
+    """How many events `compose` lays out for `intent`: a counted run is one event per hit."""
+    return sum(it.count if it.role in COUNTABLE else 1 for step in intent.steps for it in step)
+
+
+def _lay_hits(it: Item, hit_t: float, placed: list) -> float:
+    """Place an impulsive item's run from `hit_t`; return when the next one may start."""
+    dur = _dur(it)
+    n = it.count if it.role in COUNTABLE else 1
+    for k in range(n):
+        placed.append((it.role, hit_t, dur, _gain(it, k), _pan(it, k, n), it.at))
+        if k < n - 1:
+            hit_t += SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
+    hold = HOLD.get(it.role, min(dur, 0.6))
+    hit_t += dur if hold is None else min(hold, dur)
+    return hit_t + 0.25
+
+
 def _dur(it: Item) -> float:
     d = EVENT_STYLE[it.role][3]
     if it.length:
@@ -829,7 +893,7 @@ def _dur(it: Item) -> float:
 
 
 def _gain(it: Item, k: int) -> float:
-    g = EVENT_STYLE[it.role][2] + (MODS[it.level][1] if it.level else 0.0)
+    g = EVENT_STYLE[it.role][2] + (LEVEL_DB[it.level] if it.level else 0.0)
     if it.role == "bird_chirp" and k % 2 == 1:
         g -= 4.0
     return float(np.clip(g, -30.0, 0.0))
@@ -1226,7 +1290,8 @@ def label(text: str, intent: Intent) -> Spec:
     if not hint:
         return compose(intent)
     steps = [[Item(it.role, it.count, None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
-                   else it.level, it.length, it.side) for it in step] for step in intent.steps]
+                   else it.level, it.length, it.side, at=it.at, after=it.after) for it in step]
+             for step in intent.steps]
     plain = Intent(steps, intent.texture, intent.mood, intent.duration, intent.words)
     return apply_space(compose(plain), hint)
 
