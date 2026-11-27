@@ -21,6 +21,7 @@ from torch.utils.data import Dataset
 from ..grammar import NO_SPACE, Spec, SpecEvent, spec_from_score
 from ..model.spec_tokenizer import SpecTokenizer
 from ..score import Score
+from ..semantics import SEMANTIC_FIELDS
 
 
 def index_jsonl(path: str | Path) -> np.ndarray:
@@ -76,8 +77,10 @@ def spec_from_row(row: dict) -> Spec:
     if "spec" in row:
         d = row["spec"]
         evs = [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"],
-                         distance=e.get("distance")) for e in d["events"]]
-        return Spec(d["duration"], d["texture"], d["mood"], evs, d.get("bed_db"), space=d.get("space", NO_SPACE))
+                         distance=e.get("distance"), **{k: e[k] for k in SEMANTIC_FIELDS if e.get(k) is not None})
+               for e in d["events"]]
+        return Spec(d["duration"], d["texture"], d["mood"], evs, d.get("bed_db"), space=d.get("space", NO_SPACE),
+                    bed_level=d.get("bed_level"))
     return spec_from_score(Score.from_dict(row["score"]))
 
 

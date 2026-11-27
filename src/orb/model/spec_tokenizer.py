@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..grammar import (
     DIST_BUCKETS,
@@ -31,6 +32,16 @@ from ..grammar import (
     quantize_time,
 )
 from ..score import EVENT_ROLES, TEXTURES
+from ..semantics import (
+    ACT_ROLE,
+    BED_LEVEL_MARKER,
+    EVENT_FIELDS,
+    FAMILIES,
+    LEVELS,
+    MARKERS,
+    MOTION_FIELD,
+    UNKNOWN_ROLE,
+)
 
 # Byte tokens occupy 0..255.
 PAD = 256
@@ -79,7 +90,47 @@ SPACE_MARK = NOBED + 1
 DIST_MARK = NOBED + 2
 SPACEVAL = NOBED + 3  # one per grammar.SPACES entry
 DISTVAL = SPACEVAL + len(SPACES)
-VOCAB_SIZE = DISTVAL + len(DIST_BUCKETS)  # 498 with v9's roles; 468 in v9, 395 in v0.4
+V10_END = DISTVAL + len(DIST_BUCKETS)  # 498 with v10's 120 roles and 13 beds
+# The v11 semantic fields (`orb.semantics`): one marker token per field, then
+# the value families, each contiguous, all after DIST. Optional in the stream,
+# so a Spec that sets none of them encodes exactly as in v10:
+#   ... TEX tex [BEDLVL lvl] MOOD ...
+#   ... EVENT role [ACT a] [OBJ o] [MAT m] [ON m] [KIND k] [SIZE l] [FORCE l]
+#       [RATE l] [PITCH l] [TONE l] T ... S hh [DIST d] [MOVE mv] ...
+MARK = {m: V10_END + i for i, m in enumerate(MARKERS)}
+FAMVAL: dict[str, int] = {}
+_next = V10_END + len(MARKERS)
+for _fam, _vals in FAMILIES.items():
+    FAMVAL[_fam] = _next
+    _next += len(_vals)
+VOCAB_SIZE = _next  # 667 in v11; 498 in v10, 468 in v9, 395 in v0.4
+del _next
+BEDLVL_MARK = MARK[BED_LEVEL_MARKER]
+MOVE_MARK = MARK[MOTION_FIELD[2]]
+FIELD_MARKS = tuple(MARK[f[2]] for f in EVENT_FIELDS)  # in token order
+LVLVALS = tuple(range(FAMVAL["lvl"], FAMVAL["lvl"] + len(LEVELS)))
+MOVEVALS = tuple(range(FAMVAL["move"], FAMVAL["move"] + len(MOTION_FIELD[1])))
+
+
+def family_tokens(family: str) -> tuple[int, ...]:
+    return tuple(range(FAMVAL[family], FAMVAL[family] + len(FAMILIES[family])))
+
+
+# Which EVENT_FIELDS (by index) an event may carry: an act event every field
+# but kind; a named role material, on and the five modifiers; unknown only kind
+# (see `orb.semantics.event_semantic_errors`).
+_FIELD_NAMES = tuple(f[0] for f in EVENT_FIELDS)
+_ACT_FIELDS = tuple(i for i, n in enumerate(_FIELD_NAMES) if n != "kind")
+_NAMED_FIELDS = tuple(i for i, n in enumerate(_FIELD_NAMES) if n not in ("action", "obj", "kind"))
+
+# Frozen older layouts, by size: their token names, one per line.
+FROZEN_LAYOUTS = {468: "vocab_v9.txt", 498: "vocab_v10.txt"}
+
+
+def frozen_names(size: int) -> list[str]:
+    """The token names of the frozen layout with `size` rows (v9: 468, v10: 498)."""
+    path = Path(__file__).with_name(FROZEN_LAYOUTS[size])
+    return [ln for ln in path.read_text().splitlines() if ln]
 
 DIGITS = tuple(range(DIGIT, DIGIT + 10))
 GAINS = tuple(range(GAIN, GAIN + GAIN_LEVELS))
@@ -146,6 +197,9 @@ def token_names() -> list[str]:
     names += ["space", "dist"]
     names += [f"space:{s}" for s in SPACES]
     names += [f"dist:{d:g}" for d in DIST_BUCKETS]
+    names += [m.lower() for m in MARKERS]
+    for fam, vals in FAMILIES.items():
+        names += [f"{fam}:{v}" for v in vals]
     assert len(names) == VOCAB_SIZE, (len(names), VOCAB_SIZE)
     return names
 
@@ -207,16 +261,26 @@ class SpecTokenizer:
             raise ValueError("event params cannot be tokenized: the planner always emits the role defaults")
         out += [SPEC, DUR] + _digits(round(spec.duration * 100), 5)
         tex = NOBED if spec.texture == NO_BED else tex_token(TEX_TO_ID[spec.texture])
-        out += [TEX, tex, MOOD, MOODVAL + MOOD_TO_ID[spec.mood]]
+        out += [TEX, tex]
+        if spec.bed_level is not None:
+            out += [BEDLVL_MARK, FAMVAL["lvl"] + LEVELS.index(spec.bed_level)]
+        out += [MOOD, MOODVAL + MOOD_TO_ID[spec.mood]]
         if spec.space != NO_SPACE:
             out += [SPACE_MARK, SPACEVAL + SPACE_TO_ID[spec.space]]
         out += [EVENTS]
         for ev in spec.events:
-            out += [EVENT, ROLEVAL + ROLE_TO_ID[ev.role], T] + _digits(round(ev.t * 100), 4)
+            out += [EVENT, ROLEVAL + ROLE_TO_ID[ev.role]]
+            for name, values, marker, fam in EVENT_FIELDS:
+                v = getattr(ev, name)
+                if v is not None:
+                    out += [MARK[marker], FAMVAL[fam] + values.index(v)]
+            out += [T] + _digits(round(ev.t * 100), 4)
             out += [D] + _digits(round(ev.dur * 100), 4)
             out += [G, GAIN + gain_index(ev.gain_db), P, PAN + pan_index(ev.pan), S] + _hex(ev.seed)
             if ev.distance is not None:
                 out += [DIST_MARK, DISTVAL + distance_bucket(ev.distance)]
+            if ev.motion is not None:
+                out += [MOVE_MARK, FAMVAL["move"] + MOTION_FIELD[1].index(ev.motion)]
         out += [END_EVENTS, END_SPEC]
         if add_special:
             out.append(EOS)
@@ -261,6 +325,10 @@ class SpecTokenizer:
         if tex_i is None and tex_tok != NOBED:
             raise ValueError(f"expected texture, got {tex_tok}")
         texture = NO_BED if tex_tok == NOBED else TEXTURES[tex_i]
+        bed_level = None
+        if p < len(toks) and toks[p] == BEDLVL_MARK:
+            take(BEDLVL_MARK)
+            bed_level = LEVELS[one_of(FAMVAL["lvl"], FAMVAL["lvl"] + len(LEVELS), "level")]
         take(MOOD)
         mood = MOODS[one_of(MOODVAL, MOODVAL + len(MOODS), "mood")]
         space = NO_SPACE
@@ -273,6 +341,11 @@ class SpecTokenizer:
         while p < len(toks) and toks[p] != END_EVENTS:
             take(EVENT)
             role = EVENT_ROLES[one_of(ROLEVAL, ROLEVAL + len(EVENT_ROLES), "role")]
+            fields: dict[str, str] = {}
+            for name, values, marker, fam in EVENT_FIELDS:
+                if p < len(toks) and toks[p] == MARK[marker]:
+                    take(MARK[marker])
+                    fields[name] = values[one_of(FAMVAL[fam], FAMVAL[fam] + len(values), name)]
             take(T)
             t = digits(4) / 100.0
             take(D)
@@ -292,13 +365,17 @@ class SpecTokenizer:
             if p < len(toks) and toks[p] == DIST_MARK:
                 take(DIST_MARK)
                 distance = DIST_BUCKETS[one_of(DISTVAL, DISTVAL + len(DIST_BUCKETS), "distance")]
+            if p < len(toks) and toks[p] == MOVE_MARK:
+                take(MOVE_MARK)
+                motions = MOTION_FIELD[1]
+                fields["motion"] = motions[one_of(FAMVAL["move"], FAMVAL["move"] + len(motions), "motion")]
             if len(events) >= MAX_EVENTS:
                 raise ValueError(f"more than {MAX_EVENTS} events")
-            events.append(SpecEvent(role, t, dur, gain, pan, seed, distance=distance))
+            events.append(SpecEvent(role, t, dur, gain, pan, seed, distance=distance, **fields))
 
         take(END_EVENTS)
         take(END_SPEC)
-        spec = Spec(quantize_time(duration), texture, mood, events, space=space)
+        spec = Spec(quantize_time(duration), texture, mood, events, space=space, bed_level=bed_level)
         for ev in spec.events:
             if ev.t + ev.dur > spec.duration + 1e-6:
                 raise ValueError(f"event {ev.role} at {ev.t} exceeds duration {spec.duration}")
@@ -324,12 +401,26 @@ class SpecGrammar:
     enforced during generation, so a decoded Spec is always valid.
     """
 
-    def __init__(self, no_bed: bool = True, space: bool = False) -> None:
+    def __init__(self, no_bed: bool = True, space: bool = False, semantics: bool = False,
+                 known: set[int] | frozenset[int] | None = None) -> None:
         self.no_bed = no_bed  # False for planners trained before the NOBED token
         self.space = space  # True for planners with the space/distance tokens (v10)
+        # True for planners with the v11 semantic markers and values. Without
+        # them the roles "act" and "unknown" (which need those fields) are
+        # never offered.
+        self.semantics = semantics
+        # Current token ids the planner had rows for before a load-time remap
+        # (`for_names`); None = every id. Nothing else is ever offered.
+        self.known = None if known is None else frozenset(known)
+        self._roles = frozenset(ROLEVALS) if semantics else frozenset(
+            ROLEVAL + i for i, r in enumerate(EVENT_ROLES) if r not in (ACT_ROLE, UNKNOWN_ROLE))
         self._spaced = False
         self._can_dist = False
+        self._can_move = False
         self._bedless = False
+        self._leveled = False
+        self._role = ""
+        self._field = -1
         self.state = "START"
         self._left = 0
         self._events = 0
@@ -338,9 +429,28 @@ class SpecGrammar:
         self._t_cs = 0
 
     @classmethod
+    def for_names(cls, names: list[str]) -> SpecGrammar:
+        """The mask for a planner whose rows are `names` (its checkpoint's token
+        names), once remapped to the current layout: only tokens it has rows for."""
+        have = set(names)
+        current = token_names()
+        known = frozenset(i for i, n in enumerate(current) if n in have)
+        return cls(
+            no_bed="nobed" in have,
+            space="space" in have and "dist" in have,
+            semantics=all(m.lower() in have for m in MARKERS),
+            known=None if len(known) == len(current) else known,
+        )
+
+    @classmethod
     def for_vocab(cls, vocab: int) -> SpecGrammar:
-        """The mask for a planner with `vocab` embedding rows: only tokens it has."""
-        return cls(no_bed=vocab > NOBED, space=vocab >= VOCAB_SIZE)
+        """The mask for a planner with `vocab` embedding rows: the current layout,
+        or a frozen older one (v9: 468, v10: 498) remapped to it."""
+        if vocab == VOCAB_SIZE:
+            return cls(no_bed=True, space=True, semantics=True)
+        if vocab in FROZEN_LAYOUTS:
+            return cls.for_names(frozen_names(vocab))
+        return cls(no_bed=vocab > NOBED, space=vocab >= V10_END)
 
     def _digits_below(self, limit: int) -> set[int]:
         """Digits that keep the final value <= limit, given the prefix so far."""
@@ -349,6 +459,24 @@ class SpecGrammar:
         return {DIGIT + d for d in range(10) if (self._value * 10 + d) * scale <= limit}
 
     def allowed(self) -> set[int]:
+        out = self._allowed()
+        return out if self.known is None else out & self.known
+
+    def _field_marks(self) -> set[int]:
+        """The field markers that may come next in this event (after the role,
+        before T), in `EVENT_FIELDS` order."""
+        if self._role == ACT_ROLE and self._field < 0:
+            return {FIELD_MARKS[0]}  # an act event starts with its action
+        if self._role == UNKNOWN_ROLE:
+            return {MARK["KIND"]} if self._field < 0 else set()
+        ok = _ACT_FIELDS if self._role == ACT_ROLE else _NAMED_FIELDS
+        return {FIELD_MARKS[i] for i in ok if i > self._field}
+
+    def _fields_done(self) -> bool:
+        """Whether the event has its required field (act: action, unknown: kind)."""
+        return self._field >= 0 or self._role not in (ACT_ROLE, UNKNOWN_ROLE)
+
+    def _allowed(self) -> set[int]:
         s = self.state
         if s == "START":
             return {SPEC}
@@ -361,7 +489,11 @@ class SpecGrammar:
         if s == "TEX_VAL":
             return set(TEXVALS) | ({NOBED} if self.no_bed else set())
         if s == "MOOD":
+            if self.semantics and not self._bedless and not self._leveled:
+                return {MOOD, BEDLVL_MARK}
             return {MOOD}
+        if s == "BEDLVL_VAL":
+            return set(LVLVALS)
         if s == "MOOD_VAL":
             return set(MOODVALS)
         if s == "EVENTS":
@@ -370,13 +502,21 @@ class SpecGrammar:
             return set(SPACEVALS)
         if s == "EVENT_OR_END":
             dist = {DIST_MARK} if self.space and self._can_dist else set()
+            if self.semantics and self._can_move:
+                dist.add(MOVE_MARK)
             if self._bedless and self._events == 0:
                 return {EVENT}  # a cue with no bed needs at least one event
             return ({EVENT, END_EVENTS} if self._events < MAX_EVENTS else {END_EVENTS}) | dist
         if s == "DIST_VAL":
             return set(DISTVALS)
+        if s == "MOVE_VAL":
+            return set(MOVEVALS)
         if s == "ROLE":
-            return set(ROLEVALS)
+            return set(self._roles)
+        if s == "FIELDS":
+            return self._field_marks() | ({T} if self._fields_done() else set())
+        if s == "FIELD_VAL":
+            return set(family_tokens(EVENT_FIELDS[self._field][3]))
         if s == "T":
             return {T}
         if s == "T_DIGITS":
@@ -424,7 +564,13 @@ class SpecGrammar:
             self._bedless = token == NOBED
             self.state = "MOOD"
         elif s == "MOOD":
-            self.state = "MOOD_VAL"
+            if token == BEDLVL_MARK:
+                self._leveled = True
+                self.state = "BEDLVL_VAL"
+            else:
+                self.state = "MOOD_VAL"
+        elif s == "BEDLVL_VAL":
+            self.state = "MOOD"
         elif s == "MOOD_VAL":
             self.state = "EVENTS"
         elif s == "EVENTS":
@@ -436,18 +582,34 @@ class SpecGrammar:
         elif s == "SPACE_VAL":
             self.state = "EVENTS"
         elif s == "EVENT_OR_END":
+            # [DIST d] then [MOVE mv], each at most once, right after the seed.
             self._can_dist = False
             if token == EVENT:
+                self._can_move = False
                 self._events += 1
                 self.state = "ROLE"
             elif token == DIST_MARK:
                 self.state = "DIST_VAL"
+            elif token == MOVE_MARK:
+                self._can_move = False
+                self.state = "MOVE_VAL"
             else:
+                self._can_move = False
                 self.state = "END_SPEC"
-        elif s == "DIST_VAL":
+        elif s in ("DIST_VAL", "MOVE_VAL"):
             self.state = "EVENT_OR_END"
         elif s == "ROLE":
-            self.state = "T"
+            self._role = EVENT_ROLES[token - ROLEVAL]
+            self._field = -1
+            self.state = "FIELDS" if self.semantics else "T"
+        elif s == "FIELDS":
+            if token == T:
+                self.state, self._left, self._value = "T_DIGITS", 4, 0
+            else:
+                self._field = FIELD_MARKS.index(token)
+                self.state = "FIELD_VAL"
+        elif s == "FIELD_VAL":
+            self.state = "FIELDS"
         elif s == "T":
             self.state, self._left, self._value = "T_DIGITS", 4, 0
         elif s == "T_DIGITS":
@@ -482,5 +644,6 @@ class SpecGrammar:
                 # even at MAX_EVENTS; allowed() blocks further EVENT tokens.
                 self.state = "EVENT_OR_END"
                 self._can_dist = True  # the event's distance may follow its seed
+                self._can_move = self._role != UNKNOWN_ROLE  # and its motion (never on unknown)
         elif s == "END_SPEC":
             self.state = "DONE"

@@ -12,10 +12,16 @@ not move, so a checkpoint's rows are copied name to name:
 * a family the old layout did not have at all starts from a related family
   (`RELATED`): spaces from the textures (both say where the cue is), distances
   from the gain levels (both say how loud/near), new markers from the
-  structural markers.
+  structural markers;
+* a value family that is wholly new and has no related family (the v11
+  semantic values ``act:*``, ``obj:*``, ``mat:*``, ``kind:*``, ``lvl:*``,
+  ``move:*``) starts from the mean of every old value-token row (every
+  ``family:value`` name but the bytes).
 
-The v9 layout (468 tokens) is frozen in `vocab_v9.txt`; checkpoints written
-by the trainer since carry their own ``token_names``.
+The v9 (468 tokens) and v10 (498) layouts are frozen in `vocab_v9.txt` and
+`vocab_v10.txt`; checkpoints written by the trainer since carry their own
+``token_names``. `adapt_state_dict` does the same remap in memory at load time,
+so an older planner runs with the current tokenizer.
 """
 
 from __future__ import annotations
@@ -24,14 +30,19 @@ from pathlib import Path
 
 import torch
 
-from .spec_tokenizer import token_group
+from .spec_tokenizer import FROZEN_LAYOUTS, frozen_names, token_group, token_names
 
 V9_NAMES_FILE = Path(__file__).with_name("vocab_v9.txt")
 RELATED = {"space": "tex", "dist": "gain"}
+VALUE = "value"  # the pseudo-family of every non-byte value token
 
 
 def v9_names() -> list[str]:
-    return [ln for ln in V9_NAMES_FILE.read_text().splitlines() if ln]
+    return frozen_names(468)
+
+
+def v10_names() -> list[str]:
+    return frozen_names(498)
 
 
 def names_of(ckpt: dict) -> list[str]:
@@ -39,11 +50,10 @@ def names_of(ckpt: dict) -> list[str]:
     names = ckpt.get("token_names")
     rows = int(ckpt["model"]["tok_emb.weight"].shape[0])
     if names is None:
-        v9 = v9_names()
-        if rows != len(v9):
-            raise ValueError(f"checkpoint has {rows} rows and no token_names; only the v9 layout "
-                             f"({len(v9)} rows) is known: pass --src-names")
-        names = v9
+        if rows not in FROZEN_LAYOUTS:
+            raise ValueError(f"checkpoint has {rows} rows and no token_names; only the frozen layouts "
+                             f"({', '.join(str(n) for n in FROZEN_LAYOUTS)} rows) are known: pass --src-names")
+        names = frozen_names(rows)
     if len(names) != rows:
         raise ValueError(f"{len(names)} token names for {rows} rows")
     return list(names)
@@ -58,6 +68,8 @@ def remap_rows(old: torch.Tensor, old_names: list[str], new_names: list[str], no
     groups: dict[str, list[int]] = {}
     for i, n in enumerate(old_names):
         groups.setdefault(token_group(n), []).append(i)
+        if ":" in n and token_group(n) != "byte":
+            groups.setdefault(VALUE, []).append(i)
     all_std = old.float().std(0)
     new = torch.empty((len(new_names),) + tuple(old.shape[1:]), dtype=old.dtype)
     report = {"kept": 0, "fresh": {}, "dropped": sorted(set(old_names) - set(new_names))}
@@ -67,7 +79,7 @@ def remap_rows(old: torch.Tensor, old_names: list[str], new_names: list[str], no
             report["kept"] += 1
             continue
         g = token_group(n)
-        src = g if g in groups else RELATED.get(g, g)
+        src = g if g in groups else RELATED.get(g, VALUE if ":" in n else g)
         rows = groups.get(src)
         if rows is None:
             src, rows = "*", list(range(len(old_names)))
@@ -93,6 +105,30 @@ def remap_checkpoint(ckpt: dict, new_names: list[str], old_names: list[str] | No
     ckpt["token_names"] = list(new_names)
     ckpt.pop("optimizer", None)
     return report
+
+
+def adapt_state_dict(state: dict, names: list[str] | None = None) -> tuple[dict, list[str]]:
+    """A planner state dict whose rows are `names` -> (state dict in the current
+    layout, the source names).
+
+    Used at load time, in memory: every old row is kept exactly; tokens the
+    planner never learned get their family mean (no noise, so loading is
+    deterministic). Decode with ``SpecGrammar.for_names(source_names)`` so those
+    tokens are never offered. A checkpoint already in the current layout comes
+    back unchanged. `names` None = a frozen layout of the same size.
+    """
+    current = token_names()
+    src = list(names) if names is not None else names_of({"model": state})
+    if src == current:
+        return state, src
+    if len(src) != int(state["tok_emb.weight"].shape[0]):
+        raise ValueError(f"{len(src)} token names for {int(state['tok_emb.weight'].shape[0])} rows")
+    out = dict(state)
+    emb, _ = remap_rows(state["tok_emb.weight"], src, current, noise=0.0)
+    out["tok_emb.weight"] = emb
+    if "head.weight" in out:
+        out["head.weight"] = emb.clone()
+    return out, src
 
 
 def id_map(old_names: list[str], new_names: list[str]) -> dict[int, int]:
