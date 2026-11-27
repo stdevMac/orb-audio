@@ -1,0 +1,132 @@
+engine	preset	address	legacy_exact	note
+solids	break_bottle	act:break/bottle/glass
+solids	break_cup	act:break/cup/ceramic		a ceramic cup or mug
+solids	break_glass	act:break/cup/glass	glass_break	"a glass" = obj cup + material glass (drinking glass); glass_break is the legacy name for breaking glass
+solids	break_pane	act:break/pane/glass		a window pane
+solids	break_plate	act:break/plate/ceramic
+solids	break_tile	act:break/tile/ceramic
+solids	crack_ice	act:crack/-/ice		ice cracking, no object (a cube cracking in a drink or an ice sheet); hit/cube/ice is the cube struck
+solids	crack_plank	act:crack/plank/wood
+solids	crack_plastic	act:crack/-/plastic
+solids	creak_door	act:creak/door/wood	door_open_creak	the legacy role is a door creaking open
+solids	creak_wood	act:creak/-/wood	wood_creak
+solids	crush_bottle	act:crush/bottle/plastic		a plastic bottle crushed in the hand
+solids	crush_box	act:crush/box/cardboard
+solids	crush_can	act:crush/can/metal
+solids	drag_box	act:drag/box/cardboard		material not in the preset name; a cardboard box is the common case, a wooden one falls back to it
+solids	drop_ball	act:drop/ball/rubber
+solids	drop_bottle	act:drop/bottle/glass
+solids	drop_can	act:drop/can/metal
+solids	drop_coin	act:drop/coin/metal	coin_drop	hard floor; the surface is not said
+solids	drop_coin_wood	act:drop/coin/metal on wood		the surface (on) tells it from drop_coin
+solids	drop_cutlery	act:drop/cutlery/metal
+solids	drop_dice	act:drop/dice/plastic
+solids	drop_keys	act:drop/keys/metal
+solids	drop_lid	act:drop/lid/metal
+solids	drop_marble	act:drop/marble/glass		marble is the toy (a glass ball), never the stone
+solids	drop_pebble	act:drop/pebble/stone
+solids	drop_plank	act:drop/plank/wood
+solids	hit_cardboard_box	act:hit/box/cardboard
+solids	hit_ceramic_cup	act:hit/cup/ceramic
+solids	hit_ceramic_plate	act:hit/plate/ceramic
+solids	hit_ceramic_tile	act:hit/tile/ceramic
+solids	hit_coin	act:hit/coin/metal
+solids	hit_glass_bottle	act:hit/bottle/glass
+solids	hit_glass_cup	act:hit/cup/glass
+solids	hit_glass_pane	act:hit/pane/glass
+solids	hit_ice_cube	act:hit/cube/ice
+solids	hit_keys	act:hit/keys/metal
+solids	hit_marble	act:hit/marble/glass
+solids	hit_metal_bar	act:hit/bar/metal
+solids	hit_metal_can	act:hit/can/metal
+solids	hit_metal_pan	act:hit/pan/metal
+solids	hit_metal_sheet	act:hit/sheet/metal
+solids	hit_metal_small	act:hit/-/metal		the object-less metal hit: a small metal object; SIZE low also points here
+solids	hit_plastic_hard	act:hit/-/plastic		the object-less plastic hit
+solids	hit_plastic_hollow	act:hit/box/plastic		hollow plastic = a plastic box or container (bucket and bin fall back to it)
+solids	hit_rubber_ball	act:hit/ball/rubber
+solids	hit_stone	act:hit/-/stone		a rock or pebble struck falls back to it
+solids	hit_wood_box	act:hit/box/wood
+solids	hit_wood_door	act:hit/door/wood		a bang on a door; a knock is knock/door/wood
+solids	hit_wood_plank	act:hit/plank/wood
+solids	hit_wood_table	act:hit/table/wood
+solids	knock_door	act:knock/door/wood	knock
+solids	rattle_can	act:rattle/can/metal		a spray can shaken (the ball inside)
+solids	rattle_coins	act:rattle/coin/metal	coins_jingle	coins jingling in a hand or pocket
+solids	rattle_cutlery	act:rattle/cutlery/metal		cutlery_clink is clinking, not rattling
+solids	rattle_dice	act:rattle/dice/plastic		dice shaken in a hand or cup
+solids	rattle_keys	act:rattle/keys/metal
+solids	rattle_pills	act:rattle/pills/plastic		pills in a plastic bottle
+solids	roll_ball	act:roll/ball/rubber
+solids	roll_bottle	act:roll/bottle/glass
+solids	roll_can	act:roll/can/metal
+solids	roll_coin	act:roll/coin/metal
+solids	roll_marble	act:roll/marble/glass
+solids	roll_wheel	act:roll/wheel/rubber		a small wheel or castor; skateboard_roll is the legacy skateboard
+solids	scrape_glass	act:scrape/-/glass
+solids	scrape_metal	act:scrape/-/metal
+solids	scrape_plastic	act:scrape/-/plastic
+solids	scrape_stone	act:scrape/-/stone
+solids	scrape_wood	act:scrape/-/wood		chair_scrape is a chair on a floor (scrape/chair/wood)
+solids	slide_drawer	act:slide/drawer/wood
+solids	snap_stick	act:snap/stick/wood		branch_snap is the legacy snap/branch/wood
+solids	spin_coin	act:spin/coin/metal
+solids	spin_lid	act:spin/lid/metal
+solids	squeak_glass	act:squeak/-/glass		a wet finger on glass
+solids	squeak_plastic	act:squeak/-/plastic
+solids	tap_glass	act:tap/-/glass		a fingertip on glass (a window, a glass); tap/cup/glass falls back to it
+solids	tap_table	act:tap/table/wood
+liquids	bathtub	role:bath_filling
+liquids	boiling	role:boiling_water		granular/boiling is the same sound; the resolver prefers liquids/boiling, granular/boiling is the second candidate
+liquids	bubbles	new-role:bubbles
+liquids	drain	new-role:drain
+liquids	drip_surface	role:dripping_tap		drops landing on a sink or a hard surface
+liquids	drip_water	role:water_drop		a drop falling into water
+liquids	fill	new-role:bottle_fill		a vessel filling, pitch rising; pour is the pouring itself
+liquids	pour	role:pouring_water
+liquids	shower	role:shower
+liquids	splash	role:splash
+liquids	stream	bed:stream		the legacy stream bed; also a candidate for the trickle role
+liquids	tap_running	role:tap_running
+liquids	toilet_flush	role:toilet_flush
+liquids	trickle	new-role:trickle
+rotary	blender	new-role:blender
+rotary	chainsaw	role:chainsaw
+rotary	circular_saw	new-role:circular_saw
+rotary	drill	role:drill
+rotary	engine_idle	role:engine		also the engine candidate for the car_interior bed
+rotary	engine_rev	new-role:engine_rev
+rotary	fan	new-role:fan		also the engine candidate for office_hvac and server_room
+rotary	hair_dryer	new-role:hair_dryer
+rotary	helicopter	role:helicopter
+rotary	lawn_mower	role:lawn_mower
+rotary	motor_hum	new-role:motor_hum		also the engine candidate for the spaceship bed
+rotary	motor_small	new-role:small_motor		a small DC motor (a toy, a fan in a gadget); motor_hum is the large steady hum
+rotary	toothbrush	new-role:electric_toothbrush		brushing_teeth is manual brushing
+rotary	vacuum	role:vacuum_cleaner
+granular	boiling	role:boiling_water		second candidate after liquids/boiling
+granular	cutlery	role:cutlery_clink		also the engine candidate for the cafe bed
+granular	fire	role:fire_crackle		also the engine candidate for the campfire bed (and bed:fire)
+granular	footsteps_gravel	role:footsteps_gravel
+granular	footsteps_leaves	role:footsteps_leaves
+granular	footsteps_snow	role:footsteps_snow
+granular	frying	role:frying_sizzle
+granular	hail	new-role:hail
+granular	keyboard	role:keyboard_typing
+granular	paper_crumple	act:crumple/-/paper		the act triple says it exactly, so no paper_crumple role (two names for one sound)
+granular	paper_tear	role:paper_tear		act:tear/-/paper resolves here too
+granular	plastic_bag	role:plastic_bag_rustle		act:crumple/bag/plastic resolves here too
+granular	rain	bed:rain		the legacy rain bed; also the engine candidate for the storm bed
+granular	rain_on_surface	new-role:rain_on_roof		rain on a roof, a car or the ground; rain_on_window and rain_on_umbrella are legacy
+granular	rain_on_window	role:rain_on_window
+granular	sand	new-role:sand_pour		sand poured or trickling
+granular	velcro	role:velcro_rip
+granular	zipper	new-role:zipper
+air	hiss	new-role:hiss		a steady gas or air leak
+air	howl	new-role:wind_howl		also the engine candidate for the blizzard bed
+air	spray	new-role:spray		an aerosol or air-release burst
+air	steam	new-role:steam
+air	trees	new-role:trees_rustle		wind in leaves; also a candidate for the forest bed
+air	whistle	new-role:wind_whistle		air whistling through a gap (a bed-kind preset), not the referee whistle (whistle_blow)
+air	whoosh	role:whoosh
+air	wind	bed:wind		the legacy wind bed; also the candidate for wind_gust and desert_wind

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .grammar import EVENT_STYLE, MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
+from .grammar import EVENT_STYLE, LEGACY_MAX_EVENTS as MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
 from .spacewords import _FAR, _NEAR, _VERY_FAR, apply_space, read_space
 
 # -- the lexicon ---------------------------------------------------------------

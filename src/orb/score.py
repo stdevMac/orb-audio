@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .semantics import LEGACY_N_ROLES, LEGACY_N_TEXTURES, NEW_TEXTURES, SEMANTIC_FIELDS, V11_ROLES
+
 EVENT_ROLES = (
     "whoosh",
     "impact",
@@ -145,8 +147,12 @@ EVENT_ROLES = (
     "whistle_blow",
     "skateboard_roll",
     "bouncing_ball",
+    # v11 semantic vocabulary (`orb.semantics`): "act" (an action on an
+    # object, resolved at render time), "unknown" (silence that keeps its
+    # time), then the named roles of the physical engines. Appended.
+    *V11_ROLES,
 )
-INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
+INSTRUMENTS =("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
     "room_cold",
     "wind",
@@ -162,8 +168,15 @@ TEXTURES = (
     "forest",
     "night",
     "traffic",
+    # v11 beds (`orb.semantics.NEW_TEXTURES`), resolved at render time
+    # (`orb.render.resolve`). Appended.
+    *NEW_TEXTURES,
 )
 AMBIENCE_TEXTURES = ("ocean", "stream", "forest", "night", "traffic")
+# The v10 lists, frozen: the seeded samplers and the legacy dispatch use these.
+LEGACY_EVENT_ROLES = EVENT_ROLES[:LEGACY_N_ROLES]
+LEGACY_TEXTURES = TEXTURES[:LEGACY_N_TEXTURES]
+assert LEGACY_EVENT_ROLES[-1] == "bouncing_ball" and LEGACY_TEXTURES[-1] == "traffic"
 SECTION_ROLES = ("intro", "build", "peak", "break", "outro")
 SAMPLE_RATES = (16000, 22050, 24000, 32000, 44100, 48000)
 
@@ -226,6 +239,8 @@ class Texture:
     gain_db: float = -30.0
     width: float = 0.6
     bands: list[float] | None = None
+    # The Spec's bed level (`orb.semantics.LEVELS`), carried to the resolver.
+    level: str | None = None
 
     def __post_init__(self) -> None:
         _check(self.character in TEXTURES, f"unknown texture {self.character!r}")
@@ -250,6 +265,23 @@ class Event:
     # Metres from the listener in the cue's space (`orb.render.space`).
     # None = the space's default distance.
     distance: float | None = None
+    # v11 semantic fields (`orb.semantics`), validated by `orb.grammar.SpecEvent`
+    # and read by the render-time resolver (`orb.render.resolve`).
+    action: str | None = None
+    obj: str | None = None
+    material: str | None = None
+    on: str | None = None
+    kind: str | None = None
+    size: str | None = None
+    force: str | None = None
+    rate: str | None = None
+    pitch: str | None = None
+    tone: str | None = None
+    motion: str | None = None
+
+    def semantics(self) -> dict[str, str | None]:
+        """The v11 semantic fields, name -> value (None = not said)."""
+        return {k: getattr(self, k) for k in SEMANTIC_FIELDS}
 
     def __post_init__(self) -> None:
         _check(self.role in EVENT_ROLES, f"unknown event role {self.role!r}")
@@ -295,6 +327,15 @@ class Score:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["meter"] = list(self.meter)
+        # The v11 fields are written only when set, so a v10 score
+        # serialises exactly as before.
+        for e in d["events"]:
+            for k in SEMANTIC_FIELDS:
+                if e.get(k) is None:
+                    e.pop(k, None)
+        for x in d["textures"]:
+            if x.get("level") is None:
+                x.pop("level", None)
         return d
 
     @classmethod

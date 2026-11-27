@@ -29,6 +29,20 @@ from .score import (
     Section,
     Texture,
 )
+from .semantics import (
+    ACT_ROLE,
+    ACT_STYLE,
+    LEGACY_MAX_EVENTS,
+    LEGACY_N_ROLES,
+    LEGACY_N_TEXTURES,
+    NEW_ROLE_STYLE,
+    SEMANTIC_FIELDS,
+    UNKNOWN_ROLE,
+    UNKNOWN_STYLE,
+    act_style,
+    bed_level_errors,
+    event_semantic_errors,
+)
 
 MOODS = (
     "calm",
@@ -180,7 +194,22 @@ EVENT_STYLE = {
     "whistle_blow": ("shrill, trilling", 0.00, -16.0, 2.00),
     "skateboard_roll": ("rolling, clacking", 0.00, -12.0, 4.00),
     "bouncing_ball": ("bouncing, boingy", 0.00, -10.0, 3.00),
+    # v11 (`orb.semantics`): an act event takes its real style from its
+    # action (`act_style`); "unknown" renders silence but keeps its time.
+    ACT_ROLE: ACT_STYLE,
+    UNKNOWN_ROLE: UNKNOWN_STYLE,
+    **{r: s[:4] for r, s in NEW_ROLE_STYLE.items()},
 }
+
+
+def event_style(role: str, action: str | None = None) -> tuple[str, float, float, float]:
+    """(character, apex fraction, default gain dB, default duration s) of an event.
+
+    An act event's style is its action's (`orb.semantics.ACTION_STYLE`).
+    """
+    if role == ACT_ROLE and action is not None:
+        return act_style(action)
+    return EVENT_STYLE[role]
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
 # foreground's active loudness. The planner always emits a bed at the default
@@ -254,7 +283,9 @@ def default_bed_db(texture: str) -> float:
 
 PAN_LABELS = ("L4", "L3", "L2", "L1", "C", "R1", "R2", "R3", "R4")
 GAIN_LEVELS = 16  # -30 dB .. 0 dB in 2 dB steps
-MAX_EVENTS = 8
+# v11: 16 events per cue. The v10 samplers and text generator keep drawing at
+# most LEGACY_MAX_EVENTS (8), so their seeded data is unchanged.
+MAX_EVENTS = 16
 
 # Acoustic spaces (`orb.render.space` holds the physics; the two lists are
 # kept equal by tests/test_space.py). "none" renders dry, as before.
@@ -314,10 +345,31 @@ class SpecEvent:
     # space's default distance; with space "none" a distance alone renders the
     # source in a free field at that range.
     distance: float | None = None
+    # v11 semantic fields (`orb.semantics`; None = not said). `action` is
+    # required on role "act" and `kind` on role "unknown"; see
+    # `orb.semantics.event_semantic_errors` for every rule.
+    action: str | None = None
+    obj: str | None = None
+    material: str | None = None
+    on: str | None = None
+    kind: str | None = None
+    size: str | None = None
+    force: str | None = None
+    rate: str | None = None
+    pitch: str | None = None
+    tone: str | None = None
+    motion: str | None = None
+
+    def semantics(self) -> dict[str, str | None]:
+        """The v11 semantic fields, name -> value (None = not said)."""
+        return {k: getattr(self, k) for k in SEMANTIC_FIELDS}
 
     def __post_init__(self) -> None:
         if self.role not in EVENT_ROLES:
             raise ValueError(f"unknown event role {self.role!r}")
+        errors = event_semantic_errors(self.role, self.semantics())
+        if errors:
+            raise ValueError("; ".join(errors))
         if self.seed < 0 or self.seed > 255:
             raise ValueError("event seed must be in [0, 255]")
         errors = event_param_errors(self.role, self.params)
@@ -351,10 +403,16 @@ class Spec:
     bed_db: float | None = None
     # The acoustic space of the cue: one of `SPACES`, or "none" (dry).
     space: str = NO_SPACE
+    # v11: how loud the bed is (`orb.semantics.LEVELS`; None = normal). Never
+    # with texture "none". `bed_db` (hand-written, in dB) wins when both are set.
+    bed_level: str | None = None
 
     def __post_init__(self) -> None:
         if self.texture not in BED_CHOICES:
             raise ValueError(f"unknown texture {self.texture!r}")
+        errors = bed_level_errors(self.texture, self.bed_level, NO_BED)
+        if errors:
+            raise ValueError("; ".join(errors))
         if self.space not in SPACE_CHOICES:
             raise ValueError(f"unknown space {self.space!r}")
         if self.mood not in MOODS:
@@ -482,7 +540,7 @@ def sample_scene(rng: np.random.Generator, kind: str | None = None) -> Spec:
         for _ in range(int(rng.integers(0, 3))):
             role = str(rng.choice(("impact", "whoosh", "footsteps", "glitch", "sub_drop")))
             out.append(_event(rng, role, rng.uniform(0.0, duration - 0.5), duration))
-    events = sorted((e for e in out if e is not None), key=lambda e: e.t)[:MAX_EVENTS]
+    events = sorted((e for e in out if e is not None), key=lambda e: e.t)[:LEGACY_MAX_EVENTS]
     if not events:  # every event fell off the end; keep the scene's anchor
         events = [_event(rng, _SCENE_ANCHOR[kind], 0.0, duration)]
     return Spec(duration, texture, mood, events)
@@ -505,10 +563,11 @@ def with_space(rng: np.random.Generator, spec: Spec) -> Spec:
     choices = [d for d in DIST_BUCKETS if d <= top]
     p_dist = 1.0 if space == NO_SPACE else 0.5
     events = [SpecEvent(e.role, e.t, e.dur, e.gain_db, e.pan, e.seed, e.params,
-                        float(rng.choice(choices)) if rng.random() < p_dist else None) for e in spec.events]
+                        float(rng.choice(choices)) if rng.random() < p_dist else None, **e.semantics())
+              for e in spec.events]
     if space == NO_SPACE and not any(e.distance is not None for e in events):
         return spec
-    return Spec(spec.duration, spec.texture, spec.mood, events, spec.bed_db, space=space)
+    return Spec(spec.duration, spec.texture, spec.mood, events, spec.bed_db, space=space, bed_level=spec.bed_level)
 
 
 def _sample_spec(rng: np.random.Generator) -> Spec:
@@ -516,13 +575,15 @@ def _sample_spec(rng: np.random.Generator) -> Spec:
         return sample_scene(rng)
     # Half-second steps from 2 s to 30 s: agents ask for short UI cues as well
     # as long beds, and the planner must copy any of them.
+    # The v10 lists and limit, frozen (`orb.semantics.LEGACY_*`), so the seeded
+    # draws, and every Spec recorded from them, stay the same as v11 appends.
     duration = float(rng.integers(4, 61)) / 2.0
-    texture = str(rng.choice(TEXTURES))
+    texture = str(rng.choice(TEXTURES[:LEGACY_N_TEXTURES]))
     mood = str(rng.choice(MOODS))
     # Agents ask for a single sound as often as for a full scene, so the
-    # planner must see 0 (pure ambience) through MAX_EVENTS.
-    n_events = int(rng.integers(0, MAX_EVENTS + 1))
-    roles = [str(x) for x in rng.choice(EVENT_ROLES, size=max(1, n_events), replace=False)][:n_events]
+    # planner must see 0 (pure ambience) through LEGACY_MAX_EVENTS.
+    n_events = int(rng.integers(0, LEGACY_MAX_EVENTS + 1))
+    roles = [str(x) for x in rng.choice(EVENT_ROLES[:LEGACY_N_ROLES], size=max(1, n_events), replace=False)][:n_events]
 
     events: list[SpecEvent] = []
     for role in roles:
@@ -584,11 +645,11 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
         textures: list[Texture] = []
     else:
         bed_db = default_bed_db(spec.texture) if spec.bed_db is None else float(spec.bed_db)
-        textures = [Texture(0.0, spec.duration, spec.texture, gain_db=bed_db, width=0.7)]
+        textures = [Texture(0.0, spec.duration, spec.texture, gain_db=bed_db, width=0.7, level=spec.bed_level)]
 
     events: list[Event] = []
     for se in spec.events:
-        character, apex_frac, _, _ = EVENT_STYLE[se.role]
+        character, apex_frac, _, _ = event_style(se.role, se.action)
         dur = min(se.dur, spec.duration - se.t)
         if dur <= 0.02:
             continue
@@ -605,6 +666,7 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
                 pan=se.pan,
                 seed=se.seed,
                 distance=se.distance,
+                **se.semantics(),
             )
         )
 
@@ -655,7 +717,7 @@ def spec_from_score(score: Score) -> Spec:
     """Inverse of `score_from_spec` for the fields the Spec carries."""
     events = [
         SpecEvent(e.role, quantize_time(e.t), quantize_time(e.dur), quantize_gain(e.gain_db), e.pan, e.seed,
-                  distance=e.distance)
+                  distance=e.distance, **e.semantics())
         for e in score.events
     ]
     if not score.textures:
@@ -666,10 +728,13 @@ def spec_from_score(score: Score) -> Spec:
     # compare equal to planner output.
     defaults = (DEFAULT_BED_DB, TRAIN_BED_DB) + ((AMBIENCE_BED_DB,) if tex.character in AMBIENCE_TEXTURES else ())
     bed_db = None if tex.gain_db in defaults else float(tex.gain_db)
-    return Spec(score.duration, tex.character, score.mood, events, bed_db, space=score.space)
+    return Spec(score.duration, tex.character, score.mood, events, bed_db, space=score.space, bed_level=tex.level)
 
 
-_ROLE_WORDS = "|".join(sorted((r.replace("_", " ") for r in EVENT_ROLES), key=len, reverse=True))
+# "act" and "unknown" need fields the caption grammar does not say, so a
+# caption cannot name them.
+_ROLE_WORDS = "|".join(sorted((r.replace("_", " ") for r in EVENT_ROLES if r not in (ACT_ROLE, UNKNOWN_ROLE)),
+                              key=len, reverse=True))
 _TEX_WORDS = "|".join(sorted((t.replace("_", " ") for t in TEXTURES), key=len, reverse=True))
 _EVENT_RE = re.compile(
     rf"({_ROLE_WORDS}) @(\d+\.\d{{2}}) (\d+\.\d{{2}})s ([+-]\d+)dB ({'|'.join(PAN_LABELS)}) #([0-9a-f]{{2}})"
