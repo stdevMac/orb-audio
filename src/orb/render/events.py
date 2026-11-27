@@ -26,6 +26,7 @@ from .dsp import (
     sweep_sine,
 )
 from .foley import FOLEY_PARAMS, render_foley
+from .resolve import needs_resolver
 from .modal import declank
 from .foley import ROLES as _FOLEY_ROLES
 from .natural import PARAMS as NATURAL_PARAMS
@@ -267,7 +268,15 @@ def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False, hit: int
     `hit` counts earlier events of the same object in the cue: a physical
     role struck again keeps its object (same `seed`) and varies a little
     (`foley._round_robin`). The synthesised UI and sync roles ignore it.
+
+    A v11 role (act, unknown, the named roles) or an event carrying a v11
+    field goes to the render-time resolver (`orb.render.resolve`); every other
+    event takes the legacy path below, unchanged.
     """
+    if needs_resolver(ev):
+        from .resolve import render_resolved_event
+
+        return render_resolved_event(ev, sr, seed=seed, tail=tail, hit=hit)
     idx = EVENT_ROLES.index(ev.role)
     rng = np.random.default_rng((seed * 1_000_003 + idx * 7_919 + int(ev.t * 1000)) & 0xFFFFFFFF)
     p = {**ROLE_PARAMS[ev.role], **ev.params}

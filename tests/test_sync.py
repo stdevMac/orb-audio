@@ -75,7 +75,11 @@ def _apex_err_ms(role: str, t: float, seed: int) -> float:
     return 1000.0 * (peak / SR - (t + apex_frac * dur))
 
 
-@pytest.mark.parametrize("role", EVENT_ROLES, ids=EVENT_ROLES)
+# "act" needs an action and "unknown" renders silence: neither has an onset of its own.
+ONSET_ROLES = tuple(r for r in EVENT_ROLES if r not in ("act", "unknown"))
+
+
+@pytest.mark.parametrize("role", ONSET_ROLES, ids=ONSET_ROLES)
 @pytest.mark.parametrize("t", TIMES, ids=lambda t: f"t={t:g}")
 def test_first_audible_sample_at_t(role, t):
     if role in EXCEPTIONS:

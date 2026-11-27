@@ -247,6 +247,16 @@ def bed_level_errors(texture: str, level: str | None, no_bed: str = "none") -> l
     return []
 
 
+# How far a bed level moves the bed from its default (dB). The mixer places the
+# bed relative to the foreground, so this is a level against the events.
+BED_LEVEL_DB = {"vlow": -12.0, "low": -6.0, "high": 6.0, "vhigh": 12.0}
+
+
+def bed_level_db(level: str | None) -> float:
+    """The bed offset of a Spec's bed_level (0.0 when not said)."""
+    return 0.0 if level is None else BED_LEVEL_DB[level]
+
+
 def act_style(action: str) -> tuple[str, float, float, float]:
     """(character, apex fraction, default gain dB, default duration s) of an act event."""
     kind, dur, gain, apex = ACTION_STYLE[action]

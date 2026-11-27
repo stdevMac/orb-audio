@@ -32,6 +32,7 @@ from .score import (
 from .semantics import (
     ACT_ROLE,
     ACT_STYLE,
+    bed_level_db,
     LEGACY_MAX_EVENTS,
     LEGACY_N_ROLES,
     LEGACY_N_TEXTURES,
@@ -644,7 +645,9 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
     if spec.texture == NO_BED:
         textures: list[Texture] = []
     else:
-        bed_db = default_bed_db(spec.texture) if spec.bed_db is None else float(spec.bed_db)
+        # A bed level (v11) moves the default bed; a hand-written bed_db wins.
+        bed_db = (default_bed_db(spec.texture) + bed_level_db(spec.bed_level) if spec.bed_db is None
+                  else float(spec.bed_db))
         textures = [Texture(0.0, spec.duration, spec.texture, gain_db=bed_db, width=0.7, level=spec.bed_level)]
 
     events: list[Event] = []
@@ -727,6 +730,8 @@ def spec_from_score(score: Score) -> Spec:
     # writes as None (rendered at today's default), so held-out Specs still
     # compare equal to planner output.
     defaults = (DEFAULT_BED_DB, TRAIN_BED_DB) + ((AMBIENCE_BED_DB,) if tex.character in AMBIENCE_TEXTURES else ())
+    if tex.level is not None:  # a bed level moves the default (`score_from_spec`)
+        defaults = defaults + (default_bed_db(tex.character) + bed_level_db(tex.level),)
     bed_db = None if tex.gain_db in defaults else float(tex.gain_db)
     return Spec(score.duration, tex.character, score.mood, events, bed_db, space=score.space, bed_level=tex.level)
 

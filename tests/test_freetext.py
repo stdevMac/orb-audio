@@ -241,7 +241,10 @@ def test_blind_v2_shape():
 
 def test_blind_v2_asks_for_every_role_it_can():
     asked = {r for row in load(BLIND_V2) for r in row["roles"]}
-    assert set(EVENT_ROLES) - asked == NOT_ASKED
+    # The v11 roles came after the blind set was written; it is not re-asked for them.
+    from orb.semantics import V11_ROLES
+
+    assert set(EVENT_ROLES) - asked - set(V11_ROLES) == NOT_ASKED
 
 
 def test_blind_v2_is_not_template_text(rows):

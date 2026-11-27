@@ -9,6 +9,9 @@ from __future__ import annotations
 import numpy as np
 
 from ..score import AMBIENCE_TEXTURES, Texture
+from ..semantics import NEW_TEXTURES
+
+NEW_TEXTURE_SET = frozenset(NEW_TEXTURES)
 from .dsp import TAU, db_to_gain
 
 FADE_IN = 0.03  # s
@@ -143,7 +146,15 @@ def _layer(n: int, sr: int, preset: dict, bands: list[float] | None, rng: np.ran
 
 
 def render_texture(tx: Texture, sr: int, seed: int = 0) -> np.ndarray:
-    """Render one texture to stereo, shape (n, 2), with a seamless loop point."""
+    """Render one texture to stereo, shape (n, 2), with a seamless loop point.
+
+    A v11 bed (`orb.semantics.NEW_TEXTURES`) is rendered by the resolver
+    (`orb.render.resolve`): its engine bed, else its legacy stand-in.
+    """
+    if tx.character in NEW_TEXTURE_SET:
+        from .resolve import render_resolved_bed
+
+        return render_resolved_bed(tx, sr, seed)
     n = max(1, int(tx.dur * sr))
     if tx.character in AMBIENCE_TEXTURES:
         # Scenes built from event models (v0.3); no loop tiling, the whole
