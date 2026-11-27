@@ -246,5 +246,12 @@ The data builder may write either form.
    could not check the preset descriptions (see the report).
 4. **drag_box material.** I chose cardboard. A wooden crate drag reaches it
    through the nearest-material fallback.
-5. **bed_level** has no render effect yet. The resolver reports it as ignored
-   until a bed engine takes a level control.
+5. **bed_level** (resolved in Phase 2) is a gain offset on the default bed level:
+   vlow -12, low -6, high +6, vhigh +12 dB (`orb.semantics.BED_LEVEL_DB`). It
+   works for every bed, legacy or v11. A hand-written `bed_db` overrides it.
+6. **Sequence length.** A plain event costs 19 tokens. A typical act event
+   (action, obj, on) costs 25. An event with every field, plus DIST and MOVE,
+   costs 41. The worst Spec body is 674 tokens (16 events, every field set). The
+   longest v10 prompt is 405 tokens, so prompt plus body can reach about 1082,
+   which is over ctx 1024. The data builder must keep prompt plus label at or
+   under ctx: cap the events, or the fields per event, on rows with long prompts.
