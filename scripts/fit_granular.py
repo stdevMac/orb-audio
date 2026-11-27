@@ -44,7 +44,7 @@ FAMILIES: dict[str, dict] = {
                  prompt="a crackling fire"),
     "frying": dict(kind="bed", ref="frying", role="frying_sizzle", wet=False, bed=True, width=0.5,
                    prompt="food frying and sizzling in a pan"),
-    "boiling": dict(kind="bed", ref="boiling", role="boiling_water", fitcore="bubbles", bed=True, width=0.5,
+    "boiling": dict(kind="bed", ref="boiling", role="boiling_water", fitcore="bubbles", bed=True, modes=True, width=0.5,
                     prompt="water boiling and bubbling"),
     "rain": dict(kind="bed", ref="rain", role="texture:rain", fitcore="rain", bed=True, width=0.9, prompt="rain falling"),
     "rain_on_surface": dict(kind="bed", ref="rain_on_surface", role="rain_on_umbrella", bed=True, width=0.8,
@@ -66,10 +66,10 @@ FAMILIES: dict[str, dict] = {
     "paper_tear": dict(kind="gesture", ref="paper_tear", role="paper_tear", bed=True, width=0.3, prompt="paper tearing"),
     "velcro": dict(kind="gesture", ref="velcro", role="velcro_rip", bed=True, width=0.3, prompt="velcro being ripped open"),
     "zipper": dict(kind="gesture", ref="zipper", bed=True, width=0.3, prompt="a zipper being zipped"),
-    "keyboard": dict(kind="bed", ref="keyboard", role="keyboard_typing", bed=False, width=0.5,
+    "keyboard": dict(kind="bed", ref="keyboard", role="keyboard_typing", bed=False, modes=True, width=0.5,
                      prompt="typing on a computer keyboard"),
     # no bed: what the median clipping leaves of cutlery is the ring tails, and noise in their place is heard as hiss
-    "cutlery": dict(kind="bed", ref="cutlery", role="cutlery_clink", bed=False, width=0.6,
+    "cutlery": dict(kind="bed", ref="cutlery", role="cutlery_clink", bed=False, modes=True, width=0.6,
                     prompt="cutlery and dishes clinking"),
 }
 

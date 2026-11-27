@@ -54,7 +54,9 @@ steps     (footsteps) a compound: steps at the fitted pace (gamma renewal),
 After the statistics are fitted, a closed loop (`orb.fit.granular.calibrate`)
 renders the preset, measures it with the same detector and thresholds as the
 recordings, and corrects the grain rate (event rate), the grain level (median
-event level), the level spread (level width and crest factor), the clustering
+event level), the level spread (level width and crest factor), the top cut
+(`cal["top"]`, dB taken off the loudest level the law can draw: crest factor;
+the renders were 5-11 dB peakier than the recordings without it), the clustering
 (inter-onset CV) and the bed or step-body level (bed-to-grain energy ratio, by
 the same median clipping as the recordings); the iterate with the lowest
 event distance is kept, then the bed is capped at the recordings' ratio less
@@ -223,20 +225,23 @@ def levels(lev: dict, rng: np.random.Generator, m: int, spread: float = 1.0) -> 
     return np.clip(out, lo, hi) * float(spread)
 
 
-def level_top(lev: dict, spread: float = 1.0) -> float:
+def level_top(lev: dict, spread: float = 1.0, cut: float = 0.0) -> float:
     """The loudest level (dB re the median) `levels` can draw: the tail at
-    `TOP_P`, clipped at `hi`, scaled by `spread`."""
+    `TOP_P`, clipped at `hi`, scaled by `spread`; less `cut` (the calibrated
+    top cut, `cal["top"]`, which the render applies), never under the median."""
     top = float(lev["q"][-1]) + float(_tail(lev, 1.0))
-    return float(np.clip(top, float(lev["lo"]), float(lev["hi"]))) * float(spread)
+    top = float(np.clip(top, float(lev["lo"]), float(lev["hi"]))) * float(spread)
+    return max(top - float(cut), 0.0) if cut > 0 else top
 
 
-def step_top(lev: dict, spread: float, sd_db: float) -> float:
+def step_top(lev: dict, spread: float, sd_db: float, cut: float = 0.0) -> float:
     """The loudest grain level of a step (dB re the median, before the
-    envelope coupling and the weight term): the grain law's top plus the
-    largest step offset (the Gaussian is truncated at `STEP_TOP_SD` sd).
-    The grain law of steps is the residual within a step (the step-to-step
-    level and the envelope are taken out in the fit), so the two add."""
-    return level_top(lev, spread) + STEP_TOP_SD * float(sd_db)
+    envelope coupling and the weight term): the grain law's top (less the
+    top cut) plus the largest step offset (the Gaussian is truncated at
+    `STEP_TOP_SD` sd). The grain law of steps is the residual within a step
+    (the step-to-step level and the envelope are taken out in the fit), so
+    the two add."""
+    return level_top(lev, spread, cut) + STEP_TOP_SD * float(sd_db)
 
 
 def group_masks(f: np.ndarray) -> np.ndarray:
@@ -461,6 +466,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     adb = np.asarray([a.get("db", 0.0) for a in p["atoms"]], dtype=float)
     rate_mult = density * intensity * (1.0 - 0.5 * wet)
     spread = float(cal.get("spread", 1.0))
+    cut = float(cal.get("top", 0.0))
     g_db = float(cal.get("grain", 0.0)) + 2.0 * np.log2(intensity) + 10.0 * np.log10(size)
 
     if kind == "steps":
@@ -483,7 +489,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         tt = np.concatenate([T[i] + np.interp(rng.uniform(0, 1, c), cdf, tg) for i, c in enumerate(counts)]) if counts.sum() else np.zeros(0)
         owner = np.repeat(np.arange(len(T)), counts)
         lv = np.minimum(levels(p["lev"], rng, len(tt), spread) + (sdb[owner] if len(tt) else 0.0),
-                        step_top(p["lev"], spread, sd))
+                        step_top(p["lev"], spread, sd, cut))
         if len(tt):
             ee = np.interp(tt - T[owner], tg, e)
             lv = lv + float(st.get("couple", 0.5)) * 10.0 * np.log10(np.maximum(ee / max(e.max(), 1e-12), 1e-3))
@@ -516,6 +522,8 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
             lenv = _env_fn(gs["lev"], dur)
         t = arrivals({**p["proc"], "rate": p["proc"]["rate"] * float(cal.get("rate", 1.0))}, dur, rng, rate_mult, env)
         lv = levels(p["lev"], rng, len(t), spread)
+        if cut > 0:
+            lv = np.minimum(lv, level_top(p["lev"], spread, cut))
         if lenv is not None and len(t):
             lv = lv + lenv(t)
     m = len(t)

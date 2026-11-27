@@ -44,6 +44,13 @@ BED_MARGIN_DB = 2.0
 # with no bed, render events this far under the recording's 10 % level are
 # not counted (`measure`): a recording's floor hides them
 FLOOR_DB = 10.0
+# the top cut (`cal["top"]`): dB off the loudest grain level per dB of crest
+# error, and the least the top stays above the median grain
+TOP_STEP = 0.6
+TOP_KEEP_DB = 6.0
+# the crest error's weight in the calibration loss (dB per unit); it was 20,
+# light enough that every family kept renders 5-11 dB peakier than the recordings
+CREST_PER = 10.0
 # The bed alone may show at most this share of the recordings' detected event rate: the
 # events are the grains' (calibrated), the bed only breathes (frying's bed made 90 / s by itself).
 BED_EVENTS = 0.1
@@ -666,11 +673,17 @@ def _gmed(v) -> float:
 def assemble(name: str, kind: str, an: list[dict], cfg: dict, bed_of=None) -> dict:
     """The preset of a family from the analyses `an` of its clips (uncalibrated)."""
     ats, resid, a0 = atoms([a["grains"] for a in an], k=int(cfg.get("k", 6)), seed=0)
+    if not cfg.get("modes"):
+        # ringing modes only where the sound rings (cutlery, keys, bubbles): elsewhere the
+        # peaks are combs of repeated clicks (zipper teeth), and AST heard the rings as music
+        for a in ats:
+            a.pop("modes", None)
     p: dict = {"kind": kind, "family": name, "ref": cfg.get("ref", name), "role": cfg.get("role"),
                "atoms": ats, "lev": {**level_law(resid), "a0": a0}, "width": float(cfg.get("width", 0.6)),
                "controls": ["density", "intensity", "size"] + (["wetness"] if cfg.get("wet") else [])
                + (["pace", "weight"] if kind == "steps" else []),
-               "cal": {"rate": 1.0, "spread": 1.0, "grain": 0.0, "bed": 1.0, "body": 1.0}, "gain": 1.0, "bed": None,
+               "cal": {"rate": 1.0, "spread": 1.0, "grain": 0.0, "bed": 1.0, "body": 1.0, "top": 0.0}, "gain": 1.0,
+               "bed": None,
                "bed_rms": float(np.median([a.get("bed_rms", a.get("body_rms", 0.0)) for a in an]))}
     if kind != "steps":
         pr = [a["proc"] for a in an]
@@ -767,9 +780,10 @@ def top_grain(p: dict, banks: int = 4) -> float:
     k = max(8, int(G.PEAK_MS * 1e-3 * SR))
     lev = p["lev"]
     spread = float(p.get("cal", {}).get("spread", 1.0))
-    hi = G.level_top(lev, spread)
+    cut = float(p.get("cal", {}).get("top", 0.0))
+    hi = G.level_top(lev, spread, cut)
     if p["kind"] == "steps":
-        hi = G.step_top(lev, spread, float(p["steps"].get("sd_db", 2.0)))
+        hi = G.step_top(lev, spread, float(p["steps"].get("sd_db", 2.0)), cut)
     if p["kind"] == "gesture":
         hi += max(0.0, float(np.max(p["gest"]["lev"])))
     adb = np.asarray([a.get("db", 0.0) for a in p["atoms"]], dtype=float)
@@ -856,7 +870,7 @@ def measure(p: dict, targets: list[dict], split: float, n: int, seeds=(0, 1)) ->
     target - render), the bed-to-grain ratio error (render - `split`, by the
     same median clipping as the recordings), the render's RMS, `events`, the
     distance of `microevents.distance`, and `loss`, what the calibration
-    minimises: `events` + (|split error| + |crest error|) / 20. With no bed,
+    minimises: `events` + |split error| / 20 + |crest error| / `CREST_PER`. With no bed,
     render events more than `FLOOR_DB` under a recording's 10 % level are
     not counted."""
     rr, d10, d50, d90, dw, dcv, dcr, ev, rms, sp = [], [], [], [], [], [], [], [], [], []
@@ -881,7 +895,7 @@ def measure(p: dict, targets: list[dict], split: float, n: int, seeds=(0, 1)) ->
     f = lambda v: float(np.median(v)) if len(v) else 0.0  # noqa: E731
     m = {"rate": f(rr), "a10": f(d10), "a50": f(d50), "a90": f(d90), "w": f(dw), "cv": f(dcv), "crest": f(dcr),
          "split": f(sp), "rms": f(rms), "events": f(ev)}
-    m["loss"] = m["events"] + (abs(m["split"]) + abs(m["crest"])) / 20.0
+    m["loss"] = m["events"] + abs(m["split"]) / 20.0 + abs(m["crest"]) / CREST_PER
     return m
 
 
@@ -894,7 +908,7 @@ def _loop(p: dict, T: list[dict], split: float, n: int, iters: int, eta: float, 
     for it in range(iters + 1):
         m = measure(p, T, split, n)
         if p.get("proc") is not None and p.get("bed") is None:
-            m["loss"] = m["events"] + abs(m["crest"]) / 20.0  # no bed: the ratio is the recordings' noise floor
+            m["loss"] = m["events"] + abs(m["crest"]) / CREST_PER  # no bed: the ratio is the recordings' noise floor
         hist.append(m)
         if log:
             log(f"  cal {len(hist) - 1}: " + " ".join(f"{k} {v:.2f}" for k, v in m.items()) + f" eta {eta:.2f}"
@@ -915,6 +929,10 @@ def _loop(p: dict, T: list[dict], split: float, n: int, iters: int, eta: float, 
             cal[key] = float(np.clip(cal[key] * 10.0 ** (-eta * 0.5 * m["split"] / 20.0), BED_CAP_MIN, 10.0))
         f = 1.0 + eta * (0.03 * m["w"] + 0.02 * m["crest"])
         cal["spread"] = float(np.clip(cal["spread"] * float(np.clip(f, 0.8, 1.25)), 0.4, 2.0))
+        # the top cut by the crest error (target - render: < 0 = the render is peakier);
+        # never under TOP_KEEP_DB above the median grain
+        room = max(G.level_top(p["lev"], cal["spread"]) - TOP_KEEP_DB, 0.0)
+        cal["top"] = float(np.clip(float(cal.get("top", 0.0)) - eta * TOP_STEP * m["crest"], 0.0, room))
         pr = p.get("proc")
         if pr is not None:
             if pr["type"] == "renewal":

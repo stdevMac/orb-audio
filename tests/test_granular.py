@@ -122,6 +122,11 @@ def test_level_law_quantiles_and_bounded_tail():
     assert G.level_top(lev, 0.4) <= G.level_top(lev, 1.0) <= lev["hi"]
     short = {**lev, "xi": -0.2, "sc": 3.0}  # a bounded tail ends under `hi`, nearer still at a small spread
     assert G.level_top(short, 0.4) < G.level_top(short, 1.0) < lev["hi"]
+    # the calibrated top cut takes dB off the top (never under the median), and off a step's top too
+    top = G.level_top(lev, 1.0)
+    assert abs(G.level_top(lev, 1.0, 3.0) - (top - 3.0)) < 1e-9
+    assert G.level_top(lev, 1.0, top + 10.0) == 0.0
+    assert abs(G.step_top(lev, 1.0, 2.0, 3.0) - (G.step_top(lev, 1.0, 2.0) - 3.0)) < 1e-9
 
 
 def test_spread_does_not_pile_levels_at_the_clip():
