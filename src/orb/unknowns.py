@@ -72,6 +72,23 @@ _LEAD = r"(?:(?:a|an|the|some|my|our|your|two|three|four|several|many|\d+)\s+)?"
 # One trailing -ing verb ("dog barking", "horse running"), not a sound ORB has.
 _TAIL = r"(?:\s+(?!thunder|morning|evening|nothing|something|knocking|dripping|clicking|ticking|splashing|crashing)\w+ing\b)?"
 
+_VOICE_LABELS = ("voice", "laughter", "crying", "scream or shout", "cough or sneeze", "singing", "crowd voices")
+_MACHINE_LABELS = ("power tool",)
+_MUSIC_LABELS = ("music",)
+
+
+# Each label's `unknown` event kind (semantics.UNKNOWN_KINDS): the voice, music
+# and machine labels by name, every other entry of the table is an animal.
+LABEL_KIND: dict[str, str] = {
+    label: ("voice" if label in _VOICE_LABELS else "music" if label in _MUSIC_LABELS
+            else "machine" if label in _MACHINE_LABELS else "animal")
+    for label, _, _ in _UNKNOWN}
+
+
+def kind_of(label: str) -> str:
+    """A label's kind; "other" for a label that is not in the table."""
+    return LABEL_KIND.get(label, "other")
+
 _COMPILED = [(label, re.compile(rf"\b{_LEAD}(?:{pat})\b{_TAIL}", re.IGNORECASE), closest)
              for label, pat, closest in _UNKNOWN]
 
@@ -86,6 +103,11 @@ class Unknown:
     label: str        # what ORB cannot make ("horse")
     said: str         # the words in the prompt ("a horse running")
     closest: str      # what was put in its place, "" if nothing
+    kind: str = ""    # semantics.UNKNOWN_KINDS; "" -> taken from the label
+
+    def __post_init__(self) -> None:
+        if not self.kind:
+            object.__setattr__(self, "kind", kind_of(self.label))
 
     @property
     def message(self) -> str:
@@ -94,7 +116,8 @@ class Unknown:
         return f"ORB has no {self.label} sound yet; left it out"
 
     def to_dict(self) -> dict[str, str]:
-        return {"label": self.label, "said": self.said, "closest": self.closest, "message": self.message}
+        return {"label": self.label, "kind": self.kind, "said": self.said, "closest": self.closest,
+                "message": self.message}
 
 
 def _tidy(text: str) -> str:
@@ -132,6 +155,24 @@ def find_unknowns(text: str) -> tuple[str, list[Unknown]]:
             new = new[:first] + new[first:].replace(closest, " ")
         out = new
     return (_tidy(out) if notes else text), notes
+
+
+def merge_unknowns(notes: list[Unknown], resolved: list[dict]) -> list[Unknown]:
+    """The text check's notes plus the planner's `unknown` events, each thing once.
+
+    ``resolved`` is `orb.render.resolve.resolve_spec_report` output; an event
+    whose address is ``unknown:<kind>`` is added as a note unless that kind is
+    already there (found by the text check, or by an earlier event).
+    """
+    out = list(notes)
+    kinds = {n.kind for n in out}
+    for r in resolved:
+        if r["address"].startswith("unknown:"):
+            kind = r["address"].split(":", 1)[1]
+            if kind not in kinds:
+                kinds.add(kind)
+                out.append(Unknown("matching" if kind == "other" else kind, f"event {r['event']}", "", kind))
+    return out
 
 
 class UnsupportedPrompt(ValueError):

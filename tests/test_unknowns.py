@@ -44,6 +44,43 @@ def test_closest_phrase_only_once():
     assert text.count("galloping hooves") == 1 and len(notes) == 1
 
 
+def test_every_label_has_a_kind():
+    from orb.semantics import UNKNOWN_KINDS
+    from orb.unknowns import _UNKNOWN, LABEL_KIND, kind_of
+
+    assert set(LABEL_KIND) == {label for label, _, _ in _UNKNOWN}
+    assert set(LABEL_KIND.values()) <= set(UNKNOWN_KINDS)
+    voices = {"voice", "laughter", "crying", "scream or shout", "cough or sneeze", "singing", "crowd voices"}
+    for label, kind in LABEL_KIND.items():
+        want = ("voice" if label in voices else "music" if label == "music"
+                else "machine" if label == "power tool" else "animal")
+        assert kind == want, label
+    assert kind_of("not a label") == "other"
+
+
+@pytest.mark.parametrize("prompt, kind", [
+    ("a horse running on grass", "animal"), ("a dog barking while the mailman knocks", "animal"),
+    ("a man shouting then a door slams", "voice"), ("piano music playing as rain falls outside", "music"),
+    ("a leaf blower in the yard", "machine"),
+])
+def test_the_kind_is_in_the_note(prompt, kind):
+    _, notes = find_unknowns(prompt)
+    assert notes[0].kind == kind and notes[0].to_dict()["kind"] == kind
+
+
+def test_planner_unknown_and_text_check_are_reported_once():
+    from orb.unknowns import merge_unknowns
+
+    _, notes = find_unknowns("a dog barking while the mailman knocks")
+    resolved = [{"event": 0, "address": "unknown:animal"}, {"event": 1, "address": "act:knock/door/wood"},
+                {"event": 2, "address": "unknown:voice"}, {"event": 3, "address": "unknown:voice"},
+                {"event": 4, "address": "unknown:other"}]
+    out = merge_unknowns(notes, resolved)
+    assert [(n.label, n.kind) for n in out] == [("dog", "animal"), ("voice", "voice"), ("matching", "other")]
+    assert out[1].said == "event 2"
+    assert merge_unknowns([], []) == []
+
+
 def test_nothing_left_raises_before_planning():
     from orb.api import generate
 

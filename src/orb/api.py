@@ -35,7 +35,7 @@ from .render.mix import render as _render_score
 from .semantics import SEMANTIC_FIELDS
 from .spacewords import SpaceHint, apply_space, carry, read_space, strip_caption
 from .render.resolve import resolve_spec_report
-from .unknowns import Unknown, UnsupportedPrompt, find_unknowns
+from .unknowns import Unknown, UnsupportedPrompt, find_unknowns, merge_unknowns  # noqa: F401 (Unknown: re-export)
 
 SAMPLE_RATE = 48000
 # ``None`` means "find the weights": see :func:`resolve_planner_path`.
@@ -501,16 +501,11 @@ def generate(
     audit = audit_waveform(audio, SAMPLE_RATE)
     audit["passes"] = passes(audit)
     # v11 words: what rendered each one (engine, legacy stand-in, silence).
-    # An `unknown` event the planner wrote is reported like a rule-found one.
+    # An `unknown` event the planner wrote is reported like a rule-found one,
+    # once: a kind the text check already found (or an earlier event of the
+    # same kind) is not reported again.
     resolved = resolve_spec_report(spec)
-    said = {u.label for u in unknown}
-    for r in resolved:
-        if r["address"].startswith("unknown:"):
-            kind = r["address"].split(":", 1)[1]
-            label = "matching" if kind == "other" else kind
-            if label not in said:
-                said.add(label)
-                unknown.append(Unknown(label, f"event {r['event']}", ""))
+    unknown = merge_unknowns(unknown, resolved)
     out = {
         "audio": audio,
         "sample_rate": SAMPLE_RATE,
