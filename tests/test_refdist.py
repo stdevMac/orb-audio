@@ -175,8 +175,14 @@ def test_unknown_and_unreferenced_families(store):
 def test_refmap_covers_every_role_texture_and_family():
     from orb.score import EVENT_ROLES, TEXTURES
 
-    assert set(refmap.ROLE_REFS) == set(EVENT_ROLES)
-    assert set(refmap.TEXTURE_REFS) == set(TEXTURES)
+    # every role is either mapped or explicitly listed as not measured, never both
+    assert set(refmap.ROLE_REFS) | set(refmap.ROLES_NOT_MEASURED) == set(EVENT_ROLES)
+    assert not set(refmap.ROLE_REFS) & set(refmap.ROLES_NOT_MEASURED)
+    assert all(refmap.ROLES_NOT_MEASURED.values())
+    assert refmap.ROLES_NOT_MEASURED["act"].startswith("not applicable")
+    assert refmap.ROLES_NOT_MEASURED["unknown"].startswith("not applicable")
+    assert set(refmap.TEXTURE_REFS) | set(refmap.TEXTURES_NOT_MEASURED) == set(TEXTURES)
+    assert not set(refmap.TEXTURE_REFS) & set(refmap.TEXTURES_NOT_MEASURED)
     for table in (refmap.ROLE_REFS, refmap.TEXTURE_REFS):
         for name, cands in table.items():
             for ref, match in cands:
@@ -218,3 +224,8 @@ def test_refmap_selection_rules():
     assert res["roles"]["glass_break"] == {"ref": "glass_shatter", "match": "exact", "n": 100, "why": ""}
     assert res["roles"]["punch"]["match"] == "near" and res["roles"]["punch"]["ref"] == "thump"
     assert res["roles"]["riser"]["match"] == "none" and res["roles"]["knock"]["match"] == "none"
+    # v11 roles are not counted as roles: they are listed as not measured
+    assert "act" not in res["roles"] and "trees_rustle" not in res["roles"]
+    assert res["not_measured"]["act"].startswith("not applicable")
+    assert res["not_measured"]["trees_rustle"].startswith("not measured")
+    assert refmap.ref_of("hand_clap") == (None, "none")
