@@ -14,6 +14,9 @@ checkpoint carries its ``token_names``, so it can be remapped again later.
     python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v10_init.pt
     python scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v11_init.pt --ctx 1536
 
+``--ctx`` also grows the position table (`extend_positions`), because the trainer's
+strict ``init_from`` extends nothing itself.
+
 A checkpoint without ``token_names`` must have the frozen v9 layout (468
 rows, `src/orb/model/vocab_v9.txt`), or name its layout with --src-names.
 """
@@ -29,7 +32,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from orb.model.spec_tokenizer import token_names  # noqa: E402
-from orb.model.vocab_remap import init_sources, names_of, remap_checkpoint  # noqa: E402
+# `extend_positions` is the one in `orb.model.vocab_remap` (old rows kept exactly, new
+# rows at the model's normal init); it is named here so callers of this script find it.
+from orb.model.vocab_remap import extend_positions, init_sources, names_of, remap_checkpoint  # noqa: E402, F401
 
 
 def main() -> None:

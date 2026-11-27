@@ -366,7 +366,9 @@ def test_strikes_and_n_times_say_the_count():
     assert said == {True}
     texts = [freetext._phrase(rng, freetext.Item("knock", count=3)) for _ in range(300)]
     assert any(t.endswith("3 times") for t in texts)
-    assert any(t.startswith("several ") for t in texts) and any(t.startswith("a few ") for t in texts)
+    assert any(t.startswith("a few ") for t in texts) and not any(t.startswith("several ") for t in texts)
+    four = [freetext._phrase(rng, freetext.Item("knock", count=4)) for _ in range(300)]
+    assert any(t.startswith("several ") for t in four)
     two = [freetext._phrase(rng, freetext.Item("knock", count=2)) for _ in range(300)]
     assert any(t.startswith("a pair of ") for t in two) and any(t.startswith("a couple ") for t in two)
 
@@ -401,3 +403,71 @@ def test_long_framed_requests_have_three_to_five_sounds_over_a_bed():
         text = freetext.say(rng, intent)
         assert text
     assert 150 < framed < 500, framed
+
+
+# -- compose: timing words, the event cap, the level extremes ---------------------
+
+
+def _times(spec, role):
+    return [e.t for e in spec.events if e.role == role]
+
+
+def test_compose_raises_instead_of_cutting_past_max_events():
+    I, N = freetext.Item, freetext.Intent
+    ok = N([[I("knock", count=MAX_EVENTS)]], "room_cold", "neutral")
+    assert len(freetext.compose(ok).events) == MAX_EVENTS
+    over = N([[I("knock", count=MAX_EVENTS)], [I("door_slam")]], "room_cold", "neutral")
+    assert freetext.n_events(over) == MAX_EVENTS + 1
+    with pytest.raises(ValueError):
+        freetext.compose(over)
+
+
+def test_compose_without_timing_words_is_unchanged_by_the_new_fields():
+    rng = np.random.default_rng(21)
+    for _ in range(400):
+        intent = freetext.sample_intent(rng)
+        assert freetext.n_events(intent) <= MAX_EVENTS
+        assert len(freetext.compose(intent).events) == freetext.n_events(intent)
+
+
+def test_compose_start_and_end_move_items_out_of_step_order():
+    I, N = freetext.Item, freetext.Intent
+    spec = freetext.compose(N([[I("knock")], [I("door_slam")], [I("thunder", at="start")]], "rain", "dark"))
+    assert _times(spec, "thunder")[0] < _times(spec, "knock")[0] < _times(spec, "door_slam")[0]
+    spec = freetext.compose(N([[I("bell", at="end")], [I("knock")], [I("door_slam")]], "room_cold", "neutral",
+                              duration=10.0))
+    assert _times(spec, "knock")[0] < _times(spec, "door_slam")[0] < _times(spec, "bell")[0]
+    bell = next(e for e in spec.events if e.role == "bell")
+    assert bell.t + bell.dur == pytest.approx(10.0 - 0.3, abs=0.02)  # it closes the stated length
+
+
+def test_compose_middle_sits_halfway():
+    I, N = freetext.Item, freetext.Intent
+    spec = freetext.compose(N([[I("knock")], [I("glass_break", at="middle")]], "room_cold", "tense", duration=12.0))
+    assert _times(spec, "glass_break") == [pytest.approx(6.0, abs=0.01)]
+
+
+def test_compose_pause_and_right_after_set_the_gap():
+    I, N = freetext.Item, freetext.Intent
+    plain = freetext.compose(N([[I("knock")], [I("door_slam")]], "room_cold", "neutral"))
+    pause = freetext.compose(N([[I("knock")], [I("door_slam", after="pause")]], "room_cold", "neutral"))
+    tight = freetext.compose(N([[I("knock")], [I("door_slam", after="right_after")]], "room_cold", "neutral"))
+    gap = lambda s: _times(s, "door_slam")[0] - _times(s, "knock")[0]  # noqa: E731
+    assert gap(pause) == pytest.approx(gap(plain) + freetext.GAPS["pause"], abs=0.02)
+    assert gap(tight) < gap(plain)
+    with_ = freetext.compose(N([[I("thunder"), I("glass_break", after="with")]], "rain", "tense"))
+    assert _times(with_, "thunder") == _times(with_, "glass_break")
+
+
+def test_label_keeps_timing_words_when_a_place_is_read():
+    I, N = freetext.Item, freetext.Intent
+    intent = N([[I("knock")], [I("thunder", at="start")]], "room_cold", "neutral")
+    spec = freetext.label("thunder at the start, then a knock, in a cathedral", intent)
+    assert spec.space != "none" and _times(spec, "thunder")[0] < _times(spec, "knock")[0]
+
+
+def test_level_extremes_go_past_soft_and_loud():
+    I, N = freetext.Item, freetext.Intent
+    g = {lv: freetext.compose(N([[I("knock", level=lv)]], "room_cold", "neutral")).events[0].gain_db
+         for lv in (None, "very_soft", "soft", "loud", "very_loud")}
+    assert g["very_soft"] < g["soft"] < g[None] and g[None] <= g["loud"] <= g["very_loud"]
