@@ -53,6 +53,11 @@ def test_build_writes_one_file_per_source_and_passes_the_leak_check(tmp_path):
              "--mix", "v11=50,grammar=all,legacy=x2", "--out", str(out))
     assert r.returncode == 0, r.stderr
     assert sum(1 for _ in open(out)) == 50 + 60 + 120
+    r = _run("scripts/mix_planner_data.py", "--data", str(tmp_path / "t_data.json"), "--mix", "v11=all",
+             "--drop-class", "vague", "--out", str(tmp_path / "abl.jsonl"))
+    assert r.returncode == 0, r.stderr
+    rows = [json.loads(ln) for ln in open(tmp_path / "abl.jsonl")]
+    assert rows and len(rows) < 80 and not any("vague" in x["classes"] for x in rows)
     bad = _run("scripts/mix_planner_data.py", "--data", str(tmp_path / "t_data.json"),
                "--mix", "val_v11=all", "--out", str(tmp_path / "bad.jsonl"))
     assert bad.returncode != 0
