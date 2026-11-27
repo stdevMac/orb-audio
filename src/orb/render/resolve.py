@@ -246,11 +246,11 @@ def apply_motion(clip: np.ndarray, motion: str | None, n_event: int) -> np.ndarr
         depth = MOTION_DB if motion.startswith("fade") else DISTANCE_DB
         rising = motion in ("fade_in", "approach")
         db = -depth * ((1.0 - x) if rising else x)
-        return out * db_to_gain(db)[:, None]
+        return out * (10.0 ** (db / 20.0))[:, None]
     if motion in ("pass_lr", "pass_rl"):
         sign = 1.0 if motion == "pass_lr" else -1.0
         p = sign * PASS_PAN * (2.0 * x - 1.0)
-        g = db_to_gain(-PASS_DB * (2.0 * x - 1.0) ** 2)
+        g = 10.0 ** (-PASS_DB * (2.0 * x - 1.0) ** 2 / 20.0)
         mid = 0.5 * (out[:, 0] + out[:, 1])
         side = 0.5 * (out[:, 0] - out[:, 1])
         th = (p + 1.0) * np.pi / 4.0

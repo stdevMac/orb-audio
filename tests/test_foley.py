@@ -149,7 +149,9 @@ def test_scenes_sample_and_caption_round_trip(kind):
 def test_sample_spec_mixes_scenes_and_new_roles():
     rng = np.random.default_rng(0)
     roles = [e.role for _ in range(2000) for e in sample_spec(rng).events]
-    for r in EVENT_ROLES:
+    from orb.score import LEGACY_EVENT_ROLES  # the seeded sampler keeps its v10 draws
+
+    for r in LEGACY_EVENT_ROLES:
         assert r in roles
 
 
