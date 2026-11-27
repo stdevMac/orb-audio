@@ -7,7 +7,8 @@ carries on with the same order, the same lr schedule, the best val so far and
 an appended log. Checkpoints are written atomically: ``step{N}.pt`` every
 ``save_every`` steps (the newest ``keep_last`` are kept), ``last.pt`` beside it
 (what ``--resume auto`` picks up) and ``best.pt`` on the best val CE. Ctrl-C or
-SIGTERM saves ``last.pt`` before stopping.
+SIGTERM or Ctrl-C finishes the step, saves ``last.pt`` and stops (a second one stops at
+once, still saving); so does a kill that takes the DataLoader workers with it.
 """
 
 from __future__ import annotations
@@ -187,14 +188,23 @@ def train_planner(
             for p in olds[:-keep_last]:
                 p.unlink()
 
-    def on_term(signum, frame):  # SIGTERM behaves as Ctrl-C: save, then stop
-        raise KeyboardInterrupt
+    stop = []
 
-    old_term = signal.signal(signal.SIGTERM, on_term)
+    def on_signal(signum, frame):  # first SIGTERM / Ctrl-C: finish this step, save, stop; second: stop now
+        if stop:
+            raise KeyboardInterrupt
+        stop.append(signum)
+        print(f"signal {signum}: stopping after this step", flush=True)
+
+    old_handlers = {}
+    try:
+        old_handlers = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
+    except ValueError:  # not the main thread: no handlers, Ctrl-C still saves via KeyboardInterrupt
+        pass
     model.train()
     t_log, tokens = time.time(), 0
     try:
-        while step < total:
+        while step < total and not stop:
             epoch, pos = divmod(step, steps_per_epoch)
             sampler.set_epoch(epoch, pos * batch_size)
             for batch in loader:
@@ -210,38 +220,46 @@ def train_planner(
                 loss.backward()  # bf16 keeps fp32's range: no loss scaling needed
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
+                step += 1  # at once: a checkpoint written after this point has this batch in it
+                s = step - 1
                 tokens += int((labels != -100).sum())
 
                 val_loss = ""
-                if val_loader is not None and step % cfg.get("eval_every", 500) == 0:
+                if val_loader is not None and s % cfg.get("eval_every", 500) == 0:
                     val_loss = evaluate(model, val_loader, device, cfg.get("eval_batches", 50), amp)
                     if val_loss < best_val:
                         best_val = val_loss
                         save(out / "best.pt")
 
-                if step % cfg.get("log_every", 10) == 0:
+                if s % cfg.get("log_every", 10) == 0:
                     value = float(loss.detach())
                     dt = max(time.time() - t_log, 1e-9)
                     mem = (torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else _rss_gb())
-                    logger.log(step=step, epoch=epoch, loss=value, val_loss=val_loss, lr=lr,
+                    logger.log(step=s, epoch=epoch, loss=value, val_loss=val_loss, lr=lr,
                                tok_s=round(tokens / dt), mem_gb=round(mem, 2))
                     suffix = f"  val {val_loss:.4f}" if val_loss != "" else ""
-                    print(f"step {step:6d}  loss {value:.4f}{suffix}  lr {lr:.2e}  "
+                    print(f"step {s:6d}  loss {value:.4f}{suffix}  lr {lr:.2e}  "
                           f"{tokens / dt:,.0f} tok/s  mem {mem:.2f} GB", flush=True)
                     t_log, tokens = time.time(), 0
-                step += 1
                 if step % cfg.get("save_every", 500) == 0:
                     save(out / f"step{step}.pt")
                     save(out / "last.pt")
                     prune()
-                if step >= total:
+                if step >= total or stop:
                     break
         save(out / "last.pt")
-    except KeyboardInterrupt:
+        if stop:
+            print(f"stopped at step {step}; saved {out / 'last.pt'} (resume with --resume auto)", flush=True)
+    except (KeyboardInterrupt, RuntimeError) as e:
+        # A kill sent to the whole process group also takes the DataLoader workers, which
+        # surfaces as a RuntimeError: save what is done either way, then stop.
+        if isinstance(e, RuntimeError) and "DataLoader worker" not in str(e):
+            raise
         save(out / "last.pt")
         print(f"stopped at step {step}; saved {out / 'last.pt'} (resume with --resume auto)", flush=True)
         raise
     finally:
-        signal.signal(signal.SIGTERM, old_term)
+        for sig, h in old_handlers.items():
+            signal.signal(sig, h)
         logger.close()
     return model
