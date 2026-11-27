@@ -34,8 +34,9 @@ from pathlib import Path
 import numpy as np
 
 from . import freetext as ft
-from .freetext import COUNTABLE, CONTINUOUS, Intent, Item, compose, n_events
-from .grammar import MAX_EVENTS, MOODS, NO_BED, TEXTURES, Spec
+# MAX_EVENTS is the generator's own cap (the one `compose` raises at), not the Spec's.
+from .freetext import COUNTABLE, CONTINUOUS, MAX_EVENTS, Intent, Item, compose, n_events
+from .grammar import MOODS, NO_BED, TEXTURES, Spec
 from .phrase_stems import may_say, roles_named
 from .spacewords import FAR, NEAR, VERY_FAR, _role_words, read_space
 from .unknowns import find_unknowns

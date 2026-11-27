@@ -30,6 +30,8 @@ from orb.score import EVENT_ROLES  # noqa: E402
 from orb.tools import validate_spec  # noqa: E402
 
 DATA = ROOT / "data"
+# The generator's own cap (the one `freetext.compose` raises at); the Spec's is `orb.grammar.MAX_EVENTS`.
+GEN_MAX = freetext.MAX_EVENTS
 SEED = 20261124
 N_ROWS = 500
 
@@ -82,7 +84,7 @@ def test_generator_writes_valid_specs(rows):
         out = validate_spec(row["spec"])
         assert out["valid"], (row["caption"], out["errors"])
         spec = dict_to_spec(row["spec"])
-        assert len(spec.events) <= MAX_EVENTS
+        assert len(spec.events) <= GEN_MAX
         assert spec.texture in BEDS and spec.mood in MOODS
         for ev in spec.events:
             assert ev.role in EVENT_ROLES, (row["caption"], ev.role)
@@ -127,7 +129,7 @@ def test_scene_phrase_roles_are_real():
         assert texture in BEDS and mood in MOODS, name
         for role, count, _mod in events:
             assert role in EVENT_ROLES, (name, role)
-            assert 1 <= count <= MAX_EVENTS, (name, role)
+            assert 1 <= count <= GEN_MAX, (name, role)
 
 
 # ---------------------------------------------------------------- training never sees an evaluation prompt
@@ -414,10 +416,10 @@ def _times(spec, role):
 
 def test_compose_raises_instead_of_cutting_past_max_events():
     I, N = freetext.Item, freetext.Intent
-    ok = N([[I("knock", count=MAX_EVENTS)]], "room_cold", "neutral")
-    assert len(freetext.compose(ok).events) == MAX_EVENTS
-    over = N([[I("knock", count=MAX_EVENTS)], [I("door_slam")]], "room_cold", "neutral")
-    assert freetext.n_events(over) == MAX_EVENTS + 1
+    ok = N([[I("knock", count=GEN_MAX)]], "room_cold", "neutral")
+    assert len(freetext.compose(ok).events) == GEN_MAX
+    over = N([[I("knock", count=GEN_MAX)], [I("door_slam")]], "room_cold", "neutral")
+    assert freetext.n_events(over) == GEN_MAX + 1
     with pytest.raises(ValueError):
         freetext.compose(over)
 
@@ -426,7 +428,7 @@ def test_compose_without_timing_words_is_unchanged_by_the_new_fields():
     rng = np.random.default_rng(21)
     for _ in range(400):
         intent = freetext.sample_intent(rng)
-        assert freetext.n_events(intent) <= MAX_EVENTS
+        assert freetext.n_events(intent) <= GEN_MAX
         assert len(freetext.compose(intent).events) == freetext.n_events(intent)
 
 

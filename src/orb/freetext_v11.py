@@ -36,8 +36,8 @@ import numpy as np
 
 from . import freetext as ft
 from . import natural_prompts as nat
-from .freetext import COUNTABLE, CONTINUOUS, V11, Intent, Item, Lexicon
-from .grammar import MAX_EVENTS, Spec
+from .freetext import COUNTABLE, CONTINUOUS, MAX_EVENTS, V11, Intent, Item, Lexicon
+from .grammar import Spec
 from .phrases_v11 import BARE_EXTRA, PLACES_EXTRA, ROLE_EXTRA
 from .unknowns import find_unknowns
 

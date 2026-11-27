@@ -8,7 +8,7 @@ import numpy as np
 
 from orb import freetext as ft
 from orb import natural_prompts as nat
-from orb.grammar import EVENT_ROLES, MAX_EVENTS, MOODS, NO_BED, TEXTURES
+from orb.grammar import EVENT_ROLES, MOODS, NO_BED, TEXTURES
 from orb.phrase_stems import may_say, roles_named
 from orb.spacewords import read_space
 from orb.unknowns import find_unknowns
@@ -80,7 +80,7 @@ def _batch(n=400, seed=0):
 def test_sampler_rules():
     intents, bal = _batch()
     for it in intents:
-        assert ft.n_events(it) <= MAX_EVENTS
+        assert ft.n_events(it) <= ft.MAX_EVENTS
         items = nat._items(it)
         assert items
         if it.words.get("space"):
