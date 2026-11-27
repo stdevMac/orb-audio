@@ -60,7 +60,12 @@ def jsonl(tmp_path_factory) -> Path:
     for _ in range(40):
         score = sample_score(rng, with_music=False)
         rows.append({"caption": caption(score), "score": score.to_dict()})
-    rows += [r for r in gen_freetext.generate(40, 9) if r is not None]
+    # v9-era rows: the old dataset knew no space or distance (test_spec covers those tokens).
+    for r in gen_freetext.generate(40, 9):
+        r["spec"].pop("space", None)
+        for e in r["spec"]["events"]:
+            e.pop("distance", None)
+        rows.append(r)
     order = np.random.default_rng(1).permutation(len(rows))
     path = tmp_path_factory.mktemp("ds") / "mix.jsonl"
     with open(path, "w") as f:

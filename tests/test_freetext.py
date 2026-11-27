@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -306,3 +307,94 @@ def test_detail_has_counts_and_intervals():
     assert d["pass"]["k"] == 1 and d["pass"]["n"] == 2
     assert d["present"]["k"] == 1 and d["counts"] == {"k": 1, "n": 1, "rate": 1.0, "ci95": d["counts"]["ci95"]}
     assert "mood" not in d
+
+
+# ---------------------------------------------------------------- v10 additions (P14)
+
+
+def test_space_places_read_back_as_their_space():
+    from orb.spacewords import read_space
+
+    for space, phrases in freetext.SPACE_PLACES.items():
+        for p in phrases:
+            for text in (f"a knock {p}", f"{p}, a door slam then footsteps"):
+                assert read_space(text)[1].space == space, (text, read_space(text)[1].space)
+
+
+def test_space_labels_agree_with_the_rules():
+    from orb.grammar import SPACES
+    from orb.spacewords import read_space
+
+    seen, dists = set(), 0
+    for row in gen_freetext.generate(3000, 7):
+        _, hint = read_space(row["caption"])
+        spec = dict_to_spec(row["spec"])
+        assert spec.space == hint.space, row["caption"]
+        if not hint:
+            assert all(e.distance is None for e in spec.events), row["caption"]
+        seen.add(spec.space)
+        dists += any(e.distance is not None for e in spec.events)
+    assert set(SPACES) <= seen
+    assert dists > 60, dists
+
+
+def test_a_distant_sound_in_a_place_keeps_its_gain_and_gets_a_distance():
+    from orb.spacewords import FAR, metres
+
+    intent = freetext.Intent([[freetext.Item("knock", level="distant", said="far away")]], "room_cold", "neutral")
+    spec = freetext.label("a knock far away in a cathedral", intent)
+    assert spec.space == "cathedral"
+    (ev,) = spec.events
+    assert ev.gain_db == freetext.compose(freetext.Intent([[freetext.Item("knock")]], "room_cold", "neutral")).events[0].gain_db
+    assert ev.distance == metres("cathedral", FAR)
+    # Without a place the rules leave it to the planner: -10 dB, as before.
+    assert freetext.label("a knock far away", intent) == freetext.compose(intent)
+
+
+def test_strikes_and_n_times_say_the_count():
+    rng = np.random.default_rng(0)
+    said = set()
+    for _ in range(400):
+        it = freetext.Item("church_bell", count=4)
+        text = freetext._phrase(rng, it)
+        said.add("strikes four" in text or "strikes 4" in text or "4 times" in text or "four" in text or "4" in text or "several" in text)
+        if "strikes" in text:
+            assert text.endswith(("four", "4")), text
+    assert said == {True}
+    texts = [freetext._phrase(rng, freetext.Item("knock", count=3)) for _ in range(300)]
+    assert any(t.endswith("3 times") for t in texts)
+    assert any(t.startswith("several ") for t in texts) and any(t.startswith("a few ") for t in texts)
+    two = [freetext._phrase(rng, freetext.Item("knock", count=2)) for _ in range(300)]
+    assert any(t.startswith("a pair of ") for t in two) and any(t.startswith("a couple ") for t in two)
+
+
+def test_roleless_clauses_ask_for_nothing():
+    from orb.spacewords import read_space
+
+    import re
+
+    phrases = {f for ps in freetext.ROLE_PHRASES.values() for p in ps for f in p.split("|") if len(f) > 3}
+    asks = {w for ws in freetext.MOOD_WORDS.values() for w in ws} | {w for ws, _ in freetext.MODS.values() for w in ws}
+    asks |= {w for ws, _ in freetext.LENGTH_MODS.values() for w in ws}
+    for clause in freetext.ROLELESS + [f.replace("{b}", "") for f in freetext.FRAMES]:
+        assert not read_space(clause)[1], clause
+        toks = set(clause.replace(":", " ").replace(".", " ").replace(",", " ").split())
+        assert not toks & asks, (clause, toks & asks)
+        hits = [p for p in phrases if re.search(rf"\b{re.escape(p)}\b", clause)]
+        assert not hits, (clause, hits)
+
+
+def test_long_framed_requests_have_three_to_five_sounds_over_a_bed():
+    rng = np.random.default_rng(3)
+    framed = 0
+    for _ in range(3000):
+        intent = freetext.sample_intent(rng)
+        if "frame" not in intent.words:
+            continue
+        framed += 1
+        roles = [it.role for step in intent.steps for it in step]
+        assert 3 <= len(roles) <= 5 and len(set(roles)) == len(roles)
+        assert intent.texture != NO_BED or "space_phrase" in intent.words  # an indoor place can drop an outdoor bed
+        text = freetext.say(rng, intent)
+        assert text
+    assert 150 < framed < 500, framed
