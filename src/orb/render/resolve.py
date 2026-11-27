@@ -2,26 +2,44 @@
 
 The v11 vocabulary (`orb.semantics`) lets the planner say things the legacy
 renderers have no code for: an ``act`` event (action, object, material, the
-surface it lands ``on``), 22 named roles, 18 beds, five level modifiers and a
-motion. This module decides, per event and per bed, what renders it:
+surface it lands ``on``), the named v11 roles, 18 beds, five level modifiers
+and a motion. This module decides, per event and per bed, what renders it:
 
-1. **engine**: the table row's ``candidate`` ("engine/preset"), when the row is
-   ``active`` and that engine and preset are registered
-   (`orb.render.engines.available`). No row is active yet: a row turns active
-   after its listening check (the resolver-table package).
-2. **stand_in**: the nearest legacy role or legacy bed (the row's
-   ``stand_in``), rendered on the legacy path, so a v11 Spec plays today
-   without the engines.
-3. **silence**: an ``unknown`` event (ORB cannot make it: a voice, an animal,
-   music), or an address with no row and no stand-in.
+* **engine**: a table row's ``candidate`` ("engine/preset"), when the row is
+  ``active`` and that engine and preset are registered
+  (`orb.render.engines.available`). Rows turn active after their listening
+  check (the roles agent / resolver-table package), not here.
+* **legacy**: a legacy role that is the exact sound of an address
+  (`semantics.LEGACY_EXACT`: drop/coin/metal is ``coin_drop``), or a legacy
+  role carrying v11 fields, rendered on its own code path.
+* **stand_in**: the nearest legacy role or bed (a row's ``stand_in``), so a v11
+  Spec plays today without the engines.
+* **silence**: an ``unknown`` event (ORB cannot make it: a voice, an animal,
+  music), or an address with nothing to render it.
 
-An act address is looked up from the most to the least specific key:
-``act:a/o/m/on``, ``act:a/o/m``, ``act:a/-/m``, then the action's own row
-``act:a``. The table is `resolve_table.tsv` beside this file.
+An act event's material is filled from its object first (`OBJECT_MATERIAL`:
+a coin is metal); the filled value is not "said". The lookup chain, best first:
+
+1. the exact address (``a/o/m/on``, then ``a/o/m``);
+2. the same action and object, any material;
+3. the same action and material, any object (``a/-/m`` first);
+4. a related action (`RELATED_ACTIONS`) with the same object or material;
+5. the action's own stand-in (``act:a``);
+6. silence.
+
+At every step an active engine row (or the legacy role of an address in
+`LEGACY_EXACT`) is preferred over any stand-in of a later step: the chain is
+walked once for engines, then once for the stand-ins of steps 1-3, then the
+action's stand-in. `Resolution.quality` says how close the result is: exact
+(step 1), family (steps 2-3), nearest (step 4 or any stand-in) or none.
+
+Levels never reach an engine as strings: `LEVEL_CONTROLS` turns each into the
+number of the control the preset's kind takes (provisional values: the roles
+agent calibrates them). Force is heard on every path: where it cannot be a
+control it is a gain trim (`FORCE_TRIM_DB`).
 
 The 120 legacy roles and 13 legacy beds never come here unless an event carries
-a v11 field (then the legacy clip is rendered as before and the motion applied
-on top). A Spec with no v11 word renders bit-identically to v10.
+a v11 field. A Spec with no v11 word renders bit-identically to v10.
 """
 
 from __future__ import annotations
@@ -36,13 +54,19 @@ import numpy as np
 from ..score import LEGACY_EVENT_ROLES, LEGACY_TEXTURES, Event, Texture
 from ..semantics import (
     ACT_ROLE,
+    ACTION_STYLE,
     ACTIONS,
+    HIT,
+    LEGACY_EXACT,
+    LEVELS,
     MODIFIERS,
     NEW_ROLES,
     NEW_TEXTURES,
+    OBJECT_MATERIAL,
     SEMANTIC_FIELDS,
     UNKNOWN_ROLE,
     V11_ROLES,
+    role_kind,
 )
 from .dsp import db_to_gain
 
@@ -50,10 +74,59 @@ TABLE_FILE = Path(__file__).with_name("resolve_table.tsv")
 ACTIVE, CANDIDATE = "active", "candidate"
 STATUSES = ("", CANDIDATE, ACTIVE)
 ENGINE, STAND_IN, SILENCE, LEGACY = "engine", "stand_in", "silence", "legacy"
+EXACT, FAMILY, NEAREST, NONE = "exact", "family", "nearest", "none"
+QUALITIES = (EXACT, FAMILY, NEAREST, NONE)
 _NO_SEMANTICS = {k: None for k in SEMANTIC_FIELDS}
 _LEGACY_ROLE_SET = frozenset(LEGACY_EVENT_ROLES)
 V11_ROLE_SET = frozenset(V11_ROLES)
 NEW_TEXTURE_SET = frozenset(NEW_TEXTURES)
+
+# Related actions (step 4 of the chain), each group in order of closeness.
+RELATED_ACTIONS: tuple[tuple[str, ...], ...] = (
+    ("shake", "rattle"),
+    ("wobble", "spin"),
+    ("scratch", "rub", "scrape"),
+    ("drag", "slide", "scrape"),
+    ("tap", "knock", "hit"),
+    ("place", "hit"),
+    ("clink", "hit"),
+    ("crack", "snap", "break"),
+    ("crumple", "rustle"),
+)
+assert all(a in ACTIONS for g in RELATED_ACTIONS for a in g)
+
+# The action stand-ins that are far from the action: kept (a cue keeps its
+# rhythm) but, like every stand-in, reported as "nearest". For these, silence
+# would be more honest than the stand-in; the resolver-table package should
+# replace them with engine rows or silence.
+FAR_STAND_INS: dict[str, str] = {
+    "crush": "paper_tear: a tear, not a crush",
+    "scratch": "paper_rustle: a rustle, not a scratch",
+    "rub": "paper_rustle: a rustle, not a rub",
+    "spin": "coins_jingle: a jingle, not a spin",
+    "wobble": "coins_jingle: a jingle, not a wobble",
+    "stir": "cutlery_clink: separate clinks, not a stir",
+}
+
+# Level -> engine control, by the preset's kind (provisional numbers: the roles
+# agent calibrates them). (preset kind, field) -> (keyword, {level: value}).
+LEVEL_CONTROLS: dict[tuple[str, str], tuple[str, dict[str, float]]] = {
+    ("event", "force"): ("effort", {"vlow": 0.2, "low": 0.4, "high": 1.6, "vhigh": 2.5}),
+    ("event", "size"): ("size", {"vlow": 0.5, "low": 0.75, "high": 1.4, "vhigh": 2.0}),
+    ("event", "tone"): ("hardness", {"vlow": 0.1, "low": 0.3, "high": 0.7, "vhigh": 0.9}),
+    ("texture", "force"): ("level", {"vlow": 0.2, "low": 0.4, "high": 1.6, "vhigh": 2.5}),
+    ("texture", "rate"): ("rate", {"vlow": 0.5, "low": 0.7, "high": 1.4, "vhigh": 2.0}),
+    ("texture", "pitch"): ("pitch", {"vlow": 0.7, "low": 0.85, "high": 1.2, "vhigh": 1.4}),
+    ("texture", "tone"): ("tilt", {"vlow": -6.0, "low": -3.0, "high": 3.0, "vhigh": 6.0}),
+}
+PRESET_KINDS = ("event", "texture")
+assert all(set(v) == set(LEVELS) for _, v in LEVEL_CONTROLS.values())
+
+# Force where it cannot be an engine control (a legacy role, a stand-in): a gain trim.
+FORCE_TRIM_DB: dict[str, float] = {"vlow": -14.0, "low": -8.0, "high": 4.0, "vhigh": 8.0}
+
+# legacy role -> the address it is the exact sound of
+LEGACY_IMAGE: dict[str, tuple[str, str | None, str]] = {r: k for k, r in LEGACY_EXACT.items()}
 
 
 @dataclass(frozen=True)
@@ -67,17 +140,20 @@ class Row:
 
 @dataclass(frozen=True)
 class Resolution:
-    """What renders one event or bed, and which of its words are not heard."""
+    """What renders one event or bed, how close it is, and which words are not heard."""
 
     address: str  # "act:drop/coin/metal/wood", "role:fan", "bed:cafe", "unknown:voice", "role:knock"
-    via: str  # engine | stand_in | silence | legacy
+    via: str  # engine | legacy | stand_in | silence
     sound: str = ""  # "solids/drop_coin", "coin_drop", "" for silence
-    row: str = ""  # the table key used ("" when none)
+    row: str = ""  # the address that renders ("act:drop/coin/metal", "" when none)
     ignored: tuple[str, ...] = field(default_factory=tuple)  # v11 fields said but not rendered
+    quality: str = NONE  # exact | family | nearest | none
+    controls: tuple[tuple[str, object], ...] = ()  # engine keyword arguments
+    trim_db: float = 0.0  # force as a gain, where it is not a control
 
     def to_dict(self) -> dict:
-        return {"address": self.address, "via": self.via, "sound": self.sound, "row": self.row,
-                "ignored": list(self.ignored)}
+        return {"address": self.address, "via": self.via, "quality": self.quality, "sound": self.sound,
+                "row": self.row, "ignored": list(self.ignored)}
 
 
 def _check_row(r: Row) -> list[str]:
@@ -137,17 +213,20 @@ def act_address(action: str, obj: str | None, material: str | None, on: str | No
     return "act:" + "/".join(parts)
 
 
-def act_keys(action: str, obj: str | None, material: str | None, on: str | None) -> list[str]:
-    """Table keys for an act event, most specific first."""
-    o, m = obj or "-", material or "-"
-    keys = []
-    if on:
-        keys.append(f"act:{action}/{o}/{m}/{on}")
-    keys.append(f"act:{action}/{o}/{m}")
-    if o != "-":
-        keys.append(f"act:{action}/-/{m}")
-    keys.append(f"act:{action}")
-    return list(dict.fromkeys(keys))
+def fill_material(obj: str | None, material: str | None) -> str | None:
+    """The said material, else the object's default (C1); None when neither is known."""
+    if material is not None:
+        return material
+    return OBJECT_MATERIAL.get(obj) if obj is not None else None
+
+
+def related_actions(action: str) -> list[str]:
+    """The actions related to `action`, closest first (step 4 of the chain)."""
+    out: list[str] = []
+    for group in RELATED_ACTIONS:
+        if action in group:
+            out += [a for a in group if a != action]
+    return list(dict.fromkeys(out))
 
 
 def registered(ref: str) -> bool:
@@ -161,24 +240,181 @@ def registered(ref: str) -> bool:
         return False
 
 
-def _pick(keys: list[str], rows: dict[str, Row]) -> tuple[str, str, str]:
-    """(via, sound, row key) from a key chain: an active registered candidate, else a stand-in."""
-    for k in keys:
-        r = rows.get(k)
-        if r is not None and r.status == ACTIVE and r.candidate and registered(r.candidate):
-            return ENGINE, r.candidate, k
-    for k in keys:
-        r = rows.get(k)
-        if r is not None and r.stand_in:
-            return STAND_IN, r.stand_in, k
-    return SILENCE, "", ""
-
-
-def _engine_controls(ref: str) -> tuple[str, ...]:
-    """The level controls an engine says it takes (its optional ``CONTROLS``)."""
+def _engine_controls(ref: str) -> tuple[str, ...] | None:
+    """The fields an engine says it takes (its optional ``CONTROLS``); None if it does not say."""
     from . import engines
 
-    return tuple(getattr(engines.engine(ref.partition("/")[0]), "CONTROLS", ()))
+    c = getattr(engines.engine(ref.partition("/")[0]), "CONTROLS", None)
+    return None if c is None else tuple(c)
+
+
+def preset_kind(ref: str) -> str:
+    """"event" or "texture" for "engine/preset"."""
+    from . import engines
+
+    e, _, p = ref.partition("/")
+    return engines.engine(e).PRESETS[p].get("kind", "event")
+
+
+def level_controls(kind: str, levels: dict[str, str], allowed: tuple[str, ...] | None = None) -> dict[str, float]:
+    """Level fields -> the numeric keyword arguments a preset of `kind` takes.
+
+    A field the kind has no control for (rate on an event) is left out; the
+    caller reports it. An unknown kind or field raises TypeError.
+    """
+    if kind not in PRESET_KINDS:
+        raise TypeError(f"unknown preset kind {kind!r}")
+    out: dict[str, float] = {}
+    for f, lvl in levels.items():
+        if f not in MODIFIERS:
+            raise TypeError(f"unknown control {f!r}")
+        if lvl is None or (allowed is not None and f not in allowed):
+            continue
+        spec = LEVEL_CONTROLS.get((kind, f))
+        if spec is not None:
+            out[spec[0]] = spec[1][lvl]
+    return out
+
+
+# -- the chain ---------------------------------------------------------------
+
+# a candidate: ("row", key) or ("legacy", (action, obj, material))
+_Cand = tuple[str, object]
+
+
+def _act_rows(rows: dict[str, Row]) -> dict[str, list[tuple[str, list[str]]]]:
+    by: dict[str, list[tuple[str, list[str]]]] = {}
+    for k in rows:
+        if k.startswith("act:"):
+            p = k[4:].split("/")
+            if len(p) >= 3:
+                by.setdefault(p[0], []).append((k, p))
+    return by
+
+
+def _obj(o: str) -> str | None:
+    return None if o == "-" else o
+
+
+def _with_on(cands: list[tuple[str, list[str]]], on: str | None) -> list[str]:
+    """Row keys: those with the said `on` first, then those with none; never another surface."""
+    a = sorted(k for k, p in cands if len(p) == 4 and on is not None and p[3] == on)
+    b = sorted(k for k, p in cands if len(p) == 3)
+    return a + b
+
+
+def _steps(a: str, o: str | None, m: str | None, on: str | None, rows: dict[str, Row]) -> list[list[_Cand]]:
+    """Steps 1-3 for action `a`: each a list of candidates, best first."""
+    by = _act_rows(rows).get(a, [])
+    step1: list[_Cand] = []
+    if on:
+        step1.append(("row", act_address(a, o, m, on)))
+    step1.append(("row", act_address(a, o, m, None)))
+    step1 = [c for c in step1 if c[1] in rows]
+    if (a, o, m) in LEGACY_EXACT:
+        step1.append(("legacy", (a, o, m)))
+    step2: list[_Cand] = []
+    if o is not None:
+        step2 = [("row", k) for k in _with_on([(k, p) for k, p in by if _obj(p[1]) == o and p[2] != (m or "-")], on)]
+        step2 += [("legacy", t) for t in LEGACY_EXACT if t[0] == a and t[1] == o and t[2] != m]
+    step3: list[_Cand] = []
+    if m is not None:
+        rest = [(k, p) for k, p in by if p[2] == m and _obj(p[1]) != o]
+        step3 = [("row", k) for k in _with_on([(k, p) for k, p in rest if p[1] == "-"], on)]
+        step3 += [("row", k) for k in _with_on([(k, p) for k, p in rest if p[1] != "-"], on)]
+        step3 += [("legacy", t) for t in sorted(LEGACY_EXACT, key=lambda t: (t[1] is not None, t[1] or ""))
+                  if t[0] == a and t[2] == m and t[1] != o]
+    return [step1, step2, step3]
+
+
+def _realised(a_parts: tuple[str | None, str | None, str | None], ev_obj, said_mat, ev_on) -> set[str]:
+    """Which of obj / material / on an address (obj, material, on) realises."""
+    o, m, on = a_parts
+    out = set()
+    if ev_obj is not None and o == ev_obj:
+        out.add("obj")
+    if said_mat is not None and m == said_mat:
+        out.add("material")
+    if ev_on is not None and on == ev_on:
+        out.add("on")
+    return out
+
+
+def _row_parts(key: str) -> tuple[str | None, str | None, str | None]:
+    p = key[4:].split("/")
+    if len(p) < 3:
+        return None, None, None
+    return _obj(p[1]), _obj(p[2]), (p[3] if len(p) == 4 else None)
+
+
+def _stand_in_parts(role: str) -> tuple[str | None, str | None, str | None]:
+    """What a stand-in realises: the address it is the exact sound of, else nothing."""
+    t = LEGACY_IMAGE.get(role)
+    return (t[1], t[2], None) if t else (None, None, None)
+
+
+@dataclass(frozen=True)
+class _Pick:
+    via: str
+    sound: str
+    row: str
+    quality: str
+    parts: tuple[str | None, str | None, str | None]
+
+
+def chain(action: str, obj: str | None, material: str | None, on: str | None,
+          rows: dict[str, Row] | None = None) -> _Pick:
+    """Walk the lookup chain for an act address (material already filled)."""
+    rows = table() if rows is None else rows
+    own = _steps(action, obj, material, on, rows)
+    related = [c for r in related_actions(action) for s in _steps(r, obj, material, on, rows) for c in s]
+    steps = [(own[0], EXACT), (own[1], FAMILY), (own[2], FAMILY), (related, NEAREST)]
+    for cands, q in steps:  # engines (and exact legacy roles) first, at every step
+        for kind, ref in cands:
+            if kind == "row":
+                r = rows[ref]
+                if r.status == ACTIVE and r.candidate and registered(r.candidate):
+                    return _Pick(ENGINE, r.candidate, ref, q, _row_parts(ref))
+        for kind, ref in cands:
+            if kind == "legacy":
+                a2, o2, m2 = ref
+                return _Pick(LEGACY, LEGACY_EXACT[ref], act_address(a2, o2, m2, None), q, (o2, m2, None))
+    for cands, _ in steps[:3]:  # then the stand-ins of steps 1-3
+        for kind, ref in cands:
+            if kind == "row" and rows[ref].stand_in:
+                s = rows[ref].stand_in
+                return _Pick(STAND_IN, s, ref, NEAREST, _stand_in_parts(s))
+    r = rows.get(f"act:{action}")
+    if r is not None and r.stand_in:  # step 5: the action's own stand-in
+        return _Pick(STAND_IN, r.stand_in, r.key, NEAREST, (None, None, None))
+    return _Pick(SILENCE, "", "", NONE, (None, None, None))
+
+
+def _finish(address: str, pick: _Pick, said: dict, ev_kind: str | None, base_used: set[str]) -> Resolution:
+    """Controls, force trim and the ignored fields of a pick."""
+    if pick.via == SILENCE:
+        return Resolution(address, SILENCE, "", "", tuple(k for k in said if k != "action"), NONE)
+    used = {"action", "motion"} | base_used
+    controls: dict[str, object] = {}
+    trim = 0.0
+    levels = {k: said[k] for k in MODIFIERS if k in said}
+    if pick.via == ENGINE:
+        allowed = _engine_controls(pick.sound)
+        kind = preset_kind(pick.sound)
+        controls.update(level_controls(kind, levels, allowed))
+        used |= {f for f in levels if (kind, f) in LEVEL_CONTROLS and (allowed is None or f in allowed)}
+        if "on" in said and allowed is not None and "on" in allowed:
+            controls["on"] = said["on"]
+            used.add("on")
+    if "force" in said:  # always heard: as effort / level, else as a gain trim (C5)
+        used.add("force")
+        if not any(k in controls for k in ("effort", "level")):
+            trim = FORCE_TRIM_DB[said["force"]]
+    if "rate" in said and ev_kind == HIT:
+        used.add("rate")  # carried by the event times of the run (C8)
+    ignored = tuple(k for k in said if k not in used)
+    return Resolution(address, pick.via, pick.sound, pick.row, ignored, pick.quality,
+                      tuple(sorted(controls.items())), trim)
 
 
 def resolve_event(ev: Event, rows: dict[str, Row] | None = None) -> Resolution:
@@ -187,32 +423,62 @@ def resolve_event(ev: Event, rows: dict[str, Row] | None = None) -> Resolution:
     if ev.role == UNKNOWN_ROLE:
         return Resolution(f"unknown:{ev.kind}", SILENCE)
     if ev.role == ACT_ROLE:
-        address = act_address(ev.action, ev.obj, ev.material, ev.on)
-        via, sound, key = _pick(act_keys(ev.action, ev.obj, ev.material, ev.on), rows)
-        used = {"action", "obj", "material"} | ({"on"} if key.count("/") == 3 else set())
-    elif ev.role in V11_ROLE_SET:
+        m = fill_material(ev.obj, ev.material)
+        address = act_address(ev.action, ev.obj, m, ev.on)
+        pick = chain(ev.action, ev.obj, m, ev.on, rows)
+        used = _realised(pick.parts, ev.obj, ev.material, ev.on)
+        return _finish(address, pick, said, role_kind(ACT_ROLE, ev.action), used)
+    if ev.role in V11_ROLE_SET:
         address = f"role:{ev.role}"
-        via, sound, key = _pick([address], rows)
+        r = rows.get(address)
+        if r is not None and r.status == ACTIVE and r.candidate and registered(r.candidate):
+            pick = _Pick(ENGINE, r.candidate, address, EXACT, (None, None, None))
+        elif r is not None and r.stand_in:
+            pick = _Pick(STAND_IN, r.stand_in, address, NEAREST, (None, None, None))
+        else:
+            pick = _Pick(SILENCE, "", "", NONE, (None, None, None))
+        return _finish(address, pick, said, role_kind(ev.role), set())
+    return _resolve_legacy_role(ev, said, rows)
+
+
+def _resolve_legacy_role(ev: Event, said: dict, rows: dict[str, Row]) -> Resolution:
+    """A legacy role with v11 fields: its own clip, unless (C7) it is the image of
+    an address and the fields it carries find something that says them better."""
+    image = LEGACY_IMAGE.get(ev.role)
+    ev_kind = ACTION_STYLE[image[0]][0] if image else None
+    own = _Pick(LEGACY, ev.role, "", EXACT, image[1:] + (None,) if image else (None, None, None))
+    if image is not None:
+        a, o0, m0 = image
+        o = ev.obj if ev.obj is not None else o0
+        m = ev.material if ev.material is not None else (OBJECT_MATERIAL.get(ev.obj) if ev.obj is not None else m0)
+        differ = {k for k, v, base in (("obj", ev.obj, o0), ("material", ev.material, m0)) if v is not None and v != base}
+        if ev.on is not None:
+            differ.add("on")
+        if differ:
+            pick = chain(a, o, m, ev.on, rows)
+            got = _realised(pick.parts, ev.obj, ev.material, ev.on)
+            if (pick.via in (ENGINE, LEGACY) and pick.sound != ev.role and pick.quality in (EXACT, FAMILY)
+                    and differ <= got):
+                return _finish(act_address(a, o, m, ev.on), pick, said, ev_kind, got)
+        used = _realised(own.parts, ev.obj, ev.material, None)
+    else:
         used = set()
-    else:  # a legacy role with v11 fields: the legacy clip, plus the motion
-        return Resolution(f"role:{ev.role}", LEGACY, ev.role, "",
-                          tuple(k for k in said if k != "motion"))
-    if via == ENGINE:
-        used |= set(_engine_controls(sound)) & (set(MODIFIERS) | {"on"})
-    used.add("motion")  # applied on every rendered clip
-    if via == SILENCE:
-        used = set()
-    ignored = tuple(k for k in said if k not in used and k != "action")
-    return Resolution(address, via, sound, key, ignored)
+    res = _finish(f"role:{ev.role}", own, said, ev_kind, used)
+    return replace(res, row="")
 
 
 def resolve_bed(character: str, level: str | None = None, rows: dict[str, Row] | None = None) -> Resolution:
     """A bed's resolution. A bed level is always applied (as the bed gain, `grammar.score_from_spec`)."""
     if character not in NEW_TEXTURE_SET:
-        return Resolution(f"bed:{character}", LEGACY, character)
+        return Resolution(f"bed:{character}", LEGACY, character, quality=EXACT)
     rows = table() if rows is None else rows
-    via, sound, key = _pick([f"bed:{character}"], rows)
-    return Resolution(f"bed:{character}", via, sound, key)
+    key = f"bed:{character}"
+    r = rows.get(key)
+    if r is not None and r.status == ACTIVE and r.candidate and registered(r.candidate):
+        return Resolution(key, ENGINE, r.candidate, key, quality=EXACT)
+    if r is not None and r.stand_in:
+        return Resolution(key, STAND_IN, r.stand_in, key, quality=NEAREST)
+    return Resolution(key, SILENCE, quality=NONE)
 
 
 def needs_resolver(ev: Event) -> bool:
@@ -290,14 +556,14 @@ def render_resolved_event(ev: Event, sr: int, seed: int = 0, tail: bool = False,
     if res.via == ENGINE:
         from . import engines
 
-        # Only the fields the engine declares (`CONTROLS`, e.g. "size", "on").
-        controls = {k: getattr(ev, k) for k in _engine_controls(res.sound)
-                    if k in SEMANTIC_FIELDS and getattr(ev, k) is not None}
-        clip = np.asarray(engines.render(res.sound, n, sr, _rng(res.address, seed, ev.t), **controls), dtype=np.float64)
+        clip = np.asarray(engines.render(res.sound, n, sr, _rng(res.address, seed, ev.t), **dict(res.controls)),
+                          dtype=np.float64)
         clip = clip - clip.mean(axis=0, keepdims=True)
         clip = _pan_gain(clip, ev.pan, ev.gain_db)
-    else:  # stand_in, legacy
+    else:  # legacy, stand_in
         clip = render_event(_as_legacy(ev, res.sound), sr, seed=seed, tail=tail, hit=hit)
+    if res.trim_db:
+        clip = clip * db_to_gain(res.trim_db)
     return apply_motion(clip, ev.motion, n)
 
 
@@ -326,8 +592,9 @@ def render_resolved_bed(tx: Texture, sr: int, seed: int = 0) -> np.ndarray:
 def resolve_spec_report(spec) -> list[dict]:
     """Per-event (and bed) resolutions of a Spec, for every one that is not plain legacy.
 
-    Each entry is `Resolution.to_dict()` plus ``"event"`` (its index, or
-    ``"bed"``). A Spec with no v11 word gives an empty list.
+    Each entry is `Resolution.to_dict()` (address, via, quality, sound, row,
+    ignored) plus ``"event"`` (its index, or ``"bed"``). A Spec with no v11
+    word gives an empty list.
     """
     from ..grammar import score_from_spec
 

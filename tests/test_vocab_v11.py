@@ -92,6 +92,20 @@ def test_v10_names_are_a_prefix_of_the_v11_layout():
     assert names[: st.ROLEVAL + len(LEGACY_EVENT_ROLES)] == v10[: st.ROLEVAL + len(LEGACY_EVENT_ROLES)]
 
 
+FROZEN_NAMES_SHA256 = "cff5f1c4ee6fd609fe6136fc4fa67819d25de436f6c58510220db88d679dff10"
+
+
+def test_token_layout_hash_is_frozen():
+    """The v11 layout is signed off: no commit may change a name or the order."""
+    import hashlib
+
+    names = st.token_names()
+    assert len(names) == 675
+    digest = hashlib.sha256(("\n".join(names) + "\n").encode()).hexdigest()
+    assert digest == FROZEN_NAMES_SHA256
+    assert names.index("role:unknown") == names.index("role:act") + 1
+
+
 # ---------------------------------------------------------------- tokenizer
 
 def test_v11_spec_roundtrips():
