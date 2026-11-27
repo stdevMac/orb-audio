@@ -151,8 +151,11 @@ def set_corr(takes: list[np.ndarray]) -> float:
 # -- renders -----------------------------------------------------------------
 
 
-def bed_spec(name: str, dur: float = BED_DUR) -> dict:
-    return {"duration": dur, "texture": name, "mood": "calm", "events": []}
+BED_SEED = 0
+
+
+def bed_spec(name: str, dur: float | None = None) -> dict:
+    return {"duration": BED_DUR if dur is None else dur, "texture": name, "mood": "calm", "events": []}
 
 
 def role_spec(role: str, dur: float, seed: int) -> dict:
@@ -165,7 +168,7 @@ def role_spec(role: str, dur: float, seed: int) -> dict:
 def beds_before(names) -> dict:
     from orb.api import render_spec
 
-    return {nm: render_spec(bed_spec(nm), seed=0) for nm in names}
+    return {nm: render_spec(bed_spec(nm), seed=BED_SEED) for nm in names}
 
 
 def sets_before() -> dict:
@@ -183,14 +186,14 @@ def sets_before() -> dict:
 def beds_after(names) -> dict:
     from orb.export import render_loop
 
-    return {nm: render_loop(bed_spec(nm), seed=0)[0] for nm in names}
+    return {nm: render_loop(bed_spec(nm), seed=BED_SEED)[0] for nm in names}
 
 
 def beds_after_raw(names) -> dict:
     """Loop mode with the loop point where the renderer puts it (no rotation)."""
     from orb.export import render_loop
 
-    return {nm: render_loop(bed_spec(nm), seed=0, rotate=False)[0] for nm in names}
+    return {nm: render_loop(bed_spec(nm), seed=BED_SEED, rotate=False)[0] for nm in names}
 
 
 def sets_after() -> dict:
@@ -223,11 +226,16 @@ def main() -> int:
     ap.add_argument("--beds", default=None, help="comma list of beds (default: all 13)")
     ap.add_argument("--no-sets", action="store_true", help="skip the variation sets")
     ap.add_argument("--no-rotate", action="store_true", help="with --after: keep the loop point where the renderer puts it")
+    ap.add_argument("--bed-seed", type=int, default=0, help="render seed of the beds (default 0)")
+    ap.add_argument("--bed-dur", type=float, default=12.0, help="bed length, s (default 12)")
     ap.add_argument("--wav-dir", default=None, help="write every loop played twice here (listening)")
     ap.add_argument("--json", default=None)
     args = ap.parse_args()
 
     from orb.score import TEXTURES
+
+    global BED_SEED, BED_DUR
+    BED_SEED, BED_DUR = args.bed_seed, args.bed_dur
 
     names = [b for b in TEXTURES if b != "none"] if args.beds is None else args.beds.split(",")
     if args.after:
