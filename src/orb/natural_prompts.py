@@ -535,8 +535,10 @@ def intent_from_dict(d: dict) -> Intent:
 
 
 def natural_label(text: str, intent: Intent) -> Spec:
-    """The training label for a written text: the template path's own rule."""
-    return ft.label(text, intent)
+    """The training label for a written text: the template path's own rule, in
+    v11 mode (`ft.V11`): a sound said together with a counted run starts with
+    its first hit, and soft / loud wait for the event's intensity field."""
+    return ft.label(text, intent, ft.V11)
 
 
 # -- what the writer sees -------------------------------------------------------

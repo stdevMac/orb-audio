@@ -767,13 +767,48 @@ class Intent:
 LEVEL_DB = {**{k: v[1] for k, v in MODS.items()}, "very_soft": -14.0, "very_loud": 7.0}
 AT_PLACES = ("start", "middle", "end")
 GAPS = {"pause": 1.5, "right_after": None}  # seconds added before the step; None: no gap at all
+# The levels that say how loud a sound is (not how far away it is).
+INTENSITY_LEVELS = frozenset({"very_soft", "soft", "loud", "very_loud"})
+
+
+@dataclass(frozen=True)
+class GenMode:
+    """Switches on how an intent becomes a label.
+
+    `intensity_gain`: a soft / loud level moves the event's gain by LEVEL_DB
+    (the v10 rule). Off in v11: intensity will be a field on the event (Part 2),
+    so the label keeps the role's default gain until then. Distance levels
+    ("distant", "close") keep their offset in every mode.
+    `with_first_repeat`: in one step, a hit said together with a counted run
+    ("four bounces together with a doorbell") starts with the run's first hit.
+    Off (legacy) it queues after the run's last hit, as v10 data has it.
+    """
+
+    name: str = "legacy"
+    intensity_gain: bool = True
+    with_first_repeat: bool = False
+
+
+LEGACY = GenMode()  # exactly the v10 template rules: the v10 data reproduces bit for bit
+V11 = GenMode("v11", intensity_gain=False, with_first_repeat=True)
+
+
+def unsupported_events(mentions: list[dict]) -> list[SpecEvent]:
+    """The events a mention of something ORB cannot make adds to the label.
+
+    `mentions` are {"text", "label", "negated"} dicts (a dog barking, music, a
+    voice). Today none: the label leaves them out. In Part 2 a mention that is
+    not negated becomes an `unknown` event here, and only here. A negated
+    mention ("no music") never adds anything.
+    """
+    return []
 
 
 def _cont(role: str) -> bool:
     return role in CONTINUOUS
 
 
-def compose(intent: Intent) -> Spec:
+def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
     """Lay an intent out as a Spec, deterministically.
 
     Continuous sources (typing, birds, a siren) start together and run under
@@ -786,6 +821,7 @@ def compose(intent: Intent) -> Spec:
     `Item.after` "pause" leaves a gap before the item's step, "right_after"
     starts it the moment the step before ends. An intent with more events than
     MAX_EVENTS is an error, never cut: a label must hold every sound asked for.
+    `mode` holds the switches that differ between v10 and v11 labels (`GenMode`).
     """
     if n_events(intent) > MAX_EVENTS:
         raise ValueError(f"intent has {n_events(intent)} events, more than MAX_EVENTS={MAX_EVENTS}")
@@ -813,16 +849,24 @@ def compose(intent: Intent) -> Spec:
             t = cursor + 0.3 * j
             for k in range(it.count if it.role in COUNTABLE else 1):
                 pan = _pan(it, k, it.count if it.role in COUNTABLE else 1)
-                placed.append((it.role, t, dur, _gain(it, k), pan, it.at))
+                placed.append((it.role, t, dur, _gain(it, k, mode), pan, it.at))
             step_end = max(step_end, t + min(dur, 2.5 if hits else dur))
         hit_t = cursor + (0.5 if conts else 0.0)
         last_start = None
+        last_run = False  # the hit item before was a counted run (more than one event)
         for it in hits:
             if it.after == "with" and last_start is not None:  # "at the same time" as the hit before
-                step_end = max(step_end, _lay_hits(it, last_start, placed))
+                step_end = max(step_end, _lay_hits(it, last_start, placed, mode))
+                continue
+            if mode.with_first_repeat and last_run:  # together with a run: start with its first hit
+                end = _lay_hits(it, last_start, placed, mode)
+                hit_t = max(hit_t, end)
+                step_end = max(step_end, hit_t)
+                last_run = False
                 continue
             last_start = hit_t
-            hit_t = _lay_hits(it, hit_t, placed)
+            last_run = it.role in COUNTABLE and it.count > 1
+            hit_t = _lay_hits(it, hit_t, placed, mode)
             step_end = max(step_end, hit_t)
         prev_hits = bool(hits)
         cursor = step_end + 0.2
@@ -832,9 +876,9 @@ def compose(intent: Intent) -> Spec:
         for it in middles:
             if _cont(it.role):
                 for k in range(it.count if it.role in COUNTABLE else 1):
-                    placed.append((it.role, mid, _dur(it), _gain(it, k), _pan(it, k, 1), "middle"))
+                    placed.append((it.role, mid, _dur(it), _gain(it, k, mode), _pan(it, k, 1), "middle"))
             else:
-                _lay_hits(it, mid, placed)
+                _lay_hits(it, mid, placed, mode)
     natural_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
     if intent.duration is not None:
         duration = float(intent.duration)
@@ -872,12 +916,12 @@ def n_events(intent: Intent) -> int:
     return sum(it.count if it.role in COUNTABLE else 1 for step in intent.steps for it in step)
 
 
-def _lay_hits(it: Item, hit_t: float, placed: list) -> float:
+def _lay_hits(it: Item, hit_t: float, placed: list, mode: GenMode = LEGACY) -> float:
     """Place an impulsive item's run from `hit_t`; return when the next one may start."""
     dur = _dur(it)
     n = it.count if it.role in COUNTABLE else 1
     for k in range(n):
-        placed.append((it.role, hit_t, dur, _gain(it, k), _pan(it, k, n), it.at))
+        placed.append((it.role, hit_t, dur, _gain(it, k, mode), _pan(it, k, n), it.at))
         if k < n - 1:
             hit_t += SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
     hold = HOLD.get(it.role, min(dur, 0.6))
@@ -892,8 +936,9 @@ def _dur(it: Item) -> float:
     return d
 
 
-def _gain(it: Item, k: int) -> float:
-    g = EVENT_STYLE[it.role][2] + (LEVEL_DB[it.level] if it.level else 0.0)
+def _gain(it: Item, k: int, mode: GenMode = LEGACY) -> float:
+    lv = it.level if it.level and (mode.intensity_gain or it.level not in INTENSITY_LEVELS) else None
+    g = EVENT_STYLE[it.role][2] + (LEVEL_DB[lv] if lv else 0.0)
     if it.role == "bird_chirp" and k % 2 == 1:
         g -= 4.0
     return float(np.clip(g, -30.0, 0.0))
@@ -1107,8 +1152,20 @@ def _implied_mood(items: list[Item], tex: str) -> str:
     return TEXTURE_MOOD.get(tex, "neutral")
 
 
-def _phrase(rng, it: Item) -> str:
-    raw = str(rng.choice(ROLE_PHRASES[it.role]))
+@dataclass(frozen=True)
+class Lexicon:
+    """The phrase tables `say` draws from: role phrases, bed places, beds said bare."""
+
+    roles: dict
+    places: dict
+    bare: dict
+
+
+LEGACY_LEX = Lexicon(ROLE_PHRASES, TEXTURE_PLACES, TEXTURE_BARE)  # the v10 tables (v11 grows them: orb.freetext_v11)
+
+
+def _phrase(rng, it: Item, lex: Lexicon = LEGACY_LEX) -> str:
+    raw = str(rng.choice(lex.roles[it.role]))
     sing, _, plural = raw.partition("|")
     count = it.count if it.role in COUNTABLE or it.role == "bird_chirp" else 1
     if it.role == "bird_chirp":
@@ -1154,14 +1211,18 @@ def _modify(rng, text: str, w: str) -> str:
     return f"{w} {text}"
 
 
-def say(rng: np.random.Generator, intent: Intent) -> str:
-    """One free-text way to ask for `intent`."""
+def say(rng: np.random.Generator, intent: Intent, lex: Lexicon = LEGACY_LEX, mentions: list | None = None) -> str:
+    """One free-text way to ask for `intent` (a `sample_intent` intent).
+
+    `mentions`, when given, receives each mention of something ORB cannot make
+    that the text puts in, as {"text", "frame"} (the v11 source records them on
+    the intent, for `unsupported_events`). It draws nothing from `rng`."""
     if "scene" in intent.words:
         body = intent.words["scene"]
         if intent.words.get("mood"):
             body = _with_mood(rng, body, intent.mood)
     else:
-        steps = [[_phrase(rng, it) for it in step] for step in intent.steps]
+        steps = [[_phrase(rng, it, lex) for it in step] for step in intent.steps]
         groups = []
         for parts in steps:
             if len(parts) == 1:
@@ -1175,11 +1236,11 @@ def say(rng: np.random.Generator, intent: Intent) -> str:
         place = ""
         if intent.words.get("texture_said"):
             if sounds and rng.random() < 0.8:
-                place = str(rng.choice(TEXTURE_PLACES[intent.texture]))
+                place = str(rng.choice(lex.places[intent.texture]))
             else:
-                place = str(rng.choice(TEXTURE_BARE[intent.texture] + TEXTURE_PLACES[intent.texture]))
+                place = str(rng.choice(lex.bare[intent.texture] + lex.places[intent.texture]))
         if not sounds:
-            body = place or str(rng.choice(TEXTURE_BARE[intent.texture]))
+            body = place or str(rng.choice(lex.bare[intent.texture]))
         elif not place:
             body = sounds
         else:
@@ -1189,7 +1250,7 @@ def say(rng: np.random.Generator, intent: Intent) -> str:
             elif o < 0.75:
                 body = f"{place}, {sounds}" if place.startswith(("in ", "on ", "at ", "by ", "near ", "next ", "under ", "around ", "aboard ", "during ", "with ", "late ", "outside ", "inside", "indoors")) else f"{place} with {sounds}"
             elif o < 0.9:
-                bare = str(rng.choice(TEXTURE_BARE[intent.texture]))
+                bare = str(rng.choice(lex.bare[intent.texture]))
                 body = f"{sounds} {rng.choice(['over', 'with', 'and', 'in', 'under'])} {bare}"
             else:
                 body = f"{sounds}. {place}"
@@ -1208,6 +1269,8 @@ def say(rng: np.random.Generator, intent: Intent) -> str:
         frame = str(rng.choice(UNSUPPORTED_FRAMES[:-1] if space_phrase else UNSUPPORTED_FRAMES))
         if frame.startswith(("no ", "without ", "(no ", "but no ", "minus ")):
             x = x.split(" ", 1)[1] if x.startswith(("a ", "an ")) else x
+        if mentions is not None:
+            mentions.append({"text": x, "frame": frame})
         frame = frame.format(x=x)
         body = f"{body}, {frame}" if rng.random() < 0.7 else f"{frame}, {body}"
     if intent.words.get("roleless"):
@@ -1280,23 +1343,32 @@ def _typos(rng, text: str) -> str:
     return " ".join(words)
 
 
-def label(text: str, intent: Intent) -> Spec:
+def label(text: str, intent: Intent, mode: GenMode = LEGACY) -> Spec:
     """The Spec for a prompt: `compose`, with the place and distances read by the
     same rules the prompt path uses (`orb.spacewords`), so the planner's space
     and distance tokens agree with them. With a place the rules take the distance
     words out of the planner's text, so a "distant" sound keeps its gain and gets
-    a distance instead."""
+    a distance instead. Mentions of things ORB cannot make go through
+    `unsupported_events` (none today)."""
     _, hint = read_space(text)
     if not hint:
-        return compose(intent)
-    steps = [[Item(it.role, it.count, None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
-                   else it.level, it.length, it.side, at=it.at, after=it.after) for it in step]
-             for step in intent.steps]
-    plain = Intent(steps, intent.texture, intent.mood, intent.duration, intent.words)
-    return apply_space(compose(plain), hint)
+        spec = compose(intent, mode)
+    else:
+        steps = [[Item(it.role, it.count, None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
+                       else it.level, it.length, it.side, at=it.at, after=it.after) for it in step]
+                 for step in intent.steps]
+        plain = Intent(steps, intent.texture, intent.mood, intent.duration, intent.words)
+        spec = apply_space(compose(plain, mode), hint)
+    extra = unsupported_events(intent.words.get("unsupported") or [])
+    if extra:
+        spec = Spec(spec.duration, spec.texture, spec.mood, sorted(spec.events + extra, key=lambda e: (e.t, e.role)),
+                    spec.bed_db, space=spec.space)
+    return spec
 
 
-def sample_pair(rng: np.random.Generator) -> tuple[str, Spec]:
+def sample_pair(rng: np.random.Generator, mode: GenMode = LEGACY) -> tuple[str, Spec]:
+    """One v10 template pair. `mode` changes only the label (`GenMode`); the
+    v11 template source with the error classes is `orb.freetext_v11`."""
     intent = sample_intent(rng)
     text = say(rng, intent)
-    return text, label(text, intent)
+    return text, label(text, intent, mode)
