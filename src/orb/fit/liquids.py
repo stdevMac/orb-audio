@@ -48,18 +48,30 @@ vessel     (pour, fill) the rising resonance of the air column: in every
 
 Per family (`assemble`): up to four prototypes, the medoids of the clips (by
 spectrum shape, rate, radius, tonal share and duration), each one the
-analysis of its own clip; the spread of the clips around their medoid (the
-`vary` draw of the engine); for boiling the relation of rate, radius and bed
+analysis of its own clip; per prototype, the spread of its cluster's clips
+around their medoid (the `vary` draw of the engine; shrunk towards a small
+fixed spread for a small cluster, `spreads`); for boiling the relation of rate, radius and bed
 across recordings (the `heat` control). Then `calibrate`: every prototype is
 rendered, measured exactly as its recording was (with the recording's
 detector thresholds) and corrected (bed spectrum, bubble or drop rate and
 level, splat / tick spectra, modulation depths, envelopes) for a few damped
-iterations; the iteration closest to the recording is kept. The level of the
+iterations; the iteration closest to the target is kept. The target is the
+medoid's own analysis for what is a shape (spectra, envelopes, vessel), and
+the median over the clips of its cluster for what is a statistic (the floor
+against the mean, the slow and fast modulation, the event rate, levels and
+regularity: `cluster_target`): a medoid's floor or rate is one recording's,
+and a prototype that matches it exactly misses most of the others. The level of the
 events is corrected before their rate (a rate corrected while the events are
 too quiet to be detected runs away), the rates stay within `RATE_SPAN` /
 `PERIOD_SPAN` of the analysed ones, and a drip's bed keeps the modulation of
-its floor. Last (`set_gain`), every prototype gets a trim that brings it to
-the family's one loudness, and the family a gain that bounds the peaks.
+its floor. Last (`set_gain`), every prototype gets a trim that brings its
+default render to the family's level target (`fit_liquids.FAMILIES`: the level
+the family had before the control loudness law), unless its raw peak at
+default or at +-1 sd of its spreads would then pass `PEAK_BOUND`; a family whose
+level then ends more than `LEVEL_TOL` under its target has its peak-bound
+prototypes' dynamics scaled further down until they reach it (`reach`). The corners
+of the controls (`extremes`) are the engine's loudness law's and its peak
+guard's, and the eval's to check.
 """
 
 from __future__ import annotations
@@ -78,15 +90,27 @@ CLUSTER = 0.04  # s: events this close are one drop
 P20_BIAS_DB = 10.0 * np.log10(-np.log(0.8))  # the 20th percentile of an exponential power over its mean
 T_LOG = tuple(float(v) for v in np.r_[np.geomspace(0.004, 2.0, 18), 3.0])  # splash envelope times (s)
 T_NORM = (0.0, 0.01, 0.025, 0.05) + tuple(float(v) for v in np.linspace(0.08, 1.0, 20))  # gestures (x duration)
-HEADROOM = 0.45  # default render: peak at most here
-PEAK_BOUND = 0.85  # loudest corner of the controls: peak at most here (no limiter)
+HEADROOM = 0.45  # a family without a level target: its default renders peak at about this
+PEAK_BOUND = 0.75  # the default render and its +-1 sd spreads: raw peak (no guard) at most here (the guard's CEILING is 0.95)
 MOD_DROPS = 6.0  # dB: the most slow modulation a drip's floor is given
 RENEWAL_MIN = 3.0  # x CLUSTER: the shortest median interval read as a regular drip
 PEAK_DRAWS = 8  # draws of the spreads per prototype the peaks are bounded over
+CLUSTER_MIN = 3  # clips a cluster needs before its median replaces the medoid's statistics (and its spread is its own)
+TILT_MAX = 1.0  # dB / oct: the most spectral tilt spread a prototype is given (+-1 sd: +-4 dB at 16 kHz)
+VAR_SMALL = {"tilt": 0.25, "rate": 0.15, "r": 0.1, "dur": 0.1}  # hand: the spread a cluster of few clips shrinks to
+VAR_K = 4  # clips: a cluster of this many keeps half its own spread and half VAR_SMALL
+LEVEL_SPAN = 4.0  # dB: a prototype whose default level ends this far under the target is logged (its peaks bound it)
 MOD_MAX = (12.0, 10.0)  # dB: the most slow / fast group modulation the calibration may set
 RATE_SPAN = (0.25, 8.0)  # the calibrated bubble rate stays within these factors of the analysed one
-PERIOD_SPAN = (0.5, 2.0)  # the calibrated drip period / rate: these factors of the analysed one
-LEVEL_FIRST = 4.0  # dB: while the render's median event level is this far off, only the level is corrected
+PERIOD_SPAN = (1.0 / 3.0, 3.0)  # the calibrated drip period / rate: these factors of the analysed one
+LEVEL_FIRST = 4.0  # dB: while the render's median event level is this far off the same way as its rate, only the level is corrected
+CREST_TOL = 1.0  # dB: how much further over its level a prototype's default render may peak than its cluster's real clips
+CREST_K = 0.25  # the least its dynamics (bed modulation depth, upper event-level spreads) are scaled to for that
+CREST_SEEDS = 5  # renders the crest of a prototype is the median of
+CREST_STEPS = 5  # bisection steps on the scale
+SPREAD_MIN = 1.0  # dB: an upper event-level spread is not scaled under this
+LEVEL_TOL = 1.0  # dB: how far under its target a family's default level may end (`reach`)
+REACH_TOL = 0.5  # dB: how close under the target `reach` brings a prototype its peak holds down
 
 
 def norm(x: np.ndarray) -> np.ndarray:
@@ -613,6 +637,7 @@ def vessel_stats(x: np.ndarray, P: np.ndarray, dur: float) -> dict | None:
 
 def analyse(x: np.ndarray, kind: str, axis: str = "norm", vessel: bool = False, seed: int = 0) -> dict | None:
     """Everything the engine needs from one recording's unit `x` (any RMS)."""
+    raw_db = float(20.0 * np.log10(max(active_rms(x), 1e-12))) if len(x) and np.isfinite(x).all() else float("nan")
     x = norm(x)
     if len(x) < SR // 4 or not np.isfinite(x).all():
         return None
@@ -624,7 +649,8 @@ def analyse(x: np.ndarray, kind: str, axis: str = "norm", vessel: bool = False, 
     ev = _details(x, det)
     out = {"kind": kind, "dur": dur, "spec": spec.tolist(), "floor": flo.tolist(), "mod": mod_stats(G),
            "floor_db": floor_db(G), "wobble": wobble_db(x), "thr": np.asarray(det["thr"]).tolist(),
-           "ev": microevents.summary(det), "n_ev": len(det["t"]), "tilt": tilt(spec)}
+           "ev": microevents.summary(det), "n_ev": len(det["t"]), "tilt": tilt(spec),
+           "crest": crest_db(x), "raw_db": raw_db}
     ton = sum(1 for e in ev if e[5])
     out["ton"] = ton / max(len(ev), 1)
     s_non = _evspec(ev, False)  # what the calibration matches the ticks / splats to
@@ -713,20 +739,37 @@ def proto_of(a: dict, kind: str) -> dict:
     return q
 
 
-def spreads(an: list[dict], asg: np.ndarray, med: list[int]) -> dict:
-    """The spread of the clips around their medoid: what `vary` draws."""
+VAR_KEYS = ("tilt", "rate", "r", "dur")
+VAR_CAP = (TILT_MAX, 2.0, 1.0, 1.5)  # the most of each spread (tilt dB / oct; rate, dur octaves; r log radius)
+
+
+def spreads(an: list[dict], asg: np.ndarray, med: list[int]) -> list[dict]:
+    """Per prototype, the spread of the clips of its own cluster around its medoid (what
+    `vary` draws): the robust sd of each key, shrunk towards `VAR_SMALL` by the cluster's
+    size (n / (n + `VAR_K`) of its own spread); a cluster of fewer than `CLUSTER_MIN`
+    clips gets `VAR_SMALL`. Each at most `VAR_CAP` (the tilt at most `TILT_MAX`): a
+    family's clips spread far more than one cluster's, and a family-wide spread drawn on
+    every prototype gave renders 16 dB apart."""
 
     def key(a):
         b = a.get("bub") or (a.get("drop") or {}).get("bub") or {}
         rate = (a.get("bub") or {}).get("rate") or (a.get("drop") or {}).get("n", 1) / max(a["dur"], 1e-6)
         return np.array([a["tilt"], np.log2(max(rate, 0.05)), float(b.get("r", [np.log(2e-3)])[0]), np.log2(max(a["dur"], 0.1))])
 
-    if len(an) < 4:
-        return {"tilt": 0.0, "rate": 0.0, "r": 0.0, "dur": 0.0}
-    R = np.array([key(a) - key(an[med[j]]) for a, j in zip(an, asg)])
-    sd = [_rsd(R[:, i]) for i in range(4)]
-    return {"tilt": float(np.clip(sd[0], 0, 3)), "rate": float(np.clip(sd[1], 0, 2)), "r": float(np.clip(sd[2], 0, 1)),
-            "dur": float(np.clip(sd[3], 0, 1.5))}
+    K = np.array([key(a) for a in an])
+    asg = np.asarray(asg)
+    out = []
+    for j, i in enumerate(med):
+        m = np.nonzero(asg == j)[0]
+        n = len(m)
+        if n < CLUSTER_MIN:
+            v = [VAR_SMALL[k] for k in VAR_KEYS]
+        else:
+            R = K[m] - K[i]
+            w = n / (n + VAR_K)
+            v = [w * _rsd(R[:, c]) + (1.0 - w) * VAR_SMALL[k] for c, k in enumerate(VAR_KEYS)]
+        out.append({k: float(np.clip(x, 0.0, cap)) for k, x, cap in zip(VAR_KEYS, v, VAR_CAP)})
+    return out
 
 
 def heat_law(an: list[dict]) -> dict:
@@ -758,7 +801,7 @@ def assemble(name: str, kind: str, an: list[dict], cfg: dict, max_protos: int = 
     med, asg = medoids(an, k)
     p = {"family": name, "kind": kind, "controls": list(cfg.get("controls", ())), "width": float(cfg.get("width", 0.6)),
          "coh": float(cfg.get("coh", 0.5)), "gain": 1.0,
-         "protos": [proto_of(an[i], kind) for i in med], "var": spreads(an, asg, med),
+         "protos": [proto_of(an[i], kind) for i in med], "var": {},
          "weights": [float(np.mean(asg == j)) for j in range(len(med))], "n_clips": len(an)}
     if kind == "shaped" and cfg.get("vessel"):
         vs = [a["vessel"] for a in an if a.get("vessel")]
@@ -766,14 +809,52 @@ def assemble(name: str, kind: str, an: list[dict], cfg: dict, max_protos: int = 
     if "heat" in p["controls"]:
         p["heat"] = heat_law(an)
     p["_med"] = med
+    p["_asg"] = np.asarray(asg).tolist()
+    p["_pvar"] = spreads(an, asg, med)  # each prototype's own, attached once it is calibrated
+    if cfg.get("level") is not None:
+        p["_target"] = float(cfg["level"])
     return p
+
+
+def cluster_target(an: list[dict], med: int, members: list[int]) -> dict:
+    """The calibration target of the prototype of medoid `med`: its own analysis,
+    with the statistics (floor against the mean, slow / fast modulation per group,
+    the event summary) replaced by their medians over the cluster `members`."""
+    a = dict(an[med])
+    ms = [an[i] for i in members if an[i] is not None]
+    if len(ms) < CLUSTER_MIN:
+        return a
+    a["floor_db"] = float(np.median([m["floor_db"] for m in ms]))
+    mo = dict(a["mod"])
+    live = np.asarray(mo["live"], dtype=bool)
+    for key in ("s", "f"):
+        v = np.median(np.array([m["mod"][key] for m in ms], dtype=float), axis=0)
+        mo[key] = np.where(live, v, 0.0).tolist()
+    a["mod"] = mo
+    ev = dict(a["ev"])
+    for key in ("rate", "lam", "cv", "fano", "t60"):
+        v = [float(m["ev"][key]) for m in ms if np.isfinite(float(m["ev"].get(key, np.nan)))]
+        if v:
+            ev[key] = float(np.median(v))
+    aq = np.array([m["ev"]["aq"] for m in ms], dtype=float)
+    ok = np.isfinite(aq).all(axis=1)
+    if ok.sum() >= CLUSTER_MIN:
+        ev["aq"] = np.median(aq[ok], axis=0).tolist()
+    ev["n"] = int(np.median([m["ev"]["n"] for m in ms]))
+    a["ev"] = ev
+    for key in ("crest", "raw_db"):  # how far the clips peak over their level; their level as recorded (logged)
+        v = [float(m[key]) for m in ms if np.isfinite(float(m.get(key, np.nan)))]
+        if len(v) >= CLUSTER_MIN:
+            a[key] = float(np.median(v))
+    return a
 
 
 # -- render and measure, as the proof does -------------------------------------------------------
 
 
 def render_like(p: dict, n: int, seed: int, proto: int | None = None, **kw) -> np.ndarray:
-    """A render of preset `p`, mono, `n` samples, at RMS 0.1."""
+    """A render of preset `p`, mono, `n` samples, at RMS 0.1 (no peak guard: the render as made)."""
+    kw.setdefault("guard", False)
     y = L.render(p, n, SR, np.random.default_rng(seed), crng=np.random.default_rng(seed + 7919), channels=1, proto=proto, **kw)
     return norm(y)
 
@@ -848,9 +929,12 @@ def _step(q: dict, a: dict, m: dict, kind: str, damp: float = 0.7) -> dict:
         new[~np.asarray(a["mod"]["live"])] = 0.0
         mo[key] = new.tolist()
     q["bed"]["mod"] = mo
-    # event level, then rate: while the render's events are much louder or quieter than the
-    # recording's, the detector misses or adds events for that reason alone, and a rate
-    # corrected on that count runs away (thousands of inaudible bubbles, a drip at 50 / s)
+    # event level, then rate: while the render's events are much quieter than the recording's
+    # and too few (or much louder and too many), the detector misses (or adds) events for that
+    # reason alone, and a rate corrected on that count runs away (thousands of inaudible
+    # bubbles, a drip at 50 / s). Too few and too loud (or too many and too quiet) is one
+    # error, not two: every render is measured at one RMS, so a render with too few events
+    # gives each a larger share of it, and the rate is what corrects both
     ra, rg = a["ev"]["lam"], m["ev"]["lam"]
     fr = float(np.clip((max(ra, 0.05) / max(rg, 0.05)) ** damp, 0.33, 3.0)) if ra > 0.2 else 1.0
     da, off = 0.0, 0.0
@@ -859,7 +943,7 @@ def _step(q: dict, a: dict, m: dict, kind: str, damp: float = 0.7) -> dict:
         da = float(np.clip(off, -10.0, 10.0)) * damp
     elif m["ev"]["n"] < 8 <= a["ev"]["n"]:
         da, off = 4.0, 99.0  # the render has (almost) no detectable events: louder
-    if abs(off) > LEVEL_FIRST:
+    if abs(off) > LEVEL_FIRST and (fr - 1.0) * off > 0.0:
         fr = 1.0
     if q.get("bub"):
         b = dict(q["bub"])
@@ -932,24 +1016,114 @@ def calibrate_proto(q: dict, a: dict, kind: str, iters: int = 6, seed: int = 0, 
     return best, hist
 
 
+def dynamics(q: dict, k: float) -> dict:
+    """Prototype `q` with its dynamics scaled by `k` (at most 1): the depth of the bed's slow
+    and fast modulation, and the upper level spread of its events (the bubbles', the splats',
+    the drops' and their bubbles'; not under `SPREAD_MIN`, never raised). The lower spreads
+    (the quiet events) are left as fitted."""
+    if k >= 1.0:
+        return q
+
+    def up(d: dict, key: str, dflt: float) -> dict:
+        u = float(d.get(key, dflt))
+        return {**d, key: float(min(u, max(SPREAD_MIN, k * u)))}
+
+    q = dict(q)
+    bd = dict(q["bed"])
+    mo = dict(bd.get("mod") or {})
+    for key in ("s", "f"):
+        if key in mo:
+            mo[key] = (np.asarray(mo[key], dtype=float) * k).tolist()
+    bd["mod"] = mo
+    q["bed"] = bd
+    if q.get("bub"):
+        b = up(q["bub"], "asu", float(q["bub"].get("asd", 3.0)))
+        if b.get("splat"):
+            b["splat"] = up(b["splat"], "asu", float(b["splat"].get("asd", 3.0)))
+        q["bub"] = b
+    if q.get("drop"):
+        d = up(q["drop"], "lsu", float(q["drop"]["lev"][1]))
+        if d.get("bub"):
+            d["bub"] = up(d["bub"], "asu", float(d["bub"].get("asd", 3.0)))
+        q["drop"] = d
+    return q
+
+
+def match_crest(p: dict, q: dict, a: dict, kind: str, seed: int = 0) -> tuple[dict, dict | None]:
+    """Prototype `q` (its spreads attached), its dynamics (`dynamics`) scaled down until its
+    default render peaks no further over its level (`crest_db`, the median of `CREST_SEEDS`
+    renders as long as the recording, at most 12 s) than its cluster's real clips do
+    (`a["crest"]`, their median), within `CREST_TOL`: the largest such scale, by bisection
+    over [`CREST_K`, 1] on the same seeds. The analysed level spreads and modulation are read
+    by a detector and an envelope that do not see how far the loudest moment of a recording
+    stands out; the crest does, and it is what sets how loud a prototype can play before it
+    peaks. If even `CREST_K` stays over the tolerance, that scale is kept only if it gains more
+    than the tolerance. Returns `q` as scaled and what was measured (None: no real crest)."""
+    real = float(a.get("crest", np.nan))
+    if not np.isfinite(real):
+        return q, None
+    n = int(min(float(a["dur"]) * SR, 12 * SR))
+    fam = {**p, "kind": kind, "var": {}}
+
+    def cr(k: float) -> float:
+        p1 = {**fam, "protos": [dynamics(q, k)]}
+        return round(float(np.median([crest_db(render_like(p1, n, seed + 17 * s, proto=0)) for s in range(CREST_SEEDS)])), 2)
+
+    tgt = real + CREST_TOL
+    c1 = cr(1.0)
+    info = {"real": round(real, 2), "crest": c1, "k": 1.0, "was": c1}
+    if c1 <= tgt:
+        return q, info
+    c0 = cr(CREST_K)
+    if c0 > tgt:
+        if c0 < c1 - CREST_TOL:
+            return dynamics(q, CREST_K), {**info, "crest": c0, "k": CREST_K}
+        return q, info
+    lo, hi, clo = CREST_K, 1.0, c0
+    for _ in range(CREST_STEPS):
+        mid = 0.5 * (lo + hi)
+        c = cr(mid)
+        if c <= tgt:
+            lo, clo = mid, c
+        else:
+            hi = mid
+    return dynamics(q, lo), {**info, "crest": clo, "k": round(lo, 4)}
+
+
 def calibrate(p: dict, an: list[dict], log=None) -> dict:
-    """Calibrate every prototype of `p` against the recording it is the medoid of; set the gain."""
+    """Calibrate every prototype of `p` against the recording it is the medoid of (its
+    statistics: the medians of its cluster, `cluster_target`; no spread drawn); give each its
+    own spread (`spreads`); scale its dynamics to its cluster's crest (`match_crest`); set the
+    gain. Logs, per prototype, its cluster's median level as recorded against the family's."""
     kind = p["kind"]
-    protos, cal = [], []
+    protos, cal, crests = [], [], []
+    asg = p.get("_asg")
+    pv = p.get("_pvar")
+    raw = [float(x["raw_db"]) for x in an if x is not None and np.isfinite(float(x.get("raw_db", np.nan)))]
+    raw_med = float(np.median(raw)) if raw else float("nan")
     for j, i in enumerate(p["_med"]):
-        a = dict(an[i])
+        members = [k for k, c in enumerate(asg) if c == j] if asg is not None else []
+        a = cluster_target(an, i, members)
         q, hist = calibrate_proto(p["protos"][j], a, kind, seed=1000 + j, family=p)
+        if pv is not None:
+            q = {**q, "var": pv[j]}
+        q, ci = match_crest(p, q, a, kind, seed=2000 + j)
         protos.append(q)
         cal.append(hist)
+        crests.append(ci)
         if log:
-            log(f"  {p['family']} proto {j}: loss {hist[0]} -> {min(hist)} ({len(hist)} renders)")
-    p = {**p, "protos": protos, "cal": [min(h) for h in cal], "cal_log": cal}
-    return set_gain(p)
+            rd = float(a.get("raw_db", np.nan)) - raw_med
+            log(f"  {p['family']} proto {j}: loss {hist[0]} -> {min(hist)} ({len(hist)} renders); crest {ci}; "
+                f"cluster level as recorded {rd:+.1f} dB vs the family's ({len(members)} clips)")
+    p = {**p, "protos": protos, "cal": [min(h) for h in cal], "cal_log": cal, "_crest": crests}
+    return reach(set_gain(p), log=log)
 
 
 def extremes(p: dict) -> list[dict]:
+    """The corners of the controls the eval checks a preset over (how far the peak guard
+    engages there; `liquids.LOUD` keeps the loudest about 6 dB over the default)."""
     c = set(p["controls"])
-    g = [{"size": 4.0}, {"size": 0.25}, {"width": 1.0}]
+    g = [{"size": 4.0}, {"size": 0.25}, {"width": 1.0}, {"size": 4.0, "width": 1.0}, {"vary": 0.0}]
     if "rate" in c:
         g += [{"rate": 8.0}, {"rate": 8.0, "size": 4.0}, {"rate": 0.0}]
     if "flow" in c:
@@ -975,52 +1149,152 @@ def active_rms(y: np.ndarray, top_db: float = 30.0) -> float:
     return float(np.sqrt(np.mean(e[act])))
 
 
+def crest_db(y: np.ndarray) -> float:
+    """How far a sound peaks over its level (dB): its largest |sample| over its `active_rms`."""
+    y = np.asarray(y, dtype=float)
+    return float(20.0 * np.log10(max(float(np.abs(y).max()), 1e-12) / max(active_rms(y), 1e-12)))
+
+
+class _Fixed:
+    """A stand-in for the engine's draw of the spreads that always draws `z` (sd)."""
+
+    def __init__(self, z):
+        self.z = np.asarray(z, dtype=float)
+
+    def standard_normal(self, k: int) -> np.ndarray:
+        return self.z[:k].copy()
+
+
+SPREAD_CORNERS = [2.0 * np.array(v, dtype=float) - 1.0 for v in np.ndindex(2, 2, 2, 2)]  # every spread at +-1 sd
+
+
+def at_spread(p: dict, j: int, z) -> dict:
+    """Preset `p` with only prototype `j`, its spreads drawn at `z` (sd; the engine clips them at
+    +-2): `SPREAD_CORNERS` are the +-1 sd corners of what the `vary` draw gives."""
+    q = L._pick(p, _Fixed(z), j, 1.0)
+    return {**p, "protos": [q], "var": {}, "weights": [1.0]}
+
+
+def proto_peak(p: dict, j: int, n: int, lens: tuple, spread: bool = True) -> float:
+    """The largest raw peak (no guard) of prototype `j` of `p`: `PEAK_DRAWS` draws of its
+    spreads at each length of `lens`, and (`spread`) every corner of its spreads at +-1 sd
+    (`SPREAD_CORNERS`) at `n` and the shortest length."""
+    m = 0.0
+    for s in range(PEAK_DRAWS):
+        for nn in lens:
+            y = L.render(p, nn, SR, np.random.default_rng(100 + s), crng=np.random.default_rng(200 + s), proto=j, guard=False)
+            m = max(m, float(np.abs(y).max()))
+    q = p["protos"][j]
+    if spread and (q.get("var", p.get("var")) or {}):
+        for k, z in enumerate(SPREAD_CORNERS):
+            pz = at_spread(p, j, z)
+            for nn in (n, min(lens)):
+                y = L.render(pz, nn, SR, np.random.default_rng(300 + k), crng=np.random.default_rng(400 + k), proto=0,
+                             guard=False)
+                m = max(m, float(np.abs(y).max()))
+    return m
+
+
 def set_gain(p: dict, seeds=(0, 1, 2)) -> dict:
-    """The prototypes' trims and the output gain. Every prototype is brought to
-    one loudness (the active RMS of `active_rms`): the median over the
-    prototypes of the loudness each reaches with its default render peaking
-    at `HEADROOM`; one that peaks before it stays under (no limiter). Then
-    the gain keeps the loudest corner of the controls at most `PEAK_BOUND`.
-    Peaks are taken over 6, 2 and 1 s renders (a 1 s one may reach
-    `PEAK_BOUND`, the others `HEADROOM`) and `PEAK_DRAWS` draws of the
-    prototype's spreads (a shaped family fits its whole event into the length
-    asked, so a short one is denser; and a drawn spread can be the loud one)."""
+    """The prototypes' trims (`g`, dB) and the output gain (1). A level is the active RMS
+    (`active_rms`, dBFS) of the default render, its spreads drawn, over `seeds` at 6 s.
+    Every prototype is brought to the family's target (`_target`: the level the family
+    had before the control loudness law; without one, the median over the prototypes of
+    the level each reaches with its default render peaking at `HEADROOM`), unless its raw
+    peak (no guard) would then pass `PEAK_BOUND`; such a one stays under the target, as
+    far as its peak says (no limiter). The peaks are taken over `PEAK_DRAWS` draws of its
+    spreads at 12, 6, 2 and 1 s (a shaped family fits its whole event into the length
+    asked, so a short one is denser; a longer render draws more events, so reaches
+    further into their level spread) and at every corner of its spreads at +-1 sd
+    (`SPREAD_CORNERS`). The corners of the controls are not bounded here: their loudness
+    law (`liquids.LOUD`) keeps the loudest about 6 dB over the default, and the engine's
+    peak guard scales a render that would pass its CEILING down as a whole. Writes the
+    trims, `levels` and `peaks` per prototype, `level` (the power mean of the levels by
+    the weights) and `target`."""
     protos = [{**q, "g": 0.0} for q in p["protos"]]
     p = {**p, "gain": 1.0, "protos": protos}
-    n, short = int(6 * SR), (int(2 * SR), int(1 * SR))
     rms, pk = [], []
     for j in range(len(protos)):
-        e, m, m1 = [], 0.0, 0.0
-        for s in seeds:
-            y = L.render(p, n, SR, np.random.default_rng(s), crng=np.random.default_rng(s + 1), proto=j)
-            e.append(active_rms(y) ** 2)
-            m = max(m, float(np.abs(y).max()))
-        for s in range(PEAK_DRAWS):
-            for nn in short:
-                y = L.render(p, nn, SR, np.random.default_rng(100 + s), crng=np.random.default_rng(200 + s), proto=j)
-                if nn == short[-1]:
-                    m1 = max(m1, float(np.abs(y).max()))
-                else:
-                    m = max(m, float(np.abs(y).max()))
-        rms.append(max(float(np.sqrt(np.mean(e))), 1e-12))
-        # 6 s and 2 s within HEADROOM; a 1 s render (a whole splash in a second) within PEAK_BOUND
-        pk.append(max(m, m1 * HEADROOM / PEAK_BOUND, 1e-12))
-    ceil = [HEADROOM * r / m for r, m in zip(rms, pk)]
-    target = float(np.median(ceil))
-    g = [min(target, c) / r for c, r in zip(ceil, rms)]
+        r, m = _measure(p, j, seeds)
+        rms.append(r)
+        pk.append(m)
+    t = p.get("_target")
+    T = 10.0 ** (float(t) / 20.0) if t is not None else float(np.median([HEADROOM * r / m for r, m in zip(rms, pk)]))
+    g = [min(T / r, PEAK_BOUND / m) for r, m in zip(rms, pk)]
     p["protos"] = [{**q, "g": round(float(20.0 * np.log10(gj)), 3)} for q, gj in zip(protos, g)]
-    pk0 = max(m * gj for m, gj in zip(pk, g))
-    pk1 = 0.0
-    for c in extremes(p):
-        for s in seeds[:2]:
-            for nn in (n, *short):
-                y = L.render(p, nn, SR, np.random.default_rng(50 + s), **c)
-                pk1 = max(pk1, float(np.abs(y).max()))
-    gain = min(1.0, PEAK_BOUND / max(pk1, 1e-9))
-    p["gain"] = float(gain)
-    p["peaks"] = [round(pk0 * gain, 3), round(pk1 * gain, 3)]
-    p["levels"] = [round(float(20.0 * np.log10(r * gj * gain)), 1) for r, gj in zip(rms, g)]
+    lev = [float(20.0 * np.log10(r * gj)) for r, gj in zip(rms, g)]
+    w = np.asarray(p.get("weights") or [1.0] * len(lev), dtype=float)[: len(lev)]
+    w = w / w.sum() if len(w) == len(lev) and w.sum() > 0 else np.full(len(lev), 1.0 / len(lev))
+    p["levels"] = [round(v, 1) for v in lev]
+    p["peaks"] = [round(m * gj, 3) for m, gj in zip(pk, g)]
+    p["level"] = round(float(10.0 * np.log10(np.sum(w * 10.0 ** (np.asarray(lev) / 10.0)))), 1)
+    p["target"] = round(float(20.0 * np.log10(T)), 1)
+    p["_under"] = [j for j, v in enumerate(lev) if v < p["target"] - LEVEL_SPAN]  # bound by their peaks
     return p
+
+
+def _measure(p: dict, j: int, seeds=(0, 1, 2)) -> tuple[float, float]:
+    """Prototype `j` of `p` (its trim 0, the output gain 1): its level (the active RMS of its
+    default render, its spreads drawn, over `seeds` at 6 s) and its largest raw peak (those
+    renders and `proto_peak` at 12, 6, 2 and 1 s)."""
+    n = int(6 * SR)
+    lens = (int(12 * SR), n, int(2 * SR), int(1 * SR))
+    e, m = [], 0.0
+    for s in seeds:
+        y = L.render(p, n, SR, np.random.default_rng(s), crng=np.random.default_rng(s + 1), proto=j, guard=False)
+        e.append(active_rms(y) ** 2)
+        m = max(m, float(np.abs(y).max()))
+    return max(float(np.sqrt(np.mean(e))), 1e-12), max(m, proto_peak(p, j, n, lens), 1e-12)
+
+
+def reach(p: dict, log=None) -> dict:
+    """`p` as `set_gain` left it. If its level ends more than `LEVEL_TOL` under its target,
+    each prototype its peak holds more than that under the target has its dynamics
+    (`dynamics`) scaled further down: the largest scale, by bisection over [`CREST_K`, the
+    scale `match_crest` left it], at which its peak lets it within `REACH_TOL` of the
+    target. If even `CREST_K` does not, that scale is kept only if it gains more than
+    `REACH_TOL`. The level is bought with depth of modulation and upper level spread, not
+    with a guard or a limiter; the gains are then set again (`set_gain`). Writes `_reach`:
+    per prototype None, or its level before, the scale it had (`from`), the scale it is
+    given (`k`) and the level that reaches (`reach`)."""
+    T = float(p["target"])
+    info: list = [None] * len(p["protos"])
+    if float(p["level"]) >= T - LEVEL_TOL:
+        return {**p, "_reach": info}
+    ks = [float((c or {}).get("k", 1.0)) for c in (p.get("_crest") or info)]
+    protos = [{**q, "g": 0.0} for q in p["protos"]]
+    base = {**p, "gain": 1.0}
+    for j, q in enumerate(list(protos)):
+        if float(p["levels"][j]) >= T - LEVEL_TOL or ks[j] <= CREST_K:
+            continue
+
+        def lev(k: float, j=j, q=q) -> float:
+            pj = {**base, "protos": protos[:j] + [dynamics(q, k / ks[j])] + protos[j + 1:]}
+            r, m = _measure(pj, j)
+            return float(min(T, 20.0 * np.log10(r * PEAK_BOUND / m)))
+
+        aim = T - REACH_TOL
+        k, lk = CREST_K, lev(CREST_K)
+        if lk >= aim:
+            lo, hi = CREST_K, ks[j]
+            for _ in range(CREST_STEPS):
+                mid = 0.5 * (lo + hi)
+                lm = lev(mid)
+                if lm >= aim:
+                    lo, lk = mid, lm
+                else:
+                    hi = mid
+            k = lo
+        elif lk <= float(p["levels"][j]) + REACH_TOL:
+            continue
+        protos[j] = dynamics(q, k / ks[j])
+        info[j] = {"was": p["levels"][j], "from": ks[j], "k": round(k, 4), "reach": round(lk, 1)}
+    if not any(info):
+        return {**p, "_reach": info}
+    out = set_gain({**p, "protos": protos})
+    if log:
+        log(f"  {p['family']} reach: level {p['level']} -> {out['level']} (target {out['target']}); {info}")
+    return {**out, "_reach": info}
 
 
 def finish(p: dict) -> dict:

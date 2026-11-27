@@ -57,12 +57,11 @@ and the envelopes (`orb.fit.liquids.calibrate`).
 Controls (keyword only; unknown ones raise TypeError, and so does one that
 means nothing for the family):
 
-size      bubble and drop radius x size (pitch / size), every layer louder
-          by 10 log10(size) dB (hand: the energy of a bigger body); a
-          splash: a bigger object (lower, longer, louder).
+size      bubble and drop radius x size (pitch / size), longer rings and
+          tails; a splash: a bigger object (lower, longer).
 rate      event rate x rate (drops, bubbles: 0-8).
 flow      flowing families (stream, trickle, tap, bath, shower, drain, pour,
-          fill, flush): bubble rate x flow, bed power x flow (0.1-4).
+          fill, flush): bubble rate x flow, bed power (0.1-4).
 heat      boiling: 0 simmer .. 1 rolling boil, along the fitted relation
           between the rate and the size of the bubbles across recordings
           (default: the median recording, 0.5).
@@ -73,18 +72,35 @@ width     stereo spread of the events (hand-set default 0.6; corpus is mono).
 vary      0..1 scale of the prototype-to-prototype variation (1 = as fitted).
 proto     pick one prototype (default: drawn with `crng`).
 loop      continuous families: the output is exactly periodic in n samples.
-level     linear output gain.
+level     linear output gain (before the guard).
+guard     False: no peak guard (the fit and the eval measure the raw render).
+
+The controls mostly change the character; the loudness follows gently
+(`gentle_db`, hand-set `LOUD`): under 1 a control's energy goes as the
+control (half the flow, half the power), over 1 as control ** LOUD (four
+times the flow: +2.4 dB, not +6). Over 1 the events get quieter one by one
+as they get denser (rate, flow) or longer (size: a ring of a bigger bubble
+decays slower, by van den Doel's damping; a tick's or a splat's tail is
+size ** 0.5 longer), so that the layer's energy follows the same law. The
+default (every control 1) is the fitted sound; more water is always louder.
+
+Peak guard (`guard`, default on): a render whose peak is over `CEILING`
+is scaled down as a whole by one constant (no time-varying gain, no
+limiter; deterministic; never louder). The fit's gain keeps the default and
+its +-1 sd spreads under the ceiling (`orb.fit.liquids.set_gain`), so the
+guard only acts at the far corners of the controls.
 
 Levels of the events are drawn from a two-piece normal (the fitted spread
 under and over the median, `asd` and `asu`: the detected levels of a
 recording are skewed), clipped at 2.5 sd. Every prototype carries its own
 output trim `g` (dB, set by the fit: the prototypes of a family play at one
-loudness) and is drawn with the fitted share of the clips it stands for
-(`weights`).
+loudness), its own spreads `var` (of the clips of its cluster) and is drawn
+with the fitted share of the clips it stands for (`weights`).
 
-Hand-set constants: the control mappings above, the stereo width and
-coherence, the kernel bank resolution, the vessel's assumed end correction
-(0.15 of its height) and start fill (5 %); everything else is fitted.
+Hand-set constants: the control mappings above (`LOUD`), the guard's
+`CEILING`, the stereo width and coherence, the kernel bank resolution, the
+vessel's assumed end correction (0.15 of its height) and start fill (5 %);
+everything else is fitted.
 Numpy only: this module runs in Pyodide.
 """
 
@@ -103,12 +119,14 @@ NG = len(GROUP_EDGES) + 1
 NB = 24  # log bands of the tick / splat spectra (50 Hz - 20 kHz)
 FC24 = np.sqrt(np.geomspace(50.0, 20000.0, NB + 1)[:-1] * np.geomspace(50.0, 20000.0, NB + 1)[1:])
 ENV_RATE = 200.0  # Hz, the grid of the modulation and shape envelopes
-ZCLIP = 2.5  # sd: the level draws of the events are clipped here
+ZCLIP = 2.5  # sd: the level draws of the events, and the surges of the bed's modulation, are clipped here
 R_MIN, R_MAX = 0.12e-3, 25e-3  # m: bubbles outside this range are not drawn
 KER_STEP = 1.0 / 24.0  # octaves of radius between the kernels of the bank
 MAX_EVENTS = 300_000  # cost guard per render
 VESSEL_END = 0.15  # hand: end correction of the vessel mouth, x its height
 VESSEL_START = 0.05  # hand: fill level at which a fitted pour began
+LOUD = 0.4  # hand: over 1, a control's energy goes as control ** LOUD (size 4, flow 4: +2.4 dB; rate 8: +3.6 dB)
+CEILING = 0.95  # hand: the peak guard scales a render down to this peak (about -0.4 dBFS)
 KINDS = ("bed", "shaped", "drops")
 RANGES = {"size": (0.25, 4.0), "rate": (0.0, 8.0), "flow": (0.1, 4.0), "heat": (0.0, 1.0), "fill": (0.0, 0.97),
           "fill_to": (0.0, 0.97), "vessel": (0.25, 4.0), "width": (0.0, 1.0), "vary": (0.0, 1.0),
@@ -149,6 +167,47 @@ def damping(r, kd: float = 1.0):
     """Decay rate (1/s, amplitude e^-d t) of a bubble of radius `r` (m): van den Doel (2005)."""
     r = np.asarray(r, dtype=float)
     return float(kd) * (0.13 / r + 0.0072 * r**-1.5)
+
+
+# -- the loudness law of the controls ------------------------------------------------------------
+
+
+def gentle_db(x: float) -> float:
+    """dB of the energy a control `x` (size, rate, flow) gives: 10 log10(x) up to 1, LOUD times it over 1."""
+    x = max(float(x), 1e-12)
+    return float(10.0 * np.log10(x) * (1.0 if x <= 1.0 else LOUD))
+
+
+def per_event_db(x: float) -> float:
+    """dB per event that keeps `x` times as many events at `gentle_db(x)`: 0 up to 1."""
+    x = float(x)
+    return 0.0 if x <= 1.0 else float(-(1.0 - LOUD) * 10.0 * np.log10(x))
+
+
+def _tail_energy(t60: float) -> float:
+    """Energy of a `noise_kernel` decaying in `t60` s (its first 3 ms at unit RMS)."""
+    k = 0.003
+    a = 3.0 * np.log(10.0) / float(np.clip(t60, 0.001, 2.0))
+    return float(k / -np.expm1(-2.0 * a * k))
+
+
+def tail_size_db(size: float, t60: float) -> float:
+    """dB per tick / splat of median decay `t60` s at `size`: up to 1, 10 log10(size); over it, the
+    energy at `gentle_db(size)` (its tail is size ** 0.5 longer)."""
+    size = float(size)
+    if size <= 1.0:
+        return float(10.0 * np.log10(size))
+    return float(LOUD * 10.0 * np.log10(size) - 10.0 * np.log10(_tail_energy(t60 * size**0.5) / _tail_energy(t60)))
+
+
+def ring_size_db(lr: float, size: float) -> float:
+    """dB per bubble of median log radius `lr` (m, before `size`) at `size`: up to 1, 10 log10(size);
+    over it, the energy at `gentle_db(size)` (a bigger bubble rings longer, by `damping`)."""
+    size = float(size)
+    if size <= 1.0:
+        return float(10.0 * np.log10(size))
+    r = float(np.exp(lr))
+    return float(LOUD * 10.0 * np.log10(size) + 10.0 * np.log10(float(damping(r * size) / damping(r))))
 
 
 def column_f(length: float, end: float) -> float:
@@ -293,6 +352,10 @@ def mod_envelopes(mod: dict, N: int, sr: int, rng: np.random.Generator, depth: f
         ownf = _gp(rng, M, fs, "band", 2.0, 20.0)
         out[g] = (s[g] * (np.sqrt(rho) * com + np.sqrt(1.0 - rho) * own)
                   + fa[g] * (np.sqrt(rf) * comf + np.sqrt(1.0 - rf) * ownf))
+        # the surges are clipped at ZCLIP sd, as the event levels are: with a deep slow
+        # modulation the loudest moment of a render is otherwise a matter of luck (a +3 sd
+        # excursion of 12 dB is +36 dB), so its peak; the dips (the gaps) are left as drawn
+        out[g] = np.minimum(out[g], ZCLIP * float(np.hypot(s[g], fa[g])))
     return out
 
 
@@ -427,13 +490,13 @@ def bubbles(b: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: n
     # the level law: a0 at the median radius, alpha * 6 dB per doubling of the radius
     alpha = float(b.get("alpha", 1.0))
     a0 = float(b["a0"]) if base is None else np.asarray(base, dtype=float)
-    lev = (a0 + alpha * 20.0 * np.log10(np.exp(lr - lr_med)) + 10.0 * np.log10(size)
+    lev = (a0 + alpha * 20.0 * np.log10(np.exp(lr - lr_med)) + ring_size_db(float(b["r"][0]), size)
            + two_piece(rng, m, b.get("asd", 3.0), b.get("asu")) + gain_db)
     sp = b.get("splat")
-    if sp and (~ton).any() and "a0" in sp:  # splats: their own level (louder for a bigger body)
+    if sp and (~ton).any() and "a0" in sp:  # splats: their own level
         ns = int((~ton).sum())
         lev[~ton] = (float(sp["a0"]) + two_piece(rng, ns, sp.get("asd", 3.0), sp.get("asu"))
-                     + 10.0 * np.log10(size) + gain_db)
+                     + tail_size_db(size, float(sp["t60"][0])) + gain_db)
     amp = 10.0 ** (lev / 20.0)
     pan = rng.uniform(-1.0, 1.0, m) * width
     idx = np.minimum((np.asarray(t) * sr).astype(np.int64), N - 1)
@@ -464,8 +527,8 @@ def bubbles(b: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: n
 
 
 def drops(d: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.random.Generator, *,
-          size: float = 1.0, rate: float = 1.0, width: float = 0.2, wrap: bool = False) -> int:
-    """Add the drop impacts of `d` into `out`: tick + (often) the entrained bubble."""
+          size: float = 1.0, rate: float = 1.0, width: float = 0.2, wrap: bool = False, gain_db: float = 0.0) -> int:
+    """Add the drop impacts of `d` into `out`: tick + (often) the entrained bubble, both `gain_db` louder."""
     N = out.shape[1]
     dur = N / sr
     pr = d["proc"]
@@ -482,7 +545,8 @@ def drops(d: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.
     kers = [noise_kernel(tk["spec"], float(tm) * 10.0 ** (float(tsd) * float(np.clip(crng.standard_normal(), -2, 2))) * size**0.5,
                          sr, crng, att=float(tk.get("att", 0.0002)), shift_oct=-0.5 * np.log2(size)) for _ in range(nv)]
     lev_m, lev_sd = d["lev"]
-    lev = float(lev_m) + two_piece(rng, m, lev_sd, d.get("lsu")) + 10.0 * np.log10(size)
+    tick_db = tail_size_db(size, float(tm))
+    lev = float(lev_m) + two_piece(rng, m, lev_sd, d.get("lsu")) + tick_db + gain_db
     pan_c = (crng.uniform(-1.0, 1.0) * width) if d.get("fixed_pan", True) else 0.0
     pan = np.clip(pan_c + rng.normal(0.0, 0.1 * width, m), -1.0, 1.0)
     idx = np.minimum((np.asarray(t) * sr).astype(np.int64), N - 1)
@@ -501,8 +565,8 @@ def drops(d: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.
             bb = {**b, "rate": 1.0, "ton": 1.0, "asd": asd, "asu": asu}
             sub = np.zeros_like(out)
             bubbles(bb, sub, sr, rng, crng, size=size, width=0.0, wrap=wrap, times=tb,
-                    # (`lev` already holds the size's level, which `bubbles` adds again)
-                    base=lev[hit] + float(d.get("gap", 0.0)) - 10.0 * np.log10(size))
+                    # (`lev` holds the tick's size law; `bubbles` adds the ring's)
+                    base=lev[hit] + float(d.get("gap", 0.0)) - tick_db)
             if out.shape[0] == 2:  # at the drop's position
                 pc = float(np.mean(pan[hit]))
                 sub[0] *= np.cos((pc + 1.0) * np.pi / 4.0) * np.sqrt(2.0)
@@ -583,7 +647,8 @@ def _check(name: str, v, fam: str) -> float:
 
 def _pick(p: dict, crng: np.random.Generator, proto, vary: float) -> dict:
     """One prototype of the family (drawn with the fitted weights), with the
-    fitted spreads drawn (x vary)."""
+    fitted spreads drawn (x vary): the prototype's own (`var` of the clips of its
+    cluster), else the family's."""
     protos = p["protos"]
     if proto is None:
         w = np.asarray(p.get("weights") or [1.0] * len(protos), dtype=float)[: len(protos)]
@@ -594,8 +659,8 @@ def _pick(p: dict, crng: np.random.Generator, proto, vary: float) -> dict:
     else:
         i = int(proto) % len(protos)
     q = protos[i]
-    var = p.get("var", {})
-    out = dict(q)
+    var = q.get("var", p.get("var", {}))
+    out = {k: v for k, v in q.items() if k != "var"}
     if vary > 0 and var:
         z = np.clip(crng.standard_normal(4), -2.0, 2.0) * vary
         if q.get("bed") is not None:
@@ -628,7 +693,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
            channels: int = 2, level: float = 1.0, loop: bool = False, size: float = 1.0, rate: float | None = None,
            flow: float | None = None, heat: float | None = None, fill: float | None = None, fill_to: float | None = None,
            vessel: float | None = None, width: float | None = None, vary: float = 1.0, proto: int | None = None,
-           layers: tuple[str, ...] = ("bed", "bubbles", "drops")) -> np.ndarray:
+           layers: tuple[str, ...] = ("bed", "bubbles", "drops"), guard: bool = True) -> np.ndarray:
     """A liquid sound, `n` samples at `sr`: (n, 2), or (n,) with channels=1."""
     p = PRESETS[name_or_params] if isinstance(name_or_params, str) else name_or_params
     fam = str(p.get("family", "?"))
@@ -657,30 +722,32 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     N = n
     dur = N / sr
     out = np.zeros((channels, N))
+    # the loudness law (`gentle_db`): the bed's power, and the events' level per event as they get denser
     bub_rate = rate * flow
-    bed_db = 10.0 * np.log10(flow)
+    bed_db = gentle_db(flow)
     bub_db = 0.0
     if heat is not None:
         h = _check("heat", heat, fam)
         hh = p.get("heat", {"rate": 0.0, "r": 0.0})
         # along the fitted cross-recording relation: log2 rate, log radius and bubble level
-        # (over the bed) per unit of heat
+        # (over the bed) per unit of heat; the level gently (LOUD) above the middle
         bub_rate *= 2.0 ** (float(hh["rate"]) * (h - 0.5))
         size *= float(np.exp(float(hh["r"]) * (h - 0.5)))
-        bub_db += float(hh.get("a0", 0.0)) * (h - 0.5)
+        bub_db += float(hh.get("a0", 0.0)) * (h - 0.5) * (LOUD if h > 0.5 else 1.0)
         size = float(np.clip(size, 0.2, 5.0))
+    bub_db += per_event_db(bub_rate)
 
     shape = None
     prof = None
     if kind == "shaped":
         # a splash (log axis) keeps its fitted time course, stretched by size^0.5 (a bigger
-        # body splashes for longer, louder); a gesture's shape spans the render
+        # body splashes for longer, louder: gentle_db); a gesture's shape spans the render
         env_fn, rate_fn = shape_fn(q["shape"], dur)
         stretch = size**0.5 if q["shape"].get("axis") == "log" else 1.0
         tt = np.arange(int(np.ceil(dur * ENV_RATE)) + 2) / ENV_RATE
         E = env_fn(tt / stretch)
         if q["shape"].get("axis") == "log":
-            E = E + 10.0 * np.log10(size)
+            E = E + gentle_db(size)
         shape = np.array([np.interp(np.arange(N) / sr, tt, E[g]) for g in range(NG)])
         # the bubble-rate profile is a density over the render: mean one
         tg = np.arange(0, N, max(1, N // 2000)) / sr
@@ -695,7 +762,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     if "bubbles" in layers and q.get("bub") is not None:
         bubbles(q["bub"], out, sr, rng, crng, size=size, rate=bub_rate, width=width, prof=prof, wrap=loop, gain_db=bub_db)
     if "drops" in layers and q.get("drop") is not None:
-        drops(q["drop"], out, sr, rng, crng, size=size, rate=rate, width=width, wrap=loop)
+        drops(q["drop"], out, sr, rng, crng, size=size, rate=rate, width=width, wrap=loop, gain_db=per_event_db(rate))
 
     if kind == "shaped" and q.get("vessel") is not None and float(q["vessel"].get("g", 0.0)) > 0:
         vs = q["vessel"]
@@ -718,4 +785,8 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         out[:, :e] *= core._ramp(e)
         e = min(N, max(2, int(0.01 * sr)))
         out[:, -e:] *= core._ramp(e)[::-1]
+    if guard:  # the peak guard: the whole render down by one constant, never up
+        pk = float(np.abs(out).max())
+        if pk > CEILING:
+            out *= CEILING / pk
     return out[0] if channels == 1 else out.T.copy()

@@ -65,35 +65,39 @@ def _wet(a) -> bool:
 
 # family -> its source, which of the source's analyses (`keep`), the controls, the role and
 # fitcore preset it is compared with, the refdist reference class, the stereo width (hand:
-# the corpus is mono), the CLAP prompt.
+# the corpus is mono), the CLAP prompt, the level target of the default render (dBFS,
+# active RMS: `fl.set_gain`; the level each family had before the control loudness law,
+# the fit of 2026-11-25, so a refit changes the character, not how loud a family is).
 FAMILIES: dict[str, dict] = {
     "drip_water": dict(src="drip", keep=_wet, controls=("rate",), role="water_drop", fitcore="water_drip", ref="drip",
-                       width=0.2, prompt="water dripping into water"),
+                       width=0.2, prompt="water dripping into water", level=-35.1),
     "drip_surface": dict(src="drip", keep=lambda a: not _wet(a), controls=("rate",), role="dripping_tap",
-                         fitcore="water_drip", ref="drip", width=0.2, prompt="water dripping onto a hard surface"),
+                         fitcore="water_drip", ref="drip", width=0.2, prompt="water dripping onto a hard surface",
+                         level=-32.2),
     "pour": dict(src="pour", controls=("flow", "fill", "fill_to", "vessel"), role="pouring_water",
-                 fitcore="pouring_water", ref="pour", width=0.3, prompt="water being poured into a glass"),
+                 fitcore="pouring_water", ref="pour", width=0.3, prompt="water being poured into a glass", level=-35.4),
     "fill": dict(src="fill", controls=("flow", "fill", "fill_to", "vessel"), role="pouring_water",
-                 fitcore="pouring_water", ref="fill", width=0.3, prompt="a container filling with water"),
+                 fitcore="pouring_water", ref="fill", width=0.3, prompt="a container filling with water", level=-28.7),
     "splash": dict(src="splash", controls=(), role="splash", fitcore="splash", ref="splash", width=0.6,
-                   prompt="a splash of water"),
+                   prompt="a splash of water", level=-41.0),
     "toilet_flush": dict(src="toilet_flush", controls=("flow",), role="toilet_flush", ref="toilet_flush", width=0.4,
-                         prompt="a toilet flushing"),
+                         prompt="a toilet flushing", level=-33.7),
     "bubbles": dict(src="bubbles", controls=("rate",), role="boiling_water", fitcore="bubbles", ref="bubbles", width=0.5,
-                    prompt="water bubbling and gurgling"),
+                    prompt="water bubbling and gurgling", level=-31.1),
     "boiling": dict(src="boiling", controls=("rate", "heat"), role="boiling_water", fitcore="bubbles", ref="boiling",
-                    width=0.5, prompt="water boiling in a pot"),
+                    width=0.5, prompt="water boiling in a pot", level=-30.8),
     "stream": dict(src="stream", controls=("flow",), role="texture:stream", fitcore="stream", ref="stream", width=0.9,
-                   prompt="a stream of water flowing"),
+                   prompt="a stream of water flowing", level=-27.4),
     "trickle": dict(src="trickle", controls=("flow",), role="texture:stream", ref="trickle", width=0.5,
-                    prompt="water trickling"),
+                    prompt="water trickling", level=-34.4),
     "tap_running": dict(src="tap_running", controls=("flow",), role="tap_running", ref="tap_running", width=0.4,
-                        prompt="water running from a tap into a sink"),
+                        prompt="water running from a tap into a sink", level=-33.0),
     "bathtub": dict(src="bathtub", controls=("flow",), role="bath_filling", ref="bathtub", width=0.5,
-                    prompt="a bathtub filling with water"),
-    "shower": dict(src="shower", controls=("flow",), role="shower", ref="shower", width=0.8, prompt="a shower running"),
+                    prompt="a bathtub filling with water", level=-34.8),
+    "shower": dict(src="shower", controls=("flow",), role="shower", ref="shower", width=0.8, prompt="a shower running",
+                   level=-35.4),
     "drain": dict(src="drain", controls=("flow",), role=None, ref="bubbles", width=0.4,
-                  prompt="water gurgling down a drain"),
+                  prompt="water gurgling down a drain", level=-34.1),
 }
 
 
@@ -150,7 +154,21 @@ def _analyse_job(job):
     if os.path.exists(path):
         try:
             with open(path, "rb") as fh:  # our own cache of numbers, written below
-                return pickle.load(fh)
+                res = pickle.load(fh)
+            if res is None or "crest" in res:
+                return res
+            # an entry from before the crest and the level as recorded were analysed: add them
+            u = load_unit(clip, src)
+            if u is None or len(u) == 0:
+                res["crest"], res["raw_db"] = float("nan"), float("nan")
+            else:
+                res["crest"] = fl.crest_db(fl.norm(u))
+                res["raw_db"] = float(20.0 * np.log10(max(fl.active_rms(u), 1e-12)))
+            free_banks()
+            with open(path + ".tmp", "wb") as fh:
+                pickle.dump(res, fh)
+            os.replace(path + ".tmp", path)
+            return res
         except (EOFError, pickle.UnpicklingError):  # cut short by a killed run: analyse again
             pass
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -259,7 +277,10 @@ def main() -> None:
         for name, p, dt in ex.map(_fit_job, jobs):
             an = dict(jobs)[name]
             path = write(name, p, an)
-            log(f"{name}: wrote {path} ({dt:.0f} s); cal {p['cal']} peaks {p.get('peaks')} levels {p.get('levels')}")
+            log(f"{name}: wrote {path} ({dt:.0f} s); cal {p['cal']} peaks {p.get('peaks')} levels {p.get('levels')} "
+                f"level {p.get('level')} target {p.get('target')} var {[q.get('var') for q in p['protos']]} "
+                f"crest {p.get('_crest')} reach {p.get('_reach')}"
+                + (f"; under the target by > {fl.LEVEL_SPAN} dB (peak-bound): protos {p['_under']}" if p.get("_under") else ""))
 
 
 if __name__ == "__main__":
