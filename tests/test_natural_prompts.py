@@ -144,3 +144,156 @@ def test_distance_lands_on_its_sound():
     it = ft.Intent([[ft.Item("church_bell", level="distant", said="far away")], [ft.Item("footsteps")]], "night",
                    "calm", None, {"classes": ["soft_loud"], "bed_mode": "said"})
     assert nat.check_space("a church bell far away, then footsteps, at night", it) is None
+
+
+# -- 1g: the writer pilot ---------------------------------------------------------
+
+
+def _it(*items, bed=NO_BED, mode="none", **words):
+    steps = [[ft.Item(*x) if isinstance(x, tuple) else ft.Item(x)] for x in items]
+    return ft.Intent(steps, bed, "neutral", None, {"classes": ["plain"], "bed_mode": mode, "style": "plain", **words})
+
+
+# each word below reads as a sound's name but is not one in its text
+_NOT_A_SOUND = {
+    "picture_at_start": ("Picture a toilet being flushed. Nothing behind it, dry.", _it("toilet_flush")),
+    "picture_a_midtext": ("For the edit: picture a toilet being flushed, dry.", _it("toilet_flush")),
+    "shot_for_a_film": ("Shot for a student film: a bathtub filling up for a while.", _it("bath_filling")),
+    "pickup_asset": ("Pickup asset for my game: a crisp button click.", _it("click")),
+    "picks_up_again": ("A leaky faucet drips slow and steady, and then the dripping picks up again.",
+                       _it("dripping_tap")),
+    "gust_sweeps_through": ("A single gust of wind sweeps through and fades.", _it("wind_gust")),
+    "onboarding_swipe":("Onboarding swipe sound: a skateboard rolling along pavement.", _it("skateboard_roll")),
+    "toggle_feedback": ("Toggle feedback idea: a ping pong ball rallying across a table.", _it("ping_pong")),
+    "fist_raps": ("A fist raps on the door 3 times. Dry, no background.", _it(("knock", 3))),
+    "landing_same_moment": ("One knock on a door with two twig snaps landing at the exact same moment.",
+                            _it("knock", ("branch_snap", 2))),
+    "each_landing": ("Three coins drop onto a table, each landing in turn.", _it(("coin_drop", 3))),
+    "one_landing_after_another": ("Several arrows thunk into a target, one landing after another.",
+                                  _it(("arrow_hit", 4), vague={"item": 0, "say": "several"})),
+    "cheers_sign_off": ("Hiya, could I get a cupboard door bumping shut? Cheers!", _it("cabinet_close")),
+    "cheers_mate": ("a cupboard door bumping shut pls. cheers mate", _it("cabinet_close")),
+    "vinyl_record_player_crackle": ("Bed springs creaking, with the record player crackle and pops behind.",
+                                    _it("bed_creak", bed="vinyl", mode="said")),
+    "vinyl_crackle_hiss_pops": ("Bed springs creaking. Under it all, the crackle, hiss and pops of a vinyl record.",
+                                _it("bed_creak", bed="vinyl", mode="said")),
+    "hearth_crackling": ("A sliding door glides open. Behind it, a fire burns in the hearth, crackling softly.",
+                         _it("sliding_door", bed="fire", mode="said")),
+}
+
+
+def test_words_that_are_not_sounds_pass():
+    bad = {k: r for k, (t, it) in _NOT_A_SOUND.items() if (r := nat.check_text(t, it))}
+    assert not bad, bad
+
+
+# and these are real: each must still be rejected, for the reason given
+_REAL = {
+    "wind_word_on_forest_bed": ("A big splash in the water, and trees swishing in the wind behind it.",
+                                _it("splash", bed="forest", mode="said"), "whoosh"),
+    "sea_going_swoosh": ("Can you do a plastic bag crinkle? With the sea going swoosh behind it!",
+                         _it("plastic_bag_rustle", bed="ocean", mode="said"), "whoosh"),
+    "clang_for_sword_clash": ("Can I have a pair of sword clashes! Clang clang!", _it(("sword_clash", 2)), "metal_clang"),
+    "sliding_door_whoosh": ("Can you make a sliding door going whoosh open? And a mouse click with it!",
+                            _it("sliding_door", "mouse_click"), "whoosh"),
+    "whoosh_of_wind_for_gust": ("Three big waves crashing, then a whoosh of wind.",
+                                _it(("wave_crash", 3), "wind_gust"), "whoosh"),
+    "body_thuds": ("A body thuds to the ground.", _it("body_fall"), "impact"),
+    "knock_of_a_mug": ("The soft knock of a mug being set down on a table.", _it("cup_set_down"), "knock"),
+    "just_two_of_three": ("Old wood creaking, then white noise sweeping up, then footsteps on a hard floor. "
+                          "Nothing else, just those two sounds.",
+                          _it("wood_creak", "noise_sweep", "footsteps"), "total of 2 sounds"),
+    "count_by_pasting_the_sound": ("car door shut, car door shut, car door shut, car door shut, car door shut",
+                                   _it(("car_door", 5)), "count 5 not said"),
+    "a_burst_of_without_six": ("Imagine a burst of bowling balls crashing into the pins.", _it("bowling_strike"),
+                               "'a burst of' means 6"),
+    "take_a_picture": ("Take a picture of a toilet being flushed.", _it("toilet_flush"), "camera_shutter"),
+    "feet_landing_not_in_intent": ("A knock on a door, then feet landing after a jump.", _it("knock"), "landing"),
+    "noise_sweeps_across": ("A knock on a door, then white noise sweeps across.", _it("knock"), "noise_sweep"),
+    "crowd_cheers":("A cupboard door bumping shut, and the crowd cheers!", _it("cabinet_close"), "scream"),
+    "fire_on_vinyl_bed": ("Bed springs creaking, logs crackling in a fire, vinyl hiss behind.",
+                          _it("bed_creak", bed="vinyl", mode="said"), "fire_crackle"),
+    "crackle_without_a_said_bed": ("Bed springs creaking, with crackle and pops.", _it("bed_creak"), "fire_crackle"),
+}
+
+
+def test_real_mistakes_are_still_rejected():
+    bad = {}
+    for k, (t, it, want) in _REAL.items():
+        r = nat.check_text(t, it)
+        if not r or want not in r:
+            bad[k] = r
+    assert not bad, bad
+
+
+def test_a_total_of_sounds_that_is_right_passes():
+    it = _it("wood_creak", "noise_sweep")
+    assert nat.check_text("Old wood creaking, then white noise sweeping up. Nothing else, just those two sounds.",
+                          it) is None
+
+
+def _row(*whens):
+    return {"sounds": [{"n": i + 1, "sound": "x", "when": w} for i, w in enumerate(whens)]}
+
+
+def test_when_conflicts():
+    start, end = nat.AT_GLOSS["start"], nat.AT_GLOSS["end"]
+    assert nat.when_conflict(_row("first", "after sound 1", end)) is None
+    assert nat.when_conflict(_row(start, "together with sound 1", "after sound 1")) is None
+    assert "comes after" in nat.when_conflict(_row("first", end, "after sound 2"))  # 0001-159
+    assert "very start" in nat.when_conflict(_row("first", "after sound 1", start))  # 0001-027
+    assert "very start" in nat.when_conflict(_row("first", start))  # 0003-302
+
+
+def test_sampler_has_no_contradictions():
+    intents, _ = _batch(800, seed=7)
+    for i, it in enumerate(intents):
+        row = nat.writer_row(f"0000-{i:03d}", it)
+        assert nat.when_conflict(row) is None, row
+        roles = {x.role for x in nat._items(it)}
+        w = it.words
+        if w["bed_mode"] == "said" and it.texture == "fire":
+            assert "fire_crackle" not in roles and w.get("space") not in ("street", "forest", "field"), row
+        if w.get("mood_said"):
+            assert it.mood in nat.moods_for(roles), row
+        if w.get("purpose") and w["style"] in nat.STYLE_PURPOSES:
+            assert nat.purpose_kinds(w["purpose"]) & nat.STYLE_PURPOSES[w["style"]], row
+    for st in nat.STYLE_PURPOSES:
+        assert len(nat.purposes_for(st)) >= 4, st
+
+
+def test_paste_counts():
+    row = {"sounds": [{"n": 1, "sound": "a crisp button click"}, {"n": 2, "sound": "an owl hooting"}],
+           "background": "steady rainfall"}
+    assert nat.pasted(row, "A crisp button click, then an owl, over steady rainfall.") == (2, 1, 1, 1)
+    assert nat.pasted({**row, "background": "none: say there is no background"}, "x") == (2, 0, 0, 0)
+
+
+def test_check_natural_writes_place_misses_and_drops(tmp_path, capsys):
+    import importlib
+    import json
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    cn = importlib.import_module("check_natural")
+    owl = _it("owl", space="stairwell")
+    good = _it("owl")
+    bad_when = _it("owl", "frog")
+    rows = {"0009-000": (owl, "INT. STAIRWELL. An owl hoots."), "0009-001": (good, "An owl hooting."),
+            "0009-002": (bad_when, "An owl hooting, then a frog croaking.")}
+    with open(tmp_path / "key_0009.jsonl", "w") as fk, open(tmp_path / "batch_0009.jsonl", "w") as fb, \
+            open(tmp_path / "out_0009.jsonl", "w") as fo:
+        for rid, (it, text) in rows.items():
+            fk.write(json.dumps(nat.key_row(rid, it)) + "\n")
+            v = nat.writer_row(rid, it)
+            if rid == "0009-002":
+                v["sounds"][0]["when"] = nat.AT_GLOSS["end"]
+            fb.write(json.dumps(v) + "\n")
+            fo.write(json.dumps({"id": rid, "text": text}) + "\n")
+    c = cn.check_batch(tmp_path, 9, set())
+    assert (c["ok"], c["rejected"], c["dropped"], c["placemiss"]) == (1, 1, 1, 1)
+    miss = [json.loads(x) for x in open(tmp_path / "placemiss_0009.jsonl")]
+    assert [m["id"] for m in miss] == ["0009-000"] and miss[0]["want"] == "stairwell"
+    out = capsys.readouterr().out
+    assert "paste: descriptions 3/4 = 75%" in out and "WARNING" in out  # two of three texts paste

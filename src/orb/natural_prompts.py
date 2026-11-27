@@ -254,6 +254,46 @@ STYLE_CARDS: dict[str, str] = {
     "ui_designer": "An app or UI designer describing the feedback a user should hear.",
 }
 
+# A style that names its trade takes a purpose from that trade (a podcast
+# maker does not want a sound for a dungeon crawler); the others take any.
+_PURPOSE_KINDS = {
+    "game": r"game|level|boss|dungeon|visual novel|escape room|tabletop",
+    "video": r"video|film|trailer|reel|documentary|cartoon|stop-motion|animation|credits|title card|youtube|"
+             r"social media|fan dub",
+    "audio": r"podcast|radio drama|audiobook|lecture",
+    "app": r"\bapp\b|notification|user saves|stream alert|loading screen|product demo",
+}
+STYLE_PURPOSES = {"game_dev": {"game"}, "video_editor": {"video"}, "podcast": {"audio"}, "ui_designer": {"app"}}
+
+
+def purpose_kinds(p: str) -> set[str]:
+    return {k for k, rx in _PURPOSE_KINDS.items() if re.search(rx, p, re.I)}
+
+
+def purposes_for(style: str) -> list[str]:
+    want = STYLE_PURPOSES.get(style)
+    return [p for p in PURPOSES if want is None or purpose_kinds(p) & want]
+
+
+# Moods a sound cannot carry: a sword clash is never snug, a ping pong rally never grim.
+_HARSH = {"gunshot", "explosion", "punch", "sword_clash", "sword_draw", "gun_reload", "shell_drop", "body_fall",
+          "glass_break", "siren", "chainsaw", "bow_shot", "arrow_hit", "clock_alarm", "thunder", "sub_drop", "impact",
+          "door_slam", "rock_fall"}
+_LIGHT = {"ping_pong", "ui_pop", "cork_pop", "bicycle_bell", "bell", "applause", "bouncing_ball", "basketball_bounce",
+          "tennis_hit", "coins_jingle", "doorbell", "microwave_beep", "fireworks", "bowling_strike", "cutlery_clink",
+          "can_opening", "bottle_open_fizz", "brushing_teeth", "toilet_flush", "washing_machine", "vacuum_cleaner",
+          "phone_vibrate", "whistle_blow", "skateboard_roll", "lawn_mower", "scissors_cut", "tape_pull", "velcro_rip"}
+MOOD_CLASH = {**{r: {"warm", "calm"} for r in _HARSH}, **{r: {"dark", "eerie"} for r in _LIGHT}}
+
+
+def moods_for(roles) -> list[str]:
+    bad = set().union(*(MOOD_CLASH.get(r, set()) for r in roles)) if roles else set()
+    return [m for m in MOODS if m not in bad]
+
+
+# A said bed is never also drawn as one of the sounds.
+_BED_SAME_ROLES = {"fire": {"fire_crackle"}}
+
 # Things ORB cannot make that a request may still mention: kept only when the
 # unknowns reader drops them without putting another sound in their place.
 UNSUPPORTED_POOL: list[str] = [
@@ -343,15 +383,17 @@ def sample_natural(rng: np.random.Generator, cls: str, bal: Balance) -> Intent:
 
     # which sounds: the first by deficit half the time, the rest by affinity
     need_count = cls in ("vague", "count_forms")
-    pool0 = sorted(COUNTABLE) if need_count else list(ROLE_GLOSS)
+    # a said bed is never also one of the sounds (a hearth fire and a second fire)
+    same = _BED_SAME_ROLES.get(texture, set()) if bed_mode == "said" else set()
+    pool0 = [r for r in (sorted(COUNTABLE) if need_count else list(ROLE_GLOSS)) if r not in same]
     first = bal.least(rng, pool0, bal.roles) if rng.random() < 0.5 else _pick(rng, pool0)
     roles = [first]
     aff = ft._AFFINITY.get(texture, []) if bed_mode == "said" or texture == NO_BED else []
     while len(roles) < n:
         src = aff if aff and rng.random() < 0.6 else list(ROLE_GLOSS)
-        cand = [r for r in src if r not in roles]
+        cand = [r for r in src if r not in roles and r not in same]
         if not cand:
-            cand = [r for r in ROLE_GLOSS if r not in roles]
+            cand = [r for r in ROLE_GLOSS if r not in roles and r not in same]
         roles.append(_pick(rng, cand))
     items = [Item(r) for r in roles]
 
@@ -421,9 +463,19 @@ def sample_natural(rng: np.random.Generator, cls: str, bal: Balance) -> Intent:
         hits = [it for it in all_items if _hit(it.role)]
         if len(hits) >= 2:
             opts.append("with")
+        if len(steps[-1]) > 1 or len(steps) == 1:  # "after everything else" needs a last step of its own
+            opts.remove("end")
         t = str(_pick(rng, opts))
         if t in ("start", "middle", "end"):
-            it = all_items[int(rng.integers(len(all_items)))] if t != "start" else all_items[-1]
+            # the order the writer is told must agree with it: the start is the
+            # first sound, the end the last, the middle neither when it can be
+            if t == "start":
+                it = all_items[0]
+            elif t == "end":
+                it = all_items[-1]
+            else:
+                inner = all_items[1:-1] or all_items
+                it = inner[int(rng.integers(len(inner)))]
             it.at = t
         elif t in ("pause", "right_after"):
             si = int(rng.integers(1, len(steps)))
@@ -451,7 +503,7 @@ def sample_natural(rng: np.random.Generator, cls: str, bal: Balance) -> Intent:
             if it.level in ("distant", "close"):
                 it.level = str(_pick(rng, ["very_soft", "soft", "loud", "very_loud"])) if cls == "soft_loud" else None
         if bed_mode == "said" and ((space in ft.INDOOR_SPACES and texture in ft.OUTDOOR_BEDS)
-                                   or (space in ("street", "forest", "field") and texture == "room_cold")):
+                                   or (space in ("street", "forest", "field") and texture in ("room_cold", "fire"))):
             bed_mode = "unspecified"
     for it in all_items:
         it.said = _SAID.get(it.level)
@@ -464,7 +516,8 @@ def sample_natural(rng: np.random.Generator, cls: str, bal: Balance) -> Intent:
 
     # mood
     mood_said = rng.random() < MOOD_SAID_P
-    intent.mood = str(_pick(rng, MOODS)) if mood_said else ft._implied_mood(all_items, intent.texture)
+    intent.mood = (str(_pick(rng, moods_for({it.role for it in all_items}))) if mood_said
+                   else ft._implied_mood(all_items, intent.texture))
     words["mood_said"] = bool(mood_said)
 
     # length of the clip, said: never shorter than the sounds need
@@ -474,15 +527,16 @@ def sample_natural(rng: np.random.Generator, cls: str, bal: Balance) -> Intent:
         if cls != "duration":
             words["classes"].append("duration")
 
-    # framing and unsupported mentions
+    # framing and unsupported mentions; the style first, so the purpose fits it
+    style = str(_pick(rng, STYLE_CARDS))
     if cls == "framing" or rng.random() < PURPOSE_P:
-        words["purpose"] = str(_pick(rng, PURPOSES))
+        words["purpose"] = str(_pick(rng, purposes_for(style)))
     if cls == "unsupported" or rng.random() < UNSUPPORTED_P:
         k = 1 if rng.random() < 0.8 else 2
         picks = [UNSUPPORTED_POOL[i] for i in rng.permutation(len(UNSUPPORTED_POOL))[:k]]
         words["unsupported"] = [{"text": x, "label": find_unknowns(x)[1][0].label, "negated": bool(rng.random() < 0.5)}
                                 for x in picks]
-    words["style"] = str(_pick(rng, STYLE_CARDS))
+    words["style"] = style
     intent.words = words
     _tag_classes(intent)
     return intent
@@ -634,6 +688,43 @@ def writer_row(rid: str, intent: Intent) -> dict:
     return row
 
 
+def when_conflict(row: dict) -> str | None:
+    """Why the `when` fields of a writer row contradict each other, or None.
+    Batches dumped before 1g put "at the very start" on a later sound and
+    "at the very end" on a sound another one follows."""
+    sounds = row.get("sounds") or []
+    whens = {s["n"]: s.get("when", "") for s in sounds}
+    firsts = [n for n, w in whens.items() if w == "first" or w == AT_GLOSS["start"]]
+    for n, w in whens.items():
+        if w == AT_GLOSS["end"]:
+            later = [m for m in whens if m > n]
+            if later:
+                return f"sound {n} is at the very end but sound {later[0]} comes after it"
+        if w == AT_GLOSS["start"] and n != min(whens):
+            return f"sound {n} is at the very start but sound {min(whens)} is before it"
+    if len(firsts) > 1:
+        return f"sounds {firsts[0]} and {firsts[1]} are both first"
+    return None
+
+
+_ARTICLE = re.compile(r"^(?:a|an|the|one)\s+", re.I)
+
+
+def pasted(row: dict, text: str) -> tuple[int, int, int, int]:
+    """(descriptions, of them found word for word in `text`, backgrounds said,
+    of them found word for word): the gloss with its leading article dropped,
+    looked up in the lower-cased text."""
+    low = (text or "").lower()
+    descs = [_ARTICLE.sub("", s["sound"].lower()) for s in row.get("sounds") or []]
+    n_d = len(descs)
+    p_d = sum(1 for d in descs if d and d in low)
+    bg = row.get("background")
+    if not bg or bg.lower().startswith("none"):
+        return n_d, p_d, 0, 0
+    b = _ARTICLE.sub("", bg.lower())
+    return n_d, p_d, 1, int(b in low)
+
+
 def key_row(rid: str, intent: Intent) -> dict:
     return {"id": rid, "classes": intent.words["classes"], "intent": intent_to_dict(intent)}
 
@@ -689,6 +780,25 @@ _FALSE_FRIENDS = [
      r"\blighter (?:than|tone|version|feel|mood|touch)\b", "softer feel"),
     (r"\bwind whistles\b", "wind blows"),
     (r"\bthunder\s*-?\s*claps?\b", "thunder"),
+    # 1g, from the writer pilot: each has its own test
+    (r"(^|[.!?:;\n]\s*)picture\b(?!\s+(?:of|frame|taken|being taken)\b)", r"\1imagine"),  # "Picture a wave ..."
+    (r"\bpicture (?=(?:a|an|the|this|that|it|how|yourself|someone|something|some|two|three|four|five|several|"
+     r"many|lots)\b)", "imagine "),
+    (r"\bshot (?=for (?:a|an|the|my|our|this|his|her|their)\b)", "made "),  # "Shot for a student film"
+    (r"\bshot on (?:film|location|(?:my|a|an) (?:phone|iphone))\b", "made on location"),
+    (r"\bpick-?up asset\b", "game asset"),
+    (r"\b(?:picks?|picking|picked) up (?=again\b|speed\b|pace\b|the pace\b|momentum\b|steam\b)", "resumes "),
+    (r"\b(?:onboarding|tutorial|carousel)[- ]swipe\b", "onboarding step"),
+    (r"\btoggle (?=(?:feedback|idea|state|setting|option|animation)s?\b)", "setting "),
+    # a fist that raps or knocks is a knock: say it with the knock's own word
+    (r"\bfists? (?=(?:raps?|rapping|knocks?|knocking|bangs?|banging|pounds?|pounding|thumps?|thumping) "
+     r"(?:on|at|against)\b)", "knuckles "),
+    # "landing" as a verb (two snaps landing at the same moment), not feet landing
+    (r"(?<!feet )(?<!foot )\blanding (?=(?:at|in) (?:the )?(?:exact |very )?same (?:moment|time|instant)\b|"
+     r"with (?:a|an|its|their|his|her)\b|right on\b|exactly on\b|on the beat\b)", "coming "),
+    # a gust that sweeps through moves; a noise sweep goes up or down
+    (r"\b(?:wind|gust|breeze|air)\s+sweep(?:s|ing)?\s+(?=through|across|over|past|along|in)\b", "wind moving "),
+    (r"\beach landing\b", "each one"), (r"\bone landing after (?:another|the other)\b", "one after another"),
 ]
 _FALSE_RX = [(re.compile(p, re.I), r) for p, r in _FALSE_FRIENDS]
 
@@ -697,6 +807,33 @@ def mask_false_friends(text: str) -> str:
     for rx, rep in _FALSE_RX:
         text = rx.sub(rep, text)
     return text
+
+
+# A said bed's own description never counts against it: the words a writer
+# uses for that bed, masked before the foreign-sound check only when the
+# intent says that bed. Vinyl's crackle stays a fire's when a fire is named.
+_FIRE_WORDS = re.compile(r"\b(?:fire|fires|logs?|hearth|campfire|fireplace|embers?|flames?|bonfire|wood ?burner)\b", re.I)
+_BED_OWN: dict[str, re.Pattern] = {
+    "vinyl": re.compile(r"\bcrackl\w*|\brecord player\b|\bturntable\b", re.I),
+    "fire": re.compile(r"\bcrackl\w*|\bembers?\b|\blogs? popping\b|\bfire pops\b", re.I),
+}
+
+
+def mask_bed_own(text: str, intent: Intent) -> str:
+    if intent.words.get("bed_mode") != "said" or intent.texture not in _BED_OWN:
+        return text
+    if intent.texture == "vinyl" and _FIRE_WORDS.search(text):
+        return text
+    return _BED_OWN[intent.texture].sub(" ", text)
+
+
+# "Cheers!" as a sign-off is thanks, not a crowd cheering
+_SIGN_OFF = re.compile(r"(^|[.!?\n]\s*)(?:cheers|cheerio)\b(?=[\s!.,:;)\-]*(?:(?:mate|thanks|thx|in advance|all|"
+                       r"everyone|guys|x+)[\s!.,:;)]*)?$)", re.I)
+
+
+def mask_sign_off(text: str) -> str:
+    return _SIGN_OFF.sub(r"\1thanks", text)
 
 
 _NUM_WORDS = {w: i for i, w in enumerate(
@@ -754,9 +891,20 @@ def read_numbers(text: str) -> Numbers:
     return Numbers(times, counts, vague, runs, bare)
 
 
+_TOTAL_RX = re.compile(
+    rf"\b(?:just|only|those|these|the|all|exactly)\s+(\d+|{_NW})\s+(?:different\s+|separate\s+)?sounds?\b|"
+    rf"\b(\d+|{_NW})\s+(?:different\s+|separate\s+)?sounds?\s+(?:in all|in total|total|altogether|only)\b", re.I)
+
+
 def check_numbers(text: str, intent: Intent) -> str | None:
-    nb = read_numbers(text)
     items = _items(intent)
+    # "just those two sounds": a total of sounds must be the intent's; then it is no count
+    for m in _TOTAL_RX.finditer(text):
+        w = (m.group(1) or m.group(2)).lower()
+        n = int(w) if w.isdigit() else _NUM_WORDS[w]
+        if n not in (len(items), len({it.role for it in items})):
+            return f"total of {n} sounds said, intent has {len(items)}"
+    nb = read_numbers(_TOTAL_RX.sub(" ", text))
     if intent.duration is None:
         if nb.times or nb.bare_unit:
             return "says a clip length the intent does not have"
@@ -825,7 +973,7 @@ def check_space(text: str, intent: Intent, spec: Spec | None = None) -> str | No
 def check_unknowns(text: str, intent: Intent) -> str | None:
     roles = {it.role for it in _items(intent)}
     allowed = {u["label"] for u in intent.words.get("unsupported", [])}
-    for n in find_unknowns(text)[1]:
+    for n in find_unknowns(mask_sign_off(text))[1]:
         if n.closest:
             if not set(roles_named(n.closest)) <= roles:
                 return f"'{n.said}' would put in {n.closest}"
@@ -835,7 +983,7 @@ def check_unknowns(text: str, intent: Intent) -> str | None:
 
 
 def check_foreign(text: str, intent: Intent) -> str | None:
-    masked = mask_false_friends(text)
+    masked = mask_bed_own(mask_false_friends(text), intent)
     _, hint = read_space(masked)
     if hint and hint.phrase:
         masked = masked.replace(hint.phrase, " ")
