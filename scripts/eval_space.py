@@ -289,7 +289,19 @@ def measure_room(name: str, fails: list[str], fast: bool) -> dict:
     row["has_late"] = st["t_mix"] < row["t_mid"] / 3.0
     if row["has_late"] and not (ic[1] > 0.5 and all(abs(c) < 0.3 for c in ic[5:])):
         fails.append(f"{name}: interaural coherence {np.round(ic, 2).tolist()} (want > 0.5 at 125 Hz, |.| < 0.3 from 2 kHz)")
-    t, ned = echo_density(ir[:, 0])
+    # Echo density and coloration are figures of the statistical field: under the crossover the
+    # room is a few modes (`space.room_modes`), sinusoids with peaks that are the room's own.
+    f_stat = st["fx"] * math.sqrt(2.0)
+    stat = ir[:, 0]
+    if f_stat > 0.0:
+        nfft = 1 << (len(stat) + 4096 - 1).bit_length()
+        keep = np.sqrt(S._stat_weight(np.fft.rfftfreq(nfft, 1.0 / SR), st["fx"]))  # the model's own crossover
+        stat = np.fft.irfft(np.fft.rfft(stat, nfft) * keep, nfft)[: len(stat)]
+    # The measure counts samples over the window's own standard deviation: it takes a stationary
+    # window. In a room that decays 15 dB and more within the 20 ms the start of the window sets the
+    # deviation and the count reads low whatever the density, so the design decay is taken out first.
+    stat = stat * np.exp(0.5 * S._LN1E6 * np.arange(len(stat)) / SR / mid)
+    t, ned = echo_density(stat)
     t = t - S.LAT / SR
     above = np.nonzero(ned >= 0.9)[0]
     row["t_gauss"] = float(t[above[0]]) if above.size else float("nan")
@@ -302,7 +314,7 @@ def measure_room(name: str, fails: list[str], fast: bool) -> dict:
     # in the bands with enough modes to have a level (B T > 40).
     fc, lev = third_octave_db(late, 100.0, 12500.0)
     smooth = np.convolve(np.pad(lev, 2, mode="edge"), np.ones(5) / 5, mode="valid")
-    ok = 0.23 * fc * np.interp(fc, S.FC, st["t60"]) > 40.0
+    ok = (0.23 * fc * np.interp(fc, S.FC, st["t60"]) > 40.0) & (fc * 2.0 ** (-1.0 / 6.0) >= f_stat)
     row["color"] = float(np.abs(lev - smooth)[ok].max()) if ok.any() else 0.0
     if row["color"] > COLOR_TOL:
         fails.append(f"{name}: tail coloration {row['color']:.1f} dB in a third octave")
@@ -430,6 +442,118 @@ def measure_bed(name: str = "living_room") -> float:
     return float(np.abs(diff - diff.mean()).max())
 
 
+LF_EDGES = ((1.0, 10.0), (10.0, 20.0), (20.0, 31.5), (31.5, 45.0), (45.0, 90.0), (250.0, 1000.0))
+LF_DC_TOL = 3.0  # dB: under 10 Hz a room adds next to nothing to the direct sound
+LF_SUITE_TOL = 6.5  # dB: a pressure doubling and half a dB
+AMB_RIPPLE_TOL = 1.0  # dB, third octaves, against the designed colour
+AMB_IC_TOL = 0.15
+
+
+def measure_low(name: str, fails: list[str]) -> dict:
+    """The response under the audible range: its sum (the gain at 0 Hz), and the level the place
+    adds to the direct sound in the bands of LF_EDGES (energy of the response over the energy of
+    the direct sound, omni receiver, default distance)."""
+    ir, direct, rest, info = split(name, None)
+    nfft = 1 << (len(ir) + 4 * SR - 1).bit_length()
+    f = np.fft.rfftfreq(nfft, 1.0 / SR)
+    h = (np.abs(np.fft.rfft(ir, nfft, axis=0)) ** 2).sum(axis=1)
+    d = (np.abs(np.fft.rfft(direct, nfft, axis=0)) ** 2).sum(axis=1)
+    gain = [10.0 * math.log10(float(h[(f >= a) & (f < b)].sum()) / float(d[(f >= a) & (f < b)].sum())) for a, b in LF_EDGES]
+    row = dict(sum=float(np.abs(ir.sum(axis=0)).max()), direct_sum=float(np.abs(direct.sum(axis=0)).max()), gain=gain,
+               fx=float(S.room_stats(name)["fx"]) if S.SPACES[name]["kind"] == "room" else 0.0)
+    if row["sum"] > 1e-9:
+        fails.append(f"{name}: the impulse response sums to {row['sum']:.1e} (want 0: no gain at 0 Hz)")
+    # Outdoors the ground doubles the pressure of a long wave (+6 dB): that is the open air, not a room.
+    if S.SPACES[name]["kind"] == "room" and gain[0] > LF_DC_TOL:
+        fails.append(f"{name}: {gain[0]:+.1f} dB over the direct sound under 10 Hz (want <= {LF_DC_TOL:g} dB)")
+    return row
+
+
+def _share(x: np.ndarray, f_hi: float) -> tuple[float, float]:
+    """(energy under f_hi, all energy) of a clip, both summed over the channels."""
+    p = (np.abs(np.fft.rfft(np.asarray(x, dtype=np.float64), axis=0)) ** 2).reshape(len(x) // 2 + 1, -1).sum(axis=1)
+    f = np.fft.rfftfreq(len(x), 1.0 / SR)
+    return float(p[f < f_hi].sum()), float(p.sum())
+
+
+def space_suite() -> list[tuple[str, dict]]:
+    """The cues in a space of the noise suite, and the two far-away ones of the mastering suite."""
+    import eval_noise
+
+    suite = [(n, s) for n, s in eval_noise.suite() if n.startswith("space/")]
+    by_name = dict(suite)
+    for sp in ("bathroom", "closet"):
+        if f"space/{sp}" in by_name:
+            base = by_name[f"space/{sp}"]
+            suite.append((f"space/{sp}_far", {**base, "events": [dict(e, distance=6.0) for e in base["events"]]}))
+    return suite
+
+
+def measure_suite(fails: list[str] | None = None) -> dict:
+    """Every cue in a space against the same cue without one: the energy under 20 Hz and under
+    10 Hz, and whether the mixer's peak guard (0.98) had to act."""
+    from orb.api import render_spec
+
+    out = {}
+    for name, spec in space_suite():
+        wet = render_spec(spec)
+        plain = {k: v for k, v in spec.items() if k != "space"}
+        plain["events"] = [{k: v for k, v in e.items() if k != "distance"} for e in spec["events"]]
+        dry = render_spec(plain)
+        w20, wt = _share(wet, 20.0)
+        w10, _ = _share(wet, 10.0)
+        d20, dt = _share(dry, 20.0)
+        peak = float(np.abs(wet).max())
+        out[name] = dict(peak=peak, guard=bool(abs(peak - 0.98) < 2e-4), share10=w10 / wt, share20=w20 / wt,
+                         dry_share20=d20 / dt, rel20_db=10.0 * math.log10((w20 + 1e-30) / (d20 + 1e-30)),
+                         rel_db=10.0 * math.log10(wt / dt))
+        # Under 20 Hz a place adds what it adds at every frequency and at most one pressure doubling
+        # (6 dB: a wave much longer than the way to the ground or the walls meets its reflection in phase).
+        r = out[name]
+        if fails is not None and r["share20"] > 1e-3 and r["rel20_db"] > max(r["rel_db"], 0.0) + LF_SUITE_TOL:
+            fails.append(f"{name}: {r['rel20_db']:+.1f} dB re the dry cue under 20 Hz, {r['rel_db']:+.1f} dB over all "
+                         f"({100*r['share20']:.1f} % of the energy is under 20 Hz)")
+    hits = sum(r["guard"] for r in out.values())
+    if fails is not None and hits > len(out) // 4:
+        fails.append(f"the peak guard acted in {hits} of {len(out)} cues in a space (a safety: want at most a quarter)")
+    return out
+
+
+def measure_ambience(name: str, fails: list[str]) -> dict:
+    """A bed as the ambience of a room (`S.ambience`): its colour against the designed one (third
+    octaves), and the coherence between the channels per octave against a diffuse field's, for a
+    mono bed and for one with unrelated left and right."""
+    rng = np.random.default_rng(1)
+    n = 6 * SR
+    a, b = rng.standard_normal(n), rng.standard_normal(n)
+    row = {}
+    nfft = 1 << 15
+    f = np.fft.rfftfreq(nfft, 1.0 / SR)
+    gain, g = S.ambience_response(name, f)
+    for kind, bed in (("mono", np.stack([a, a], axis=1)), ("wide", np.stack([a, b], axis=1))):
+        out = S.ambience(bed, name)
+        fc, lev_in = third_octave_db(bed[SR:-SR], 100.0, 8000.0)
+        _, lev_out = third_octave_db(out[SR:-SR], 100.0, 8000.0)
+        want = np.array([10.0 * math.log10(float(np.mean(gain[(f >= c * 2 ** (-1 / 6)) & (f < c * 2 ** (1 / 6))] ** 2))) for c in fc])
+        # A wide bed gives up its low-frequency side signal: the level is compared after the mean.
+        dev = lev_out - lev_in - want
+        ripple = float(np.abs(dev - dev.mean()).max())
+        ic, ic_want = [], []
+        for k in range(1, 8):
+            y = octave(out[SR:-SR], S.FC[k])
+            ic.append(float(np.sum(y[:, 0] * y[:, 1]) / math.sqrt(float(np.sum(y[:, 0] ** 2) * np.sum(y[:, 1] ** 2)) + 1e-30)))
+            h = band_gain(f, S.FC[k]) ** 2 * gain**2
+            ic_want.append(float((g * h).sum() / h.sum()))
+        err = float(np.abs(np.array(ic) - np.array(ic_want)).max())
+        row[kind] = dict(ripple=ripple, ic=ic, ic_want=ic_want, ic_err=err,
+                         colour=[float(want[np.argmin(np.abs(fc - c))]) for c in (125.0, 500.0, 2000.0, 8000.0)])
+        if ripple > AMB_RIPPLE_TOL:
+            fails.append(f"{name}: a {kind} bed is {ripple:.1f} dB off the room's colour in a third octave")
+        if err > AMB_IC_TOL:
+            fails.append(f"{name}: a {kind} bed has coherence {np.round(ic, 2).tolist()}, a diffuse field {np.round(ic_want, 2).tolist()}")
+    return row
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fast", action="store_true", help="one seed, four spaces")
@@ -490,9 +614,34 @@ def main() -> int:
               f"cue clicks {c['cue_clicks']}  end {c['end_db']:.0f} dB")
     bed = measure_bed()
     print(f"\n== bed: a noise bed sent through the living room as a point source is coloured by up to {bed:.1f} dB in a third octave")
+    amb = {name: measure_ambience(name, fails) for name in names if S.SPACES[name]["kind"] == "room"}
+    print("   as the ambience of the room (S.ambience): off the designed colour by (dB, third octaves; mono bed / wide bed), "
+          "coherence error per octave 125 Hz - 8 kHz, colour at 125 / 500 / 2k / 8k Hz re 1 kHz (dB)")
+    for name, r in amb.items():
+        print(f"  {name:12s} ripple {r['mono']['ripple']:.2f} / {r['wide']['ripple']:.2f} dB   coherence error "
+              f"{r['mono']['ic_err']:.2f} / {r['wide']['ic_err']:.2f}   colour " + " ".join(f"{v:+.1f}" for v in r["mono"]["colour"]))
+    if amb:
+        r = next(iter(amb.values()))["mono"]
+        print(f"  coherence per octave, first room, mono bed: {np.round(r['ic'], 2).tolist()}  diffuse field: {np.round(r['ic_want'], 2).tolist()}")
+
+    low = {name: measure_low(name, fails) for name in names if S.SPACES[name]["kind"] != "coupled"}
+    print("\n== under the audible range: sum of the response (its gain at 0 Hz), and what the place adds to the direct sound, dB, in "
+          + "  ".join(f"{a:g}-{b:g}" for a, b in LF_EDGES) + " Hz")
+    for name, r in low.items():
+        print(f"  {name:12s} sum {r['sum']:.1e} (direct sound alone {r['direct_sum']:.2f})  modes under {r['fx']:3.0f} Hz  "
+              + " ".join(f"{v:+6.1f}" for v in r["gain"]))
+    suite = {}
+    if not args.fast and not args.only:
+        suite = measure_suite(fails)
+        hits = sum(r["guard"] for r in suite.values())
+        print(f"\n== cues in a space against the same cue dry ({len(suite)} cues; the peak guard acted in {hits})")
+        print("  cue                      peak  guard  under 10 Hz  under 20 Hz  (dry cue)   under 20 Hz re dry   all re dry")
+        for name, r in suite.items():
+            print(f"  {name:24s} {r['peak']:.3f}  {'yes' if r['guard'] else 'no ':3s}   {100*r['share10']:8.3f} %   {100*r['share20']:8.3f} %  "
+                  f"({100*r['dry_share20']:6.3f} %)   {r['rel20_db']:+8.1f} dB        {r['rel_db']:+6.1f} dB")
     if args.json:
         with open(args.json, "w") as fh:
-            json.dump({"rows": rows, "cues": cues, "fails": fails}, fh, indent=1,
+            json.dump({"rows": rows, "cues": cues, "ambience": amb, "low": low, "suite": suite, "fails": fails}, fh, indent=1,
                       default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     print()
     if fails:
