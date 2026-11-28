@@ -208,14 +208,14 @@ def test_rule5_soft_on_a_v3_row_is_force_only():
     ("footsteps in a small chapel", "cathedral"), ("a cough in a big hall", "hall"),
 ])
 def test_rule6_places_take_the_nearest_space(text, space):
-    from orb.spacewords import read_space
-    assert read_space(text)[1].space == space
+    from orb.spacewords import V2_RULES, read_space
+    assert read_space(text, rules=V2_RULES)[1].space == space
 
 
 def test_rule6_no_near_space_is_none():
     # "a thud on the moon": no space (the label adds rule_gap)
-    from orb.spacewords import read_space
-    assert not read_space("a thud on the moon")[1]
+    from orb.spacewords import V2_RULES, read_space
+    assert not read_space("a thud on the moon", rules=V2_RULES)[1]
 
 
 def test_spacing_scale():

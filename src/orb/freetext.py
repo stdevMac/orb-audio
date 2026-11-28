@@ -24,7 +24,7 @@ from . import lexicon_v11 as lx
 from .grammar import EVENT_STYLE, LEGACY_MAX_EVENTS as MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
 from .grammar import MAX_EVENTS as V11_MAX_EVENTS, event_style
 from .semantics import ACT_ROLE, UNKNOWN_ROLE, event_semantic_errors, role_kind
-from .spacewords import _FAR, _NEAR, _VERY_FAR, apply_space, read_space
+from .spacewords import _FAR, _NEAR, _VERY_FAR, LEGACY_RULES, V2_RULES, apply_space, read_space
 
 # -- the lexicon ---------------------------------------------------------------
 # role -> phrases for one occurrence. "|" separates a plural form used for counts
@@ -1472,7 +1472,7 @@ def label(text: str, intent: Intent, mode: GenMode = LEGACY) -> Spec:
     words out of the planner's text, so a "distant" sound keeps its gain and gets
     a distance instead. Mentions of things ORB cannot make go through
     `unsupported_events` (none today)."""
-    _, hint = read_space(text, legacy=not mode.fields)
+    _, hint = read_space(text, rules=V2_RULES if mode.fields else LEGACY_RULES)
     if not hint:
         spec = compose(intent, mode)
     else:

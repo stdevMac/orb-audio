@@ -34,7 +34,13 @@ from .score import LEGACY_TEXTURES
 from .semantics import (ACT_ROLE, ACTIONS, LEVELS, NEW_ROLES, NEW_TEXTURES, OBJECT_MATERIAL, OBJECTS,
                         event_semantic_errors, role_kind)
 from . import spacewords as sw
-from .spacewords import read_space
+from .spacewords import V2_RULES
+from .spacewords import read_space as _read_space
+
+
+def read_space(text: str):
+    """The place reader of the tranche-2 checks: the prompt path's rules (V2_RULES)."""
+    return _read_space(text, rules=V2_RULES)
 from .unknowns import find_unknowns
 
 V11 = ft.V11

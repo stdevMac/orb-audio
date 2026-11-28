@@ -15,7 +15,12 @@ import re
 from . import freetext as ft
 from .natural_prompts import OK_SPACES, read_numbers
 from .phrase_stems import STEMS, may_say
-from .spacewords import _FAR, _NEAR, _VERY_FAR, read_space
+from functools import partial
+
+from .spacewords import _FAR, _NEAR, _VERY_FAR, V2_RULES
+from .spacewords import read_space as _read_space
+
+read_space = partial(_read_space, rules=V2_RULES)  # the phrase checks read places as the prompt path does
 from .unknowns import find_unknowns
 
 _ART = re.compile(r"^(?:a|an|the|some)\s+")

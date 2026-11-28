@@ -245,13 +245,13 @@ def _says_nothing_else(clause: str) -> bool:
     from .phrase_check import SAID_WORDS  # a framing clause carries no level, length, side or mood word
 
     from .phrase_stems import roles_named
-    from .spacewords import read_space
+    from .spacewords import V2_RULES, read_space
 
     low = clause.replace("{b}", " ").lower()
     if any(re.search(rf"(?<![\w-]){re.escape(w.lower())}(?![\w-])", low) for _, w in SAID_WORDS):
         return False
     nb = nat.read_numbers(low)
-    return not (roles_named(low) or read_space(low)[1] or find_unknowns(low)[1] or nb.counts or nb.times
+    return not (roles_named(low) or read_space(low, rules=V2_RULES)[1] or find_unknowns(low)[1] or nb.counts or nb.times
                 or nb.vague or nb.bare_unit)
 
 

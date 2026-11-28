@@ -12,7 +12,7 @@ from orb.grammar import MOODS, NO_BED
 # The natural-prompt tables are the legacy (v10) ones: 120 roles, 13 beds.
 from orb.score import LEGACY_EVENT_ROLES as EVENT_ROLES, LEGACY_TEXTURES as TEXTURES
 from orb.phrase_stems import may_say, roles_named
-from orb.spacewords import read_space
+from orb.natural_prompts import read_space  # the checks' reader (V2_RULES)
 from orb.unknowns import find_unknowns
 
 
@@ -282,7 +282,8 @@ def test_check_natural_writes_place_misses_and_drops(tmp_path, capsys):
     owl = _it("owl", space="stairwell")
     good = _it("owl")
     bad_when = _it("owl", "frog")
-    rows = {"0009-000": (owl, "INT. STAIRWELL. An owl hoots."), "0009-001": (good, "An owl hooting."),
+    # (V2_RULES reads a bare scene heading "INT. STAIRWELL." as the place, so the miss says none)
+    rows = {"0009-000": (owl, "INT. NIGHT. An owl hoots."), "0009-001": (good, "An owl hooting."),
             "0009-002": (bad_when, "An owl hooting, then a frog croaking.")}
     with open(tmp_path / "key_0009.jsonl", "w") as fk, open(tmp_path / "batch_0009.jsonl", "w") as fb, \
             open(tmp_path / "out_0009.jsonl", "w") as fo:
