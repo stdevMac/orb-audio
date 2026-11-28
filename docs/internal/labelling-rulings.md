@@ -338,3 +338,10 @@ New rulings: B14, B15, C15, E16, E17, E18, S1, M1, G16, G17, G18, N1, N2, N3, L1
 | kept as labelled (recheck misc, R1 17–19, R2 17) | no change (17.93) | the labels already follow the law |
 | stale and owed tags (settler 13, R1 17, R2 17) | add where owed; remove where decided (17.94) | tags must say what is still open, or the gap list is wrong |
 | V2_RULES space gaps (data agent 2c, 97 phrases) | 91 stand, 6 change (17.95) | line 167 and C1 already decide the space of a place word |
+| night clock time beside a said bed, outside an alt (settlers 17, 18) | C3 holds (17.96) | 17.39 maps a clock time to a time word; C3 governs every time word, as 17.70 does in an alt |
+| sentence-initial "Then" after a sentence with no sequence word (R2 19) | pairs with the group before it (17.97) | the word "then" says the order; a sentence break does not cancel it |
+| singular unknown gerund (R2 19) | B7 as written: calls `[1, 4]`, others `[1, 1]` (17.98) | B7 names calls only; "a robot whirring" is its own example |
+| G4 alts: per part or one; combined alts (R2 19) | one G4 alt dropping all parts; no combined alts (17.99) | A1: one second reading per rule; per-part alts multiply readings the words do not offer |
+| candle blown out, unknown kind (settler 17) | voice (17.100) | breath is listed under voice; one kind, not a hedge |
+| far for a nearby named place vs inside the walls (settler 17) | named place far; inside own place none (17.101) | another place is away from the listener; the walls are part of the listener's place |
+| compare ignoring tags vs 17.94 (orchestrator) | conform-compare and conform-merge keep tags (17.94; `adjudicate_labels.py`) | the tool must apply the law it serves |

@@ -605,6 +605,43 @@ def test_conformance_compare_and_merge(tmp_path):
     assert r.returncode == 1 and "m.jsonl:3: no conformance line" in r.stdout
 
 
+def test_conformance_compare_keeps_tags(tmp_path):
+    """LABELLING.md 17.94: a tag change is a change and the compare keeps tags (rows invented)."""
+    def row(i, tags):
+        r = v3([{"role": ["knock"], "count": [1, 1]}], tags=tags)
+        r.update(prompt=f"invented prompt {i}", id=f"b3-{i:03d}")
+        return r
+
+    merged = [row(1, ["blind", "rule_gap"]), row(2, ["blind"]), row(3, ["blind", "rule_gap"])]
+    untag = lambda r: {**r, "tags": ["blind"]}  # noqa: E731
+    u = lambda r: {"id": r["id"], "verdict": "unchanged"}  # noqa: E731
+    c = lambda r: {"id": r["id"], "verdict": "changed", "label": r, "rulings": ["17.94"]}  # noqa: E731
+    # row 1: both readers remove the tag (agreed tag-only change); row 2: both unchanged;
+    # row 3: one reader removes the tag, the other keeps it (differ, class "tags differ")
+    r1 = [c(untag(merged[0])), u(merged[1]), c(untag(merged[2]))]
+    r2 = [c(untag(merged[0])), u(merged[1]), u(merged[2])]
+    fm, f1, f2 = tmp_path / "m.jsonl", tmp_path / "r1.jsonl", tmp_path / "r2.jsonl"
+    for f, rows in ((fm, merged), (f1, r1), (f2, r2)):
+        f.write_text("".join(json.dumps(x) + "\n" for x in rows))
+    script = str(ROOT / "scripts" / "adjudicate_labels.py")
+    r = subprocess.run([PY, script, "conform-compare", str(fm), str(f1), str(f2), "--out", str(tmp_path / "o")],
+                       capture_output=True, text=True, check=True)
+    rep = json.loads(r.stdout)
+    assert (rep["agree unchanged"], rep["agree changed"], rep["differ"]) == (1, 1, 1)
+    agree = [json.loads(ln) for ln in open(tmp_path / "o" / "agree.jsonl")]
+    assert agree[0]["verdict"] == "changed" and agree[0]["label"]["tags"] == ["blind"]
+    differ = [json.loads(ln) for ln in open(tmp_path / "o" / "differ.jsonl")]
+    assert [d["line"] for d in differ] == [3] and differ[0]["classes"] == ["tags differ"]
+    # the settler keeps the tag on row 3; the merged file carries the agreed and settled tags
+    settled = tmp_path / "s.jsonl"
+    settled.write_text(json.dumps(u(merged[2])) + "\n")
+    out = tmp_path / "final.jsonl"
+    r = subprocess.run([PY, script, "conform-merge", str(fm), str(tmp_path / "o" / "agree.jsonl"), str(settled),
+                        "--out", str(out)], capture_output=True, text=True, check=True)
+    assert json.loads(r.stdout.splitlines()[-1]) == {"rows": 3, "changed": 1, "defects": 0}
+    assert [x["tags"] for x in map(json.loads, open(out))] == [["blind"], ["blind"], ["blind", "rule_gap"]]
+
+
 def test_touch_lists_rows_and_splice_puts_a_subset_back(tmp_path):
     rows = [v3([{"role": ["knock"], "count": [1, 1]}], space=["kitchen"]),
             v3([{"role": ["footsteps"], "force": ["low"], "count": [1, 1]}], tags=["t", "rule_gap"]),

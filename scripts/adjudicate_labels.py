@@ -237,9 +237,18 @@ def _conform_label(base: dict, line: dict) -> tuple[dict | None, list[str]]:
         errs.append("the label copies the id or the prompt differently")
     # A format-only fix of a defective row (an alt's inherited order written out) normalises
     # to the same label, so the test applies only to a clean merged row.
-    if not check_row(base) and not check_row(lab) and norm(lab) == norm(base):
+    if not check_row(base) and not check_row(lab) and norm(lab) == norm(base) and _tags(lab) == _tags(base):
         errs.append("a changed line whose label equals the merged one")
     return lab, errs
+
+
+def _tags(r: dict) -> list:
+    """A row's tags as a set. A tag change is a change, and the compare keeps tags (LABELLING 17.94)."""
+    return sorted(set(r.get("tags") or []))
+
+
+def _same(a: dict, b: dict) -> bool:
+    return norm(a) == norm(b) and _tags(a) == _tags(b)
 
 
 def _conform_lines(merged: list[dict], path: str) -> list[tuple[dict | None, list[str], dict]]:
@@ -262,9 +271,9 @@ def conform_compare(args) -> None:
                 rulings.update(x.get("rulings") or [])
             errs = [f"a: {e}" for e in ea + (check_row(la) if la else [])] + \
                    [f"b: {e}" for e in eb + (check_row(lb) if lb else [])]
-            if not errs and norm(la) == norm(lb):
+            if not errs and _same(la, lb):
                 # a defective merged row is never "unchanged", even when the fix normalises equal
-                kind = "unchanged" if not check_row(base) and norm(la) == norm(base) else "changed"
+                kind = "unchanged" if not check_row(base) and _same(la, base) else "changed"
                 cnt[f"agree {kind}"] += 1
                 line = {"id": base.get("id"), "verdict": "unchanged"} if kind == "unchanged" else \
                     {"id": base.get("id"), "verdict": "changed", "label": la,
@@ -272,7 +281,12 @@ def conform_compare(args) -> None:
                 fa.write(json.dumps(line) + "\n")
                 continue
             cnt["differ"] += 1
-            why = ["defect"] if errs else classes(norm(la), norm(lb))
+            if errs:
+                why = ["defect"]
+            elif norm(la) == norm(lb):
+                why = ["tags differ"]
+            else:
+                why = classes(norm(la), norm(lb)) + (["tags differ"] if _tags(la) != _tags(lb) else [])
             fd.write(json.dumps({"line": i, "id": base.get("id"), "prompt": base["prompt"], "tags": base.get("tags", []),
                                  "current": base, "a": la, "b": lb, "rulings_a": xa.get("rulings") or [],
                                  "rulings_b": xb.get("rulings") or [], "verdict_a": xa.get("verdict"),
