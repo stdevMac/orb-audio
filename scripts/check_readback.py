@@ -167,11 +167,17 @@ def main() -> None:
     ap.add_argument("--dir", required=True, help="holds ok_NNNN.jsonl; outputs are written here")
     ap.add_argument("--answers", action="append", default=None,
                     help="a directory of answers_NNNN.jsonl, one per reader (repeat for two readers; default --dir). "
-                         "A row is agreed only when every reader agrees with the intent.")
+                         "A row is agreed only when every reader agrees with the intent (see --min-agree).")
+    ap.add_argument("--min-agree", type=int, default=None,
+                    help="agreed when at least this many readers match the intent (default: all of them). "
+                         "A reader with no answer for a row does not match it.")
     ap.add_argument("batches", nargs="+", type=int)
     a = ap.parse_args()
     d = Path(a.dir)
     adirs = [Path(p) for p in (a.answers or [a.dir])]
+    need = len(adirs) if a.min_agree is None else a.min_agree
+    if not 1 <= need <= len(adirs):
+        ap.error(f"--min-agree must be between 1 and the number of readers ({len(adirs)})")
     by_class: Counter = Counter()
     bad_class: Counter = Counter()
     fields: Counter = Counter()
@@ -207,7 +213,7 @@ def main() -> None:
                     if not miss:
                         for x in extra:
                             pairs[("(nothing)", x)] += 1
-            if diff:
+            if sum(1 for df in diffs if not df) < need:
                 out = {**row, "differs": diff, "answer": [ans.get(rid) for ans in answers] if len(answers) > 1
                        else answers[0].get(rid)}
                 if len(answers) > 1:
@@ -222,7 +228,8 @@ def main() -> None:
                 for r in rows:
                     f.write(json.dumps(r) + "\n")
         print(f"batch {b:04d}: {len(agreed)} agree, {len(disagreed)} disagree")
-    print(f"total: {n_ok} of {n_all} agree ({n_missing} unanswered by at least one reader)")
+    print(f"total: {n_ok} of {n_all} agree ({n_missing} unanswered by at least one reader"
+          + (f"; agreed = at least {need} of {len(adirs)} readers match" if need < len(adirs) else "") + ")")
     if len(adirs) > 1:
         print(f"readers differ from each other on {n_apart} rows; by field: {dict(apart_fields.most_common())}")
     print("disagreement by class:")

@@ -97,3 +97,34 @@ def test_two_readers(tmp_path):
     bad = [json.loads(x) for x in (tmp_path / "disagreed_0001.jsonl").read_text().splitlines()]
     assert [r["id"] for r in bad] == ["t-2"] and bad[0]["differs_by_reader"] == [[], ["count"]]
     assert bad[0]["readers_differ"] == ["count"]
+
+
+def test_third_reader_on_a_subset_two_of_three(tmp_path):
+    # Readers A and B read every row; reader C reads only the rows A and B did not both get right.
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for p in (a, b, c):
+        p.mkdir()
+    rows = [_row(rid=f"t-{i}") for i in range(1, 5)]
+    (tmp_path / "ok_0001.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    good, slip = (lambda rid: _ans("none", rid)), (lambda rid: _ans("none", rid, count=3))
+    # t-1 both right; t-2 B slips, C right; t-3 B slips, C slips; t-4 both slip, C right
+    (a / "answers_0001.jsonl").write_text("".join(json.dumps(x) + "\n" for x in
+                                                  (good("t-1"), good("t-2"), good("t-3"), slip("t-4"))))
+    (b / "answers_0001.jsonl").write_text("".join(json.dumps(x) + "\n" for x in
+                                                  (good("t-1"), slip("t-2"), slip("t-3"), slip("t-4"))))
+    (c / "answers_0001.jsonl").write_text("".join(json.dumps(x) + "\n" for x in
+                                                  (good("t-2"), slip("t-3"), good("t-4"))))
+    cmd = [sys.executable, str(ROOT / "scripts" / "check_readback.py"), "--dir", str(tmp_path),
+           "--answers", str(a), "--answers", str(b), "--answers", str(c)]
+    env = {"PYTHONPATH": str(ROOT / "src")}
+    out = subprocess.run(cmd + ["--min-agree", "2", "1"], capture_output=True, text=True, env=env, check=True).stdout
+    assert "total: 2 of 4 agree" in out and "at least 2 of 3 readers match" in out
+    ok = [json.loads(x)["id"] for x in (tmp_path / "agreed_0001.jsonl").read_text().splitlines()]
+    bad = {json.loads(x)["id"]: json.loads(x) for x in (tmp_path / "disagreed_0001.jsonl").read_text().splitlines()}
+    assert ok == ["t-1", "t-2"] and sorted(bad) == ["t-3", "t-4"]
+    assert bad["t-4"]["differs_by_reader"] == [["count"], ["count"], []]
+    # default stays strict: every reader must match (t-1 has no answer from C)
+    out = subprocess.run(cmd + ["1"], capture_output=True, text=True, env=env, check=True).stdout
+    assert "total: 0 of 4 agree" in out
+    bad = subprocess.run(cmd + ["--min-agree", "4", "1"], capture_output=True, text=True, env=env)
+    assert bad.returncode != 0 and "--min-agree" in bad.stderr

@@ -24,6 +24,27 @@ is never bent to fit its text. Template text is changed so it no longer says the
 | L1-L7 | one event per source, at most 16, lower bounds sum to 16 or less, duration only when said | L4: 0 / 0 / 0 | 0 | none | GenMode caps at 16 (MAX_EVENTS); duration is written only from the said clip length. |
 | also_mention | a wanted and a refused unknown of the same kind | t1 53 same-kind, t2 2 | | `also_mention_conflict` drops the row (0005-384, 0029-270 among them); the template plain branch resamples. | |
 
+Build drops (build3, stage commit 2492521, tranche 1 only: `t1_final` train batches 1-30,
+dev 31-34, seed 11; from `build3/build.log` and `build3/data/v11_data.json`). Tranche 2 is not
+in this build.
+
+| Ruling | natural (train) | natural_dev |
+|---|---|---|
+| B4 | 811 | 115 |
+| E9 | 140 | 21 |
+| also_mention | 55 | 1 |
+| S1 | 46 | 6 |
+| C5 | 7 | 3 |
+| C10 | 5 | 3 |
+| total | 1,064 | 149 |
+
+B4 train drops by role: wood_creak 137, door_open_creak 125, owl 105, microwave_beep 81,
+bed_creak 77, shell_drop 73, frog 70, hammer_nail 33, car_horn 32, doorbell 21, knock 15,
+bell 14, bicycle_bell 9, water_drop 6, mouse_click 5, church_bell 4, coin_drop 3, click 1.
+Template rows that met a ruling are resampled, not dropped; the largest `rejected_draws` in
+the v11 manifest: S1 1,746, also_mention 1,013, E9 480, B4 owl 351, C10 349, B4 car_horn 273,
+B4 frog 251. Rows kept: natural 9,857, natural_dev 1,323, v11 240,000.
+
 Home beds (`HOME_BED` against the data's home bed): the ruler table has `null` for 53 roles.
 For the legacy ones the data's `room_cold` is what C4's `"unsaid"` accepts. Six new roles
 differ: engine_rev → traffic, hail → rain, rain_on_roof → rain, wind_howl → wind,
