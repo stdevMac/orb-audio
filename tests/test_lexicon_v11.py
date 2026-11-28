@@ -136,7 +136,9 @@ def test_new_home_follows_section_10():
 # -- LABELLING section 15 (rulings of 2026-11-27), one invented prompt per ruling ----------
 
 @pytest.mark.parametrize("prefix,slammed,want", [
-    ("cabinet", False, {"role": "act", "action": "close", "obj": "cabinet"}),  # "a cabinet door shuts"
+    # 17.66 (wins over 15.1): "a cabinet closing" is cabinet_close's own phrase; 17.51: "the cabinet slammed"
+    # -> cabinet_close, no FORCE
+    ("cabinet", False, {"role": "cabinet_close"}), ("cabinet", True, {"role": "cabinet_close"}),
     ("gate", True, {"role": "act", "action": "close", "obj": "gate", "force": "high"}),  # "a gate slams"
     ("fridge", False, {"role": "act", "action": "close", "obj": "door"}),  # "a fridge door closes"
     ("oven", True, {"role": "door_slam"}),  # "an oven door slams"

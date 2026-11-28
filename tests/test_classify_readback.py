@@ -27,8 +27,23 @@ def test_role_own_object_is_b_and_counts_as_equal():
              {"code": "cup_set_down"}, diffs=[["sounds"], ["sounds"], []])
     out = cl.classify_row(r)
     assert out["class"] == "b" and out["rule4"] == []
-    assert out["readers"][0]["parts"] == [["b", "equal:role_own_object", "cup_set_down"]]
+    assert out["readers"][0]["parts"] == [["b", "equal:role_own_object", "cup_set_down", "cup_set_down",
+                                           "act:place:cup"]]
     assert out["agrees_if_equal_counts"]
+    assert cl.entry17(r, out) == (True, "enters")  # 17.66: "set down" said, the code role is the law
+
+
+def test_entry17_keeps_out_what_the_law_does_not_settle():
+    r = _row("a mug placed on a table", {"role": "cup_set_down"},
+             {"code": "act", "action": "place", "object": "cup"}, {"code": "act", "action": "place", "object": "cup"},
+             {"code": "cup_set_down"}, diffs=[["sounds"], ["sounds"], []])
+    assert cl.entry17(r, cl.classify_row(r)) == (False, "unsettled:equal:role_own_object")  # no sound word
+    r2 = _row("a door shuts", {"role": "door_slam"}, {"code": "act", "action": "close", "object": "door"},
+              {"code": "door_slam"}, {"code": "door_slam"}, diffs=[["sounds"], [], []])
+    assert cl.entry17(r2, cl.classify_row(r2)) == (False, "intent_not_law:17.66")
+    r3 = _row("a door slamming", {"role": "door_slam"}, {"code": "knock"}, {"code": "door_slam"},
+              {"code": "door_slam"}, diffs=[["sounds"], [], []])
+    assert cl.entry17(r3, cl.classify_row(r3)) == (False, "unsettled:other_swap")
 
 
 def test_sheet_gloss_is_the_generator():
@@ -49,7 +64,7 @@ def test_slam_without_the_word_is_the_brief_and_other_swaps_are_the_text():
     r2 = _row("a dog barking", {"role": "dog_bark"}, {"code": "knock"}, {"code": "dog_bark"}, {"code": "knock"},
               diffs=[["sounds"], [], ["sounds"]])
     out = cl.classify_row(r2)
-    assert out["class"] == "a" and out["readers"][0]["parts"] == [["a", "other_swap", None]]
+    assert out["class"] == "a" and out["readers"][0]["parts"] == [["a", "other_swap", None, "dog_bark", "knock"]]
 
 
 def test_rule4_rows_are_the_generator():

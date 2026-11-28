@@ -70,6 +70,16 @@ def test_a_row_that_does_not_fit_stops_the_build_and_is_named(tmp_path):
     assert "ROW DOES NOT FIT: grammar chunk 0 row" in r.stderr and "max-len 120" in r.stderr
 
 
+def test_two_tranches_merge_their_info_and_one_stays_as_it_was():
+    import build_planner_data as bp
+
+    one = {"batches": {"1": "agreed_0001.jsonl"}, "dropped": {"x": 1}}
+    assert bp._merge_info([one]) is one
+    two = bp._merge_info([one, {"batches": {"1": "agreed_0001.jsonl"}, "dropped": {"x": 2, "rule 4 place_bed": 3}}])
+    assert two["dropped"] == {"x": 3, "rule 4 place_bed": 3} and set(two["batches"]) == {"tranche1", "tranche2"}
+    assert two["dropped_by_tranche"][1]["rule 4 place_bed"] == 3
+
+
 def _ckpt(tmp_path, model, name="c.pt", **extra):
     p = tmp_path / name
     torch.save({"model": model.state_dict(), "step": 1, "config": {"model": {"ctx": model.ctx}}, **extra}, p)

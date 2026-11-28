@@ -481,12 +481,16 @@ SLAM_VERBS = ("slam", "slams", "slamming", "slammed", "bang shut", "bangs shut",
 
 def close_event(prefix: str | None, slammed: bool) -> dict:
     """The label of "[X] door closes / slams" (rule 1), as event fields:
-    "a cabinet door shuts" -> act close cabinet; "a gate slams" -> act close gate, FORCE high;
+    "a cabinet door shuts" -> cabinet_close (17.66); "a gate slams" -> act close gate, FORCE high;
     "a fridge door slams" -> door_slam; "the door shuts" -> act close door."""
     obj = door_object(prefix)  # prefix: the X of "X door", or the closing object itself ("a gate")
     if obj == "door":
         return {"role": "door_slam"} if slammed else {"role": ACT_ROLE, "action": "close", "obj": "door"}
-    ev = {"role": ACT_ROLE, "action": "close", "obj": obj}
+    from .lawtables import ACT_CODE
+    code = ACT_CODE.get(("close", obj))
+    if code:  # 17.66: "a cabinet closing" is cabinet_close's own phrase; 17.51: a slam adds no FORCE
+        return {"role": code}
+    ev ={"role": ACT_ROLE, "action": "close", "obj": obj}
     if slammed:
         ev["force"] = "high"
     return ev

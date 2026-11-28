@@ -290,6 +290,12 @@ COUNTABLE = {
     "match_strike", "lighter_flick", "velcro_rip", "paper_tear",
     "basketball_bounce", "tennis_hit", "whistle_blow", "bowling_strike",
 }
+# LABELLING 17.64: legacy roles the law counts as hits though COUNTABLE (the legacy generator's
+# set, kept as it is for the legacy digest) leaves them out; counted in v11 (fields) mode only.
+from .lawtables import stay_hit as _stay_hit  # noqa: E402
+from .semantics import NEW_ROLES as _NEW_ROLES  # noqa: E402
+
+STAY_HIT = _stay_hit(COUNTABLE, _NEW_ROLES)
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
     "whoosh": 0.6, "impact": 1.2, "ui_pop": 0.25, "click": 0.3, "bell": 0.8, "sub_drop": 1.5, "glitch": 0.35,
@@ -870,6 +876,8 @@ def _n(it: Item, mode: GenMode = LEGACY) -> int:
     """How many events an item lays out: its count when countable, else one."""
     if mode.fields and _is_v11_role(it):
         return it.count if it.role != UNKNOWN_ROLE and role_kind(it.role, it.action) == "hit" else 1
+    if mode.fields and it.role in STAY_HIT:  # LABELLING 17.64: counted by B as written
+        return it.count
     return it.count if it.role in COUNTABLE else 1
 
 
@@ -906,6 +914,8 @@ def _spacing(it: Item, mode: GenMode) -> float:
         return SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
     if it.role == ACT_ROLE:
         base = lx.ACT_SPACING.get(it.action, 1.0)
+    elif it.role in STAY_HIT:  # 17.64: one whole sound after another (a flush is 4 s long)
+        base = max(1.0, round(EVENT_STYLE[it.role][3] * 1.1, 1))
     else:
         base = lx.NEW_SPACING.get(it.role, SPACING.get(it.role, 1.0))
     return base * (lx.RATE_SPACING[it.rate] if it.rate else 1.0)

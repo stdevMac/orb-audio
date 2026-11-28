@@ -79,6 +79,11 @@ ROLE_GLOSS_NEW: dict[str, str] = {
 }
 assert set(ROLE_GLOSS_NEW) == set(NEW_ROLES), sorted(set(NEW_ROLES) ^ set(ROLE_GLOSS_NEW))
 ROLE_GLOSS: dict[str, str] = {**nat.ROLE_GLOSS, **ROLE_GLOSS_NEW}
+# 17.66: a code role's training target is the role only when its own sound word is said, so each
+# code role's gloss says it (tranche 1's "knuckles rapping on a door" and "a cupboard door bumping
+# shut" do not: the second names obj door, 17.66's own example). Tranche 1's glosses stay as written.
+ROLE_GLOSS.update({"knock": "someone knocking on a door", "cabinet_close": "a kitchen cabinet closing",
+                   "door_slam": "a door slamming shut"})
 
 BED_GLOSS_NEW: dict[str, str] = {
     "office_hvac": "the air-conditioning hum of an office",
@@ -218,10 +223,12 @@ ACTION_MATERIALS: dict[str, set[str]] = {
 }
 # Things named by their material alone (act + MAT, no object).
 MATERIAL_ONLY: dict[str, tuple[str, ...]] = {
-    "crumple": ("foil", "paper", "plastic"), "tear": ("fabric", "cardboard", "foil", "plastic"),
+    # 17.67: paper said as the thing names obj sheet (D10), so it has no material-only form
+    "crumple": ("foil", "plastic"), "tear": ("fabric", "cardboard", "foil", "plastic"),
     "rustle": ("fabric", "foil"), "rub": ("fabric", "leather"),
 }
-MATERIAL_THING = {"foil": "a sheet of foil", "paper": "a sheet of paper", "fabric": "a piece of cloth",
+# 17.67: "a sheet of X" names obj sheet, so a material-only thing is never said as a sheet
+MATERIAL_THING = {"foil": "a piece of foil", "fabric": "a piece of cloth",
                   "cardboard": "a piece of cardboard", "plastic": "a plastic wrapper", "leather": "a leather strap"}
 # Loose things: act + MAT from `lexicon_v11.LOOSE_NOUNS`, no object.
 LOOSE_ACTIONS = {"drop": ("screw", "nail", "paperclip", "thumbtack", "brick", "ice chunk", "plastic toy"),
@@ -516,7 +523,7 @@ def countable(it: Item) -> bool:
     """Has a count the writer is given (legacy COUNTABLE, or a v11 hit role)."""
     if it.role == ACT_ROLE or it.role in NEW_ROLES:
         return role_kind(it.role, it.action) == "hit"
-    return it.role in COUNTABLE
+    return it.role in COUNTABLE or it.role in ft.STAY_HIT  # 17.64
 
 
 def is_cont(it: Item) -> bool:
@@ -964,7 +971,9 @@ def writer_row(rid: str, intent: Intent) -> dict:
              else f"also ask for {u['text']} (we know it cannot be made; ask anyway)") for u in w["unsupported"]]
     must_not = ["any sound not listed", "a number for a sound heard once",
                 "how far away or how close anything is (no far, distant, nearby, close by, in the distance)",
-                "force words (slamming, hard, violent) the row does not give",
+                ("force words (hard, violent) the row does not give; the door slam is said as a slam (17.66)"
+                 if any(it.role == "door_slam" for it in items) else
+                 "force words (slamming, hard, violent) the row does not give"),
                 "exclusivity phrases (only this, nothing else, on its own)",
                 "a material the row does not name"]
     if mode == "unspecified":
@@ -1123,7 +1132,104 @@ def ruling_conflict(text: str, spec) -> str | None:
         m = re.search(r"\b" + _C10_LEVEL + r"\s+(?:" + _C10_NOUN[bed] + r")\b", t)
         if m:
             return f"C10: a level word on the bed with no bed_level ('{m.group(0)}')"
+    return section17_conflict(t, evs, bed)
+
+
+# -- LABELLING section 17 (2026-11-28), read from the law's tables (`orb.lawtables`) -------
+
+def _near(t: str, nouns, rx: re.Pattern, span: int = 40) -> bool:
+    for n in nouns:
+        for m in re.finditer(rf"\b{re.escape(n)}\b", t):
+            if rx.search(t[max(0, m.start() - span):m.end() + span]):
+                return True
+    return False
+
+
+def _nouns(obj: str) -> list[str]:
+    return sorted({x for e in lx.OBJECT_NOUNS[obj] for x in lx.forms(e)}, key=len, reverse=True)
+
+
+# 17.63: the surface the rain is heard on names the role and ON
+_RAIN_TENT = re.compile(r"\brain\w*\b(?:\W+\w+){0,4}?\W+(?:on|onto|against|over)\s+(?:a|the|my|our)?\s*(tent|tarp)\b")
+_ROOF_ON = re.compile(r"\b(tent|tarp|car roof|(\w+) roof)\b")
+_TENT_ON = {"tent": "fabric", "tarp": "plastic", "car roof": "metal"}
+# 17.43: these words leave the W list and name a material (the tables carry no word list)
+_W43 = {"laminate": "plastic", "vinyl": "plastic", "lino": "plastic", "linoleum": "plastic", "tarmac": "concrete"}
+_W43_ON = re.compile(r"\b(?:on|onto|across|along)\s+(?:a|the)?\s*(?:\w+\s+)?(laminate|vinyl|lino|linoleum|tarmac)\b"
+                     r"(?!\s+(?:records?|hiss|surface|crackle|noise|static|player))")
+# the template data's typo injection ("slasm", "slammiing", "slamed"): a slam all the same
+_SLAM_TYPO = re.compile(r"\bsl(?:a|aa|m)\w*m\w*|\bslas?m\w*")
+
+
+def _own_noun_conflict(t: str, role: str, mat: str, own_nouns) -> str | None:
+    """17.65: the role's MAT said of something other than the role's own noun. Only an exact
+    material word is checked (a typo'd one is let through), and the noun after it may be typo'd."""
+    from difflib import SequenceMatcher
+
+    words = re.findall(r"[a-z]+", t)
+    nouns = {f for n in own_nouns for f in lx.forms(n)}
+    mws = {w for w, m in lx.WORD_MATERIAL.items() if m == mat}
+    hits = [i for i, w in enumerate(words) if w in mws]
+    if not hits:
+        return None
+    for i in hits:
+        for w in words[i + 1:i + 3]:
+            if w in nouns or any(SequenceMatcher(None, w, n).ratio() >= 0.7 for n in nouns):
+                return None
+    return f"17.65: MAT {mat} on {role} not said of its own noun"
+
+
+def section17_conflict(t: str, evs, texture: str | None = None) -> str | None:
+    """A row whose label disagrees with a section 17 ruling on its own text (dropped, never
+    relabelled): 17.63 rain on a tent read as rain_on_umbrella, or a roof's ON not the roof's
+    material; 17.66 an act at a code address whose own sound word is said (the target is the role),
+    or door_slam said with a plain shut verb (the target is the act, rule 15.1); 17.65 a named
+    role's MAT not said of the role's own noun; 17.43 a floor word on the ground with no ON."""
+    from . import lawtables as law
+
+    roles = {e.role for e in evs}
+    if "rain_on_umbrella" in roles and _RAIN_TENT.search(t):
+        return f"17.63: rain on a {_RAIN_TENT.search(t).group(1)} read as rain_on_umbrella"
+    for e in evs:
+        if e.role == "rain_on_roof":
+            for m in _ROOF_ON.finditer(t):
+                want = _TENT_ON.get(m.group(1)) or lx.WORD_MATERIAL.get(m.group(2) or "")
+                if want and e.on != want:
+                    return f"17.63: rain on {m.group(1)} with ON {e.on}"
+        if e.role == ACT_ROLE and (e.action, e.obj) in law.ACT_CODE:
+            code = law.ACT_CODE[(e.action, e.obj)]
+            own = law.ROLE_OWN_MATERIAL.get(code) or lx.ROLE_OWN_MATERIAL.get(code)
+            if e.material in (None, own) and _near(t, _nouns(e.obj), law.SOUND_WORDS[code]):
+                return f"17.66: act {e.action} {e.obj} said with {code}'s own sound word"
+        if e.role == "door_slam" and not law.SOUND_WORDS["door_slam"].search(t) and not _SLAM_TYPO.search(t) \
+                and re.search(r"\bdoors?\b(?:\W+\w+){0,3}?\W+(?:shut|shuts|closes|closed|closing)\b", t):
+            return "17.66: door_slam said with a plain shut verb"
+        if e.role in law.ROLE_OWN_NOUN and law.ROLE_OWN_NOUN[e.role] and e.material:
+            why = _own_noun_conflict(t, e.role, e.material, law.ROLE_OWN_NOUN[e.role])
+            if why:
+                return why
+    m = _W43_ON.search(t)
+    if m and not any(getattr(e, "on", None) == _W43[m.group(1)] for e in evs):
+        return f"17.43: '{m.group(1)}' underfoot with no ON {_W43[m.group(1)]}"
+    if re.search(r"\btinny\b", t):  # 17.41: "a tinny clank" -> MAT metal (the tone table's "tinny" is overruled)
+        if not any(e.material == "metal" for e in evs):
+            return "17.41: 'tinny' with no MAT metal"
+        if any(getattr(e, "tone", None) == "high" for e in evs) and not re.search(r"\b(?:bright|crisp|sharp)\b", t):
+            return "17.41: 'tinny' read as TONE high"
+    if texture is not None and _BEACH.search(t) and texture != "ocean":  # 17.34
+        return "17.34: a beach or shore with no ocean bed"
+    if re.search(r"\bka-?ching\b", t) and "coin_drop" in roles and not re.search(r"\bcoins?\b", t):  # 17.47
+        return "17.47: ka-ching read as a coin drop"
+    for e in evs:  # 17.67: a named sheet (or paper said as the thing, D10) is obj sheet
+        if e.role == ACT_ROLE and e.obj is None and (_SHEET_NAMED.search(t) or e.material == "paper"):
+            return "17.67: a sheet named with no obj"
     return None
+
+
+_SHEET_NAMED = re.compile(r"\bsheets?\b(?!\s+(?:of\s+)?(?:rain|ice|water|sound|noise|static|lightning))")
+
+
+_BEACH = re.compile(r"\b(?:beach|shore|seashore)\b(?!\s+(?:ball|towel|umbrella|hut|bar|chair))")
 
 
 def _act_words(it: Item) -> list[str]:

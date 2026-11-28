@@ -112,7 +112,7 @@ def reader_parts(row: dict, ans: dict, intent) -> list[tuple[str, str, str | Non
             if best is not None:
                 extra.remove(best[0])
                 miss.remove(m)
-                parts.append(best[1])
+                parts.append(tuple(best[1]) + (m, best[0]))  # with the two codes, for `settled17`
         parts += [("a", "sound_missing", None)] * len(miss) + [("a", "sound_added", None)] * len(extra)
     elif e["count"] != g["count"]:
         parts.append(("a", "count", None))
@@ -127,6 +127,64 @@ def reader_parts(row: dict, ans: dict, intent) -> list[tuple[str, str, str | Non
             e["duration"] is not None and abs(e["duration"] - g["duration"]) > 0.5):
         parts.append(("a", "duration", None))
     return parts
+
+
+def settled17(part, text: str) -> str | None:
+    """The section 17 ruling that settles a reader's swap as a split the law allows (the
+    intent's label is the law's), or None. Only swaps (parts carrying both codes) can be."""
+    from orb import lawtables as law
+
+    if len(part) < 5:
+        return None
+    pat, m, x = part[1], part[3], part[4]
+    if pat == "tent_roof":
+        return "17.63"
+    if pat == "slam_read_as_close":
+        return "17.66"
+    if pat == "pane_not_glass_break":
+        return "17.66"  # shatter not said (section17_conflict passed on the intent)
+    if pat == "paper_role_sheet" and m == "paper_tear" and law.SOUND_WORDS["paper_tear"].search(text):
+        return "17.66"
+    if pat == "equal:role_own_object" and m in law.CODE_ACT and law.SOUND_WORDS[m].search(text):
+        return "17.66"
+    if pat in ("equal:legacy_exact", "object_said_act_not_role") and x in law.CODE_ACT:
+        return "17.66"
+    if pat == "loose_noun_as_object":
+        return "17.67"
+    return None
+
+
+def entry17(row: dict, cl: dict, need: int = 2) -> tuple[bool, str]:
+    """The section 17 read-back entry rule: the row enters when its intent passes rule 4, the
+    intent's label is the law's for the text (`natural_label` + `section17_conflict`), every
+    departing reader's every part is a split a ruling settles (17.63, 17.66, 17.67), and with
+    those readers counted as matches it reaches `need`. Returns (enters, reason)."""
+    if cl["rule4"]:
+        return False, "rule4"
+    intent = nv.intent_from_dict(row["intent"])
+    try:
+        spec = nv.natural_label(row["text"], intent)
+    except Exception as e:  # noqa: BLE001
+        return False, f"label_error:{type(e).__name__}"
+    why = nv.section17_conflict(row["text"].lower(), list(spec.events), spec.texture)
+    if why:
+        return False, "intent_not_law:" + why.split(":")[0]
+    ok = 0
+    for rd in cl["readers"]:
+        if rd is None:
+            continue
+        if rd["class"] is None:
+            ok += 1
+            continue
+        if not rd["parts"]:
+            return False, "unsettled:no_parts"
+        for p in rd["parts"]:
+            if settled17(p, row["text"]) is None:
+                return False, "unsettled:" + p[1]
+        ok += 1
+    if ok < need:
+        return False, "too_few_readers"
+    return True, "enters"
 
 
 def _fold(classes: list[str]) -> str:
@@ -180,6 +238,15 @@ def main() -> int:
         print(f"  {k[0]} {k[1]} {k[2]:28s} {k[3] or '':16s} {v}")
     print(f"rows that would reach {a.min_agree} matches if an equal: part counted: "
           f"{sum(r['agrees_if_equal_counts'] for r in res)}")
+    ent = [entry17(row, r, a.min_agree) for row, r in zip(rows, res)]
+    for r, (ok, why) in zip(res, ent):
+        r["entry17"] = why
+    reasons = Counter(why for _, why in ent)
+    print(f"section 17 entry rule: {sum(ok for ok, _ in ent)} of {len(res)} enter; "
+          + ", ".join(f"{k} {v}" for k, v in reasons.most_common()))
+    rul = Counter(settled17(p, row["text"]) for row, r in zip(rows, res) for rd in r["readers"] if rd
+                  for p in rd["parts"])
+    print("parts settled by ruling: " + ", ".join(f"{k or 'none'} {v}" for k, v in rul.most_common()))
     if a.out:
         with open(a.out, "w") as f:
             for r in res:
