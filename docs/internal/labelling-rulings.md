@@ -345,3 +345,6 @@ New rulings: B14, B15, C15, E16, E17, E18, S1, M1, G16, G17, G18, N1, N2, N3, L1
 | candle blown out, unknown kind (settler 17) | voice (17.100) | breath is listed under voice; one kind, not a hedge |
 | far for a nearby named place vs inside the walls (settler 17) | named place far; inside own place none (17.101) | another place is away from the listener; the walls are part of the listener's place |
 | compare ignoring tags vs 17.94 (orchestrator) | conform-compare and conform-merge keep tags (17.94; `adjudicate_labels.py`) | the tool must apply the law it serves |
+| which named parts take G4 (settler 19) | parts the parent's sound makes; others are plain events (17.102) | G4's alt is the reading where the part is heard inside the parent; that reading needs the parent to make it |
+| "then" with no new subject (settler 19) | same group and item, no pair (17.103) | 17.27 groups by subject; no new subject, no new group |
+| sound noun with no role ("a tick", settler 19) | the generic role that makes it, with size (17.104) | unknown is for sounds no listed role makes |
