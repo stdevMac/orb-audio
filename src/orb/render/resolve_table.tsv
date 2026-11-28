@@ -149,7 +149,7 @@ bed:office_hvac	beds/office_hvac	active	room_cold	layered bed (orb.render.beds);
 bed:server_room	beds/server_room	active	room_cold	layered bed (orb.render.beds); evidence_beds.tsv
 bed:airplane_cabin	beds/airplane_cabin	active	drone	layered bed (orb.render.beds); evidence_beds.tsv
 bed:car_interior	beds/car_interior	active	drone	layered bed (orb.render.beds); evidence_beds.tsv
-bed:underwater	beds/underwater	candidate	drone	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in (fused 1.114 vs 1.083)
+bed:underwater	beds/underwater	candidate	drone	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in (fused 1.092 vs 1.071)
 bed:spaceship	beds/spaceship	candidate	sci_fi	layered bed (orb.render.beds); evidence_beds.tsv: no real reference exists (designed place), cannot be shown closer than the stand-in
 bed:desert_wind	beds/desert_wind	candidate	wind	layered bed (orb.render.beds); evidence_beds.tsv: closer on fused (0.480 vs 0.588) but CLAP judge below the stand-in (0.29 vs 0.79)
 bed:blizzard	beds/blizzard	active	wind	layered bed (orb.render.beds); evidence_beds.tsv
@@ -157,9 +157,9 @@ bed:cafe	beds/cafe	active	city_hum	layered bed (orb.render.beds); evidence_beds.
 bed:kitchen	beds/kitchen	active	room_cold	layered bed (orb.render.beds); evidence_beds.tsv
 bed:workshop	beds/workshop	active	room_cold	layered bed (orb.render.beds); evidence_beds.tsv
 bed:subway	beds/subway	active	city_hum	layered bed (orb.render.beds); evidence_beds.tsv
-bed:train_interior	beds/train_interior	candidate	drone	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in (fused 0.839 vs 0.800)
-bed:harbor	beds/harbor	candidate	ocean	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in on the waves reference (fused 0.518 vs 0.308); no harbor class with open recordings
-bed:storm	beds/storm	candidate	rain	layered bed (orb.render.beds); evidence_beds.tsv: closer on fused (0.760 vs 0.991) but CLAP judge 0.00 vs 1.00 and AST 0.96 vs 1.00 for the stand-in
-bed:cave	beds/cave	candidate	drone	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in (fused 0.839 vs 0.812)
-bed:city_night	beds/city_night	candidate	city_hum	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in on the traffic reference (fused 0.794 vs 0.659)
+bed:train_interior	beds/train_interior	candidate	drone	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in (fused 0.803 vs 0.796)
+bed:harbor	beds/harbor	candidate	ocean	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in on the waves reference (fused 0.464 vs 0.308); no harbor class with open recordings
+bed:storm	beds/storm	candidate	rain	layered bed (orb.render.beds); evidence_beds.tsv: closer on fused (0.769 vs 1.003) but CLAP judge 0.00 vs 1.00 and AST 0.96 vs 1.00 for the stand-in
+bed:cave	beds/cave	active	drone	layered bed (orb.render.beds); evidence_beds.tsv
+bed:city_night	beds/city_night	candidate	city_hum	layered bed (orb.render.beds); evidence_beds.tsv: not closer than the stand-in on the traffic reference (fused 0.665 vs 0.659)
 bed:campfire	beds/campfire	active	fire	layered bed (orb.render.beds); evidence_beds.tsv

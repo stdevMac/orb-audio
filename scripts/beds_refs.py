@@ -171,7 +171,9 @@ def fill_ast(refs: Path, out: Path, jobs: int = 2, chunk: int = 64, also: tuple[
     print(f"ast: private {dst} written; place and measured-class clips still without AST rows: {left}", flush=True)
 
 
-def build_cache(refs: Path, out: Path) -> None:
+def build_cache(refs: Path, out: Path, also: tuple[str, ...] = ()) -> None:
+    """Private index: the place classes, plus the shared classes in `also` purity-checked again
+    with the AST rows `fill_ast` added (the shared pass kept their unreached clips unchecked)."""
     shared = refs / "cache"
     cache = out / "cache"
     cache.mkdir(parents=True, exist_ok=True)
@@ -180,6 +182,10 @@ def build_cache(refs: Path, out: Path) -> None:
         if not dst.exists():
             os.symlink(shared / f, dst)
     clips, member = _members(refs, out)
+    shared_classes = json.loads((shared / "index.json").read_text())["classes"]
+    for name in also:
+        if name in shared_classes and name not in member:
+            member[name] = [int(c) for c in shared_classes[name]["clips"]]
     sys.path.insert(0, str(Path(__file__).parent))
     import eval_refdist  # noqa: E402  (the purity rule, unchanged)
 
@@ -295,7 +301,7 @@ def main() -> None:
     elif a.what == "ast":
         fill_ast(Path(a.refs), Path(a.out), a.jobs, also=tuple(a.also.split(",")) if a.also else ())
     else:
-        build_cache(Path(a.refs), Path(a.out))
+        build_cache(Path(a.refs), Path(a.out), also=tuple(a.also.split(",")) if a.also else ())
 
 
 if __name__ == "__main__":
