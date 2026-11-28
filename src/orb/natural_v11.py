@@ -1353,4 +1353,69 @@ def act_readback_key(it: Item) -> str:
     return readback_key(v.role, v.action, v.obj)
 
 
+# -- rule 4: intents a writer cannot say cleanly (read-back of tranche 2) ---------------
+#
+# A filter on the intent alone, so it gives the same answer for every text of the intent.
+# Each reason is an intent the read-back showed readers cannot recover from a faithful text:
+#
+# * with_counted     an event linked by "with" to a counted run (either side count > 1);
+# * with_identical   an event linked by "with" to the same event (role, action, object,
+#                    material, kind): "a knock with a knock" reads as one knock or two;
+# * place_bed        a place that sets a bed of its own (a "kitchen", a "cave": section 10)
+#                    when that is not the bed the intent says, or a said bed that clashes
+#                    with the place (PLACE_BED_CLASH: a forest with an ocean bed);
+# * footsteps_on     a footsteps role with a surface;
+# * clap_count       hand_clap counted above 1, under the "a single clap" gloss;
+# * slam_soft        door_slam with a soft force or level: a gentle slam reads as a close;
+# * city_night_level city_night with a bed level.
+
+RULE4_REASONS = ("with_counted", "with_identical", "place_bed", "footsteps_on", "clap_count",
+                 "slam_soft", "city_night_level")
+# (place, said bed) pairs that cannot both hold: a bed of another landscape than the place,
+# or a room tone in a car. A wider rule (any place outside the bed's own words) would also
+# take a drone in a hall or a record in a living room, which read fine.
+PLACE_BED_CLASH = {("forest", "ocean"), ("street", "ocean"), ("field", "ocean"), ("car", "room_cold")}
+_SOFT_FORCE = {"vlow", "low"}
+_SOFT_LEVEL = {"soft", "very_soft"}
+
+
+def _same_event(a: Item, b: Item) -> bool:
+    return all(getattr(a, k) == getattr(b, k) for k in ("role", "action", "obj", "material", "kind"))
+
+
+def place_sets_bed(space: str | None) -> str | None:
+    """The bed a place word sets by itself (section 10): a place that is also a bed's name."""
+    return space if space in TEXTURES else None
+
+
+def rule4_reasons(intent: Intent) -> list[str]:
+    """The rule-4 reasons that hold for `intent`, in RULE4_REASONS order (empty: it passes)."""
+    out: set[str] = set()
+    for st in intent.steps:
+        for i, it in enumerate(st):
+            if it.after == "with" and i > 0:
+                prev = st[i - 1]
+                if it.count > 1 or prev.count > 1:
+                    out.add("with_counted")
+                if _same_event(it, prev):
+                    out.add("with_identical")
+            if it.role.startswith("footsteps") and it.on:
+                out.add("footsteps_on")
+            if it.role == "hand_clap" and it.count > 1:
+                out.add("clap_count")
+            if it.role == "door_slam" and (it.force in _SOFT_FORCE or it.level in _SOFT_LEVEL):
+                out.add("slam_soft")
+    space = intent.words.get("space")
+    if space:
+        own = place_sets_bed(space)
+        said = intent.words.get("bed_mode") == "said"
+        if own and not (said and intent.texture == own):
+            out.add("place_bed")
+        elif said and (space, intent.texture) in PLACE_BED_CLASH:
+            out.add("place_bed")
+    if intent.texture == "city_night" and intent.bed_level:
+        out.add("city_night_level")
+    return [r for r in RULE4_REASONS if r in out]
+
+
 _ = replace  # kept for callers that build items from the tables

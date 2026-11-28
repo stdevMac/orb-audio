@@ -160,3 +160,50 @@ def test_tranche_one_is_untouched():
     # the tranche-1 sampler keeps its own tables (no v11 field, no new role)
     assert not set(nat.ROLE_GLOSS) & set(NEW_ROLES)
     assert set(nat.BED_GLOSS) <= set(nv.BED_GLOSS)
+
+
+def _with(a: Item, b: Item, texture=NO_BED, bed_mode="none", **words) -> Intent:
+    b.after = "with"
+    return Intent([[a, b]], texture, "neutral", None, {"v11": True, "bed_mode": bed_mode, "classes": ["act"],
+                                                       "style": "plain", **words})
+
+
+def test_rule4_with_links():
+    knock = lambda **k: Item(ACT_ROLE, action="knock", obj="table", material="wood", **k)  # noqa: E731
+    assert nv.rule4_reasons(_with(Item("dog_bark"), Item("door_slam"))) == []
+    assert nv.rule4_reasons(_with(Item("dog_bark", count=3), Item("door_slam"))) == ["with_counted"]
+    assert nv.rule4_reasons(_with(Item("door_slam"), Item("dog_bark", count=2))) == ["with_counted"]
+    assert nv.rule4_reasons(_with(knock(), knock())) == ["with_identical"]
+    assert nv.rule4_reasons(_with(knock(count=2), knock())) == ["with_counted", "with_identical"]
+    assert nv.rule4_reasons(_with(knock(), Item(ACT_ROLE, action="knock", obj="table", material="metal"))) == []
+    # the same pair one after the other is fine: only a "with" link counts
+    assert nv.rule4_reasons(_intent([knock(count=2), knock()])) == []
+
+
+def test_rule4_single_items():
+    assert nv.rule4_reasons(_intent([Item("footsteps")])) == []
+    assert nv.rule4_reasons(_intent([Item("footsteps", on="carpet")])) == ["footsteps_on"]
+    assert nv.rule4_reasons(_intent([Item("footsteps_gravel", on="stone")])) == ["footsteps_on"]
+    assert nv.rule4_reasons(_intent([Item("hand_clap")])) == []
+    assert nv.rule4_reasons(_intent([Item("hand_clap", count=3)])) == ["clap_count"]
+    assert nv.rule4_reasons(_intent([Item("door_slam", force="high")])) == []
+    assert nv.rule4_reasons(_intent([Item("door_slam", force="low")])) == ["slam_soft"]
+    assert nv.rule4_reasons(_intent([Item("door_slam", level="soft")])) == ["slam_soft"]
+    assert nv.rule4_reasons(_intent([Item(ACT_ROLE, action="close", obj="door", force="low")])) == []
+
+
+def test_rule4_beds_and_places():
+    clap = [Item("hand_clap")]
+    assert nv.rule4_reasons(_intent(clap, "city_night", "said")) == []
+    j = _intent(clap, "city_night", "said")
+    j.bed_level = "low"
+    assert nv.rule4_reasons(j) == ["city_night_level"]
+    assert nv.place_sets_bed("kitchen") == "kitchen" and nv.place_sets_bed("corridor") is None
+    assert nv.rule4_reasons(_intent(clap, "room_cold", "unspecified", space="kitchen")) == ["place_bed"]
+    assert nv.rule4_reasons(_intent(clap, NO_BED, "none", space="cave")) == ["place_bed"]
+    assert nv.rule4_reasons(_intent(clap, "kitchen", "said", space="kitchen")) == []
+    assert nv.rule4_reasons(_intent(clap, "room_cold", "unspecified", space="corridor")) == []
+    assert nv.rule4_reasons(_intent(clap, "ocean", "said", space="street")) == ["place_bed"]
+    assert nv.rule4_reasons(_intent(clap, "room_cold", "said", space="car")) == ["place_bed"]
+    assert nv.rule4_reasons(_intent(clap, "room_cold", "unspecified", space="car")) == []
+    assert nv.rule4_reasons(_intent(clap, "drone", "said", space="hall")) == []
