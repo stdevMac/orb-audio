@@ -34,6 +34,8 @@ def main() -> None:
     ap.add_argument("--min-uses", type=int, default=60)
     ap.add_argument("--v11", action="store_true",
                     help="tranche 2 (orb.natural_v11): act, new roles and beds, level fields, motion, unknowns")
+    ap.add_argument("--gen", type=int, default=2, choices=(2, 3),
+                    help="with --v11: 2 = the tranche-2 sampler as dumped; 3 = the next tranche (generator fixes)")
     a = ap.parse_args()
     out = Path(a.out)
     if a.v11 and out.resolve().name == "natural":
@@ -81,7 +83,7 @@ def dump_v11(a, out: Path, rng) -> None:
     for b in range(a.first, a.last + 1):
         with open(out / f"batch_{b:04d}.jsonl", "w") as fw, open(out / f"key_{b:04d}.jsonl", "w") as fk:
             for i, cls in enumerate(nv.class_plan(a.rows, rng)):
-                it = nv.sample_v11(rng, cls, bal)
+                it = nv.sample_v11(rng, cls, bal, gen=a.gen)
                 bal.add(it)
                 rid = f"{b:04d}-{i:03d}"
                 fw.write(json.dumps(nv.writer_row(rid, it)) + "\n")
@@ -98,6 +100,7 @@ def dump_v11(a, out: Path, rng) -> None:
         "object_uses": [min(bal.objects.values()), max(bal.objects.values())],
         "pair_uses": [min(bal.pairs.values()), max(bal.pairs.values())],
         "pairs": len(nv.PAIRS), "triples": len(nv.TRIPLES),
+        **({"gen": a.gen} if a.gen != 2 else {}),  # a GEN 2 summary stays byte-identical
         "classes": {k: round(v / n, 3) for k, v in sorted(classes.items())},
         "styles": dict(sorted(styles.items())),
     }

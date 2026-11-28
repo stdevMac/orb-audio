@@ -345,6 +345,37 @@ APPROACHERS = {"engine", "train", "helicopter", "airplane", "siren", "footsteps"
 BED_LEVEL_GLOSS = {"vlow": "barely audible", "low": "gentle, faint", "high": "strong, loud",
                    "vhigh": "very strong, overwhelming"}
 
+# -- generator v3 (the next tranche only) ---------------------------------------------
+# GEN 2 is the tranche-2 sampler and writer row exactly as dumped (same seed, same rows);
+# GEN 3 carries the generator fixes found in the tranche-2 audit. A row is GEN 3 only when
+# its words say {"gen": 3}; nothing below changes a GEN 2 row.
+GEN_LEGACY = 2
+GEN_NEXT = 3
+# Glosses that misled writers (said twice, a force, tone or size the row does not give, another role).
+ROLE_GLOSS_G3: dict[str, str] = {
+    "hand_clap": "a clap of the hands",           # "a single clap" asked twice read as one
+    "click": "a button click",                    # "crisp" is a tone the row did not give
+    "ui_pop": "a bubbly pop from an app button",  # "little" is a size the row did not give
+    "paper_tear": "paper being torn",             # "a sheet of" names obj sheet (17.67)
+    "engine": "a car engine running",             # "revving" names engine_rev
+}
+BED_GLOSS_G3: dict[str, str] = {
+    "sci_fi": "the electronic hum of science-fiction machinery",  # "spaceship" is its own bed
+    "city_night": "a city at night",              # "light, quiet" clashed with a bed level
+}
+assert set(ROLE_GLOSS_G3) <= set(ROLE_GLOSS) and set(BED_GLOSS_G3) <= set(BED_GLOSS)
+ROOF_G3 = {**ROOF, "fabric": "stretched canvas"}  # "a tent" read as a place
+# bed levels said of the background only: no force word ("gentle"), no loudness word ("loud")
+BED_LEVEL_GLOSS_G3 = {"vlow": "barely audible", "low": "faint", "high": "strong", "vhigh": "overwhelming"}
+# a style that cannot hold many sounds is drawn only up to this many
+STYLE_MAX_SOUNDS_G3 = {"terse": 3}
+# size words a sound's own gloss may say although the row has no size field
+_SIZE_WORDS = re.compile(r"\b(?:tiny|small|little|big|huge|large)\b")
+
+
+def row_gen(intent: Intent) -> int:
+    return int((intent.words or {}).get("gen", GEN_LEGACY))
+
 # -- unknown sounds ------------------------------------------------------------------
 
 _UNKNOWN_SKIP = {"a rooster", "a parrot", "a duck quacking", "a horse neighing", "a photocopier"}
@@ -503,17 +534,25 @@ def act_gloss(it: Item) -> str:
     return g
 
 
-def gloss(it: Item) -> str:
+def gloss(it: Item, gen: int = GEN_LEGACY) -> str:
     if it.role == ACT_ROLE:
         return act_gloss(it)
     if it.material and (it.role, it.material) in NAMED_MATERIAL_GLOSS:
         return NAMED_MATERIAL_GLOSS[(it.role, it.material)]
-    g = ROLE_GLOSS[it.role]
+    g3 = gen >= GEN_NEXT
+    g = ROLE_GLOSS_G3.get(it.role, ROLE_GLOSS[it.role]) if g3 else ROLE_GLOSS[it.role]
     if it.on and it.role == "rain_on_roof":
-        return f"rain drumming on {ROOF[it.on]}"
+        return f"rain drumming on {(ROOF_G3 if g3 else ROOF)[it.on]}"
+    if it.on and g3 and it.role == "footsteps":
+        # one surface only: the gloss's own "on a hard floor" goes
+        return f"a person's footsteps on {SAFE_SURFACES[it.on][0]}"
     if it.on:
         return f"{g} on {SAFE_SURFACES[it.on][0]}"
     return g
+
+
+def bed_gloss(texture: str, gen: int = GEN_LEGACY) -> str:
+    return BED_GLOSS_G3.get(texture, BED_GLOSS[texture]) if gen >= GEN_NEXT else BED_GLOSS[texture]
 
 
 # -- sampling ----------------------------------------------------------------------
@@ -585,16 +624,23 @@ def _set_motion(rng, it: Item) -> bool:
     return True
 
 
-def sample_v11(rng: np.random.Generator, cls: str, bal: BalanceV11, tries: int = 25) -> Intent:
-    """One valid tranche-2 intent of class `cls` (retried until it labels and its order holds)."""
+def sample_v11(rng: np.random.Generator, cls: str, bal: BalanceV11, tries: int = 25,
+               gen: int = GEN_LEGACY) -> Intent:
+    """One valid tranche-2 intent of class `cls` (retried until it labels and its order holds).
+
+    `gen` GEN_LEGACY (the default) is the tranche-2 sampler unchanged; GEN_NEXT draws the
+    next tranche with the generator fixes, and also retries until no rule-4 reason holds."""
     last = None
     for _ in range(tries):
-        intent = _sample(rng, cls, bal)
+        intent = _sample(rng, cls, bal, gen)
         try:
             ft.label(" ", intent, V11)
             check_fields(intent)
         except ValueError as e:
             last = e
+            continue
+        if gen >= GEN_NEXT and rule4_reasons(intent):
+            last = f"rule 4: {rule4_reasons(intent)}"
             continue
         if nat.when_conflict(writer_row("x", intent)) is None:
             return intent
@@ -602,8 +648,11 @@ def sample_v11(rng: np.random.Generator, cls: str, bal: BalanceV11, tries: int =
     raise RuntimeError(f"no valid {cls} intent in {tries} tries: {last}")
 
 
-def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
+def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11, gen: int = GEN_LEGACY) -> Intent:
     words: dict = {"v11": True, "classes": [cls]}
+    g3 = gen >= GEN_NEXT
+    if g3:
+        words["gen"] = gen
     # background
     if cls in ("long", "new_bed", "bed_level"):
         bed_mode = "said"
@@ -639,7 +688,8 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
     elif cls == "count":
         first = act_item(rng, bal) if rng.random() < 0.5 else None
         if first is None or not countable(first):
-            pool = [x for x in ROLE_GLOSS if x not in same and countable(Item(x))]
+            pool = [x for x in ROLE_GLOSS if x not in same and countable(Item(x))
+                    and not (g3 and x == "hand_clap")]  # GEN 3: a clap is never counted (rule 4)
             first = _named_item(rng, str(_pick(rng, pool)))
     else:
         first = _extra(rng, bal, texture, said, set(), same)
@@ -653,7 +703,7 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
 
     # counts
     for it in items:
-        if countable(it) and cls != "long" and rng.random() < 0.25:
+        if countable(it) and cls != "long" and rng.random() < 0.25 and not (g3 and it.role == "hand_clap"):
             it.count = int(rng.choice([2, 3, 4]))
     counted = None
     if cls == "count":
@@ -667,7 +717,7 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
             words["count_form"] = {"item": None, "form": form}
     if cls == "long":
         target = int(rng.integers(9, MAX_EVENTS + 1))
-        hits = [it for it in items if countable(it)]
+        hits = [it for it in items if countable(it) and not (g3 and it.role == "hand_clap")]
         while ft.n_events(Intent([items], texture, "neutral"), V11) < target:
             if hits:
                 h = hits[int(rng.integers(len(hits)))]
@@ -679,7 +729,7 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
             if len(items) >= 12:
                 break
             items.append(_extra(rng, bal, texture, said, {it.role for it in items if it.role != ACT_ROLE}, same))
-            hits = [it for it in items if countable(it) and it.count < 6]
+            hits = [it for it in items if countable(it) and it.count < 6 and not (g3 and it.role == "hand_clap")]
 
     # unknown sounds (they take room in the label too)
     n_unknown = 0
@@ -715,6 +765,12 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
             _set_modifier(rng, it)
     if cls == "modifiers" and not any(it.level or any(getattr(it, f) for f in MOD_KEYS) for it in items):
         _set_modifier(rng, items[0])
+    if g3:  # a door slam is a slam: never a force, never said soft (17.66, rule 4)
+        for it in items:
+            if it.role == "door_slam":
+                it.force = None
+                if it.level in _SOFT_LEVEL:
+                    it.level = None
     if cls == "motion":
         _set_motion(rng, first)
     for it in items:
@@ -738,8 +794,10 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
 
     # place: legacy spaces only, never with a new bed said
     space = None
-    if cls != "long" and rng.random() < SPACE_P and not (said and texture in NEW_TEXTURES):
-        space = str(_pick(rng, nat.SPACE_SAY))
+    if g3 and bed_mode == "none":
+        pass  # GEN 3: a place is a setting, and a row with no background has none
+    elif cls != "long" and rng.random() < SPACE_P and not (said and texture in NEW_TEXTURES):
+        space = str(_pick(rng, place_options(texture if said else None) if g3 else nat.SPACE_SAY))
         if said and ((space in ft.INDOOR_SPACES and texture in ft.OUTDOOR_BEDS)
                      or (space in ("street", "forest", "field") and texture in ("room_cold", "fire"))):
             bed_mode = "unspecified"
@@ -751,7 +809,8 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
     words["bed_mode"] = bed_mode
 
     # bed level
-    if bed_mode == "said" and (cls == "bed_level" or rng.random() < BED_LEVEL_P):
+    if bed_mode == "said" and (cls == "bed_level" or rng.random() < BED_LEVEL_P) \
+            and not (g3 and intent.texture == "city_night"):  # GEN 3: rule 4 city_night_level
         intent.bed_level = str(_pick(rng, LEVELS))
 
     # mood
@@ -770,13 +829,30 @@ def _sample(rng: np.random.Generator, cls: str, bal: BalanceV11) -> Intent:
         natural = ft.label(" ", intent, V11).duration
         intent.duration = float(_pick(rng, [d for d in nat.DURATIONS if d >= natural] or [30]))
 
-    style = str(_pick(rng, nat.STYLE_CARDS))
+    styles = list(nat.STYLE_CARDS)
+    if g3:
+        styles = [s for s in styles if len(all_items) <= STYLE_MAX_SOUNDS_G3.get(s, len(all_items))]
+    style = str(_pick(rng, styles))
     if rng.random() < nat.PURPOSE_P:
         words["purpose"] = str(_pick(rng, nat.purposes_for(style)))
     words["style"] = style
     intent.words = words
     _tag_classes(intent)
     return intent
+
+
+def place_options(said_bed: str | None) -> list[str]:
+    """GEN 3 places that agree with the background: a place that sets its own bed (section 10)
+    only with that bed said, and no (place, bed) pair of PLACE_BED_CLASH."""
+    out = []
+    for s in nat.SPACE_SAY:
+        own = place_sets_bed(s)
+        if own and own != said_bed:
+            continue
+        if said_bed and (s, said_bed) in PLACE_BED_CLASH:
+            continue
+        out.append(s)
+    return out
 
 
 def _timing(rng, steps: list[list[Item]], words: dict) -> list[list[Item]]:
@@ -793,6 +869,11 @@ def _timing(rng, steps: list[list[Item]], words: dict) -> list[list[Item]]:
     if len(steps) > 1:
         opts += ["pause", "right_after"]
     hits = [it for it in all_items if not is_cont(it)]
+    if words.get("gen", GEN_LEGACY) >= GEN_NEXT:
+        # GEN 3: "with" only between two single hits that are not the same event (rule 4)
+        ones = [it for it in hits if it.count == 1]
+        pair = next(((x, y) for i, x in enumerate(ones) for y in ones[i + 1:] if not _same_event(x, y)), None)
+        hits = list(pair) if pair else []
     if len(hits) >= 2:
         opts.append("with")
     if not opts:
@@ -906,13 +987,15 @@ BG_UNSPECIFIED = "any background, ambience or setting, and do not say there is n
 
 def writer_row(rid: str, intent: Intent) -> dict:
     w = intent.words
+    gen = row_gen(intent)
+    g3 = gen >= GEN_NEXT
     items = _items(intent)
     num = {id(it): i + 1 for i, it in enumerate(items)}
     sounds = []
     prev_last = None
     for si, st in enumerate(intent.steps):
         for j, it in enumerate(st):
-            s: dict = {"n": num[id(it)], "sound": gloss(it)}
+            s: dict = {"n": num[id(it)], "sound": gloss(it, gen)}
             if countable(it):
                 s["times"] = it.count
                 hint = nat._count_say(intent, num[id(it)] - 1, it)
@@ -951,9 +1034,9 @@ def writer_row(rid: str, intent: Intent) -> dict:
     mode = w.get("bed_mode")
     row: dict = {"id": rid, "style": w["style"], "style_card": nat.STYLE_CARDS[w["style"]], "sounds": sounds}
     if mode == "said":
-        row["background"] = BED_GLOSS[intent.texture]
+        row["background"] = bed_gloss(intent.texture, gen)
         if intent.bed_level:
-            row["background_level"] = BED_LEVEL_GLOSS[intent.bed_level]
+            row["background_level"] = (BED_LEVEL_GLOSS_G3 if g3 else BED_LEVEL_GLOSS)[intent.bed_level]
     elif mode == "none":
         row["background"] = "none: say there is no background (dry, isolated, nothing behind it)"
     if w.get("mood_said"):
@@ -987,9 +1070,16 @@ def writer_row(rid: str, intent: Intent) -> dict:
     if not any(it.level or it.force for it in items):
         must_not.append("how loud or how hard anything is")
     if not any(it.motion for it in items):
-        must_not.append("a movement (coming closer, moving away, passing by, fading)")
+        if g3 and any(it.role in lx.OWN_MOTION for it in items):
+            # a car driving past or a whoosh moves by itself: its own movement is never banned
+            must_not.append("a movement (coming closer, moving away, fading) other than the passing that a "
+                            "sound's own description already says")
+        else:
+            must_not.append("a movement (coming closer, moving away, passing by, fading)")
     if not any(getattr(it, f) for it in items for f in ("size", "rate", "pitch", "tone")):
-        must_not.append("a size, speed, pitch or tone")
+        own_size = g3 and any(_SIZE_WORDS.search(s["sound"]) for s in sounds)
+        must_not.append("a size, speed, pitch or tone"
+                        + (" (a size word in a sound's own description, like 'small', is fine)" if own_size else ""))
     if mode == "said" and not intent.bed_level:
         must_not.append("how loud or strong the background is")
     row["must_not"] = must_not
@@ -1320,9 +1410,10 @@ def new_roles_named(text: str) -> dict[str, str]:
 
 
 def _row_glosses(intent: Intent) -> list[str]:
-    g = [gloss(it) for it in _items(intent)]
+    gen = row_gen(intent)
+    g = [gloss(it, gen) for it in _items(intent)]
     if intent.words.get("bed_mode") == "said":
-        g.append(BED_GLOSS[intent.texture])
+        g.append(bed_gloss(intent.texture, gen))
         g += list(lx.BED_WORDS.get(intent.texture, ()))
     return g
 
@@ -1398,7 +1489,7 @@ def mask_v11_collisions(text: str, intent: Intent) -> str:
 def mask_own_kitchen(text: str, intent: Intent) -> str:
     """'kitchen' inside a row's own sound name ("a kitchen blender") is not a place."""
     for it in _items(intent):
-        for m in _OWN_KITCHEN.finditer(gloss(it)):
+        for m in _OWN_KITCHEN.finditer(gloss(it, row_gen(intent))):
             noun = re.escape(m.group(1).rstrip("s"))
             text = re.sub(rf"\bkitchen(?=\s+(?:\w+\s+)?{noun}s?\b)", " ", text, flags=re.I)
     return text
@@ -1461,7 +1552,7 @@ def check_material_v11(text: str, intent: Intent) -> str | None:
     """A material word right before an act item's object noun is that item's said material."""
     low = text.lower()
     items = _items(intent)
-    others = " ".join(gloss(x).lower() for x in items if x.role != ACT_ROLE)
+    others = " ".join(gloss(x, row_gen(intent)).lower() for x in items if x.role != ACT_ROLE)
     for it in items:
         if it.role != ACT_ROLE or not it.obj:
             continue
@@ -1621,7 +1712,8 @@ def rule4_reasons(intent: Intent) -> list[str]:
                     out.add("with_counted")
                 if _same_event(it, prev):
                     out.add("with_identical")
-            if it.role.startswith("footsteps") and it.on:
+            if it.role.startswith("footsteps") and it.on \
+                    and not (row_gen(intent) >= GEN_NEXT and it.role == "footsteps"):  # GEN 3 gloss: one surface
                 out.add("footsteps_on")
             if it.role == "hand_clap" and it.count > 1:
                 out.add("clap_count")
