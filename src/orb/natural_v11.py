@@ -41,7 +41,7 @@ from .spacewords import read_space as _read_space
 def read_space(text: str):
     """The place reader of the tranche-2 checks: the prompt path's rules (V2_RULES)."""
     return _read_space(text, rules=V2_RULES)
-from .unknowns import find_unknowns
+from .unknowns import find_unknowns, kind_of
 
 V11 = ft.V11
 MAX_EVENTS = V11.max_events  # 16
@@ -1327,13 +1327,120 @@ def _row_glosses(intent: Intent) -> list[str]:
     return g
 
 
+# -- checker word collisions (tranche 2, v11 checks only) ----------------------------
+# Each entry only loosens: it masks a word that the foreign-sound check read as
+# another sound although the text means something else, or licenses a row's own
+# sound word. Tranche 1 (`natural_prompts`) is untouched. Kept rejecting on
+# purpose: "traffic light" next to traffic, a hammer on something that is not a
+# nail, "many" / "lots of" read as 6.
+_V11_FALSE_FRIENDS = [
+    (re.compile(r"\b(?:the|a|same)\s+type\b(?!\s+(?:on|away|out|up|it|of)\b)", re.I), "kind"),
+    (re.compile(r"\bsplash\s+screens?\b", re.I), "start screen"),
+    # a question starting with "Can" (case kept: "Can" the noun stays a can)
+    (re.compile(r"(^|[.!?\n]\s*)Can(?=\s[^.!?\n]*\?)"), r"\1Could"),
+    (re.compile(r"\bchests?\s+of\s+drawers\b", re.I), "dresser"),
+    (re.compile(r"\b(?:in|into|on|through|against|across)\s+(?:your|my|his|her|their|our|one's)\s+chests?\b", re.I),
+     "in the body"),
+    (re.compile(r"\bstirr\w*\s+(?:up\s+)?(?:the\s+)?(?:air|leaves|dust|curtains?|branches|grass|wind)\b", re.I),
+     "moving the air"),
+    # a sound that cuts out stops; scissors cut out shapes (an object follows)
+    (re.compile(r"\b(?:cuts?|cutting)\s+out\b(?=\s*(?:[.,;:!?)]|$|and\b|then\b|as\b|abruptly\b|suddenly\b|"
+                r"completely\b|again\b|after\b|at\b|before\b|when\b|while\b|with\b|mid\w*\b))", re.I), "stops"),
+    (re.compile(r"\bslic(?:e|es|ing|ed)\s+through\s+the\s+air\b", re.I), "moving through the air"),
+    (re.compile(r"\b(?:water|tap|faucet|liquid|stream|trickle)\s+(?:\w+\s+)?dribbl\w*|\bdribbl\w*\s+(?:of\s+)?water\b",
+                re.I), "water trickling"),
+]
+# rain that drums on a surface is rain, not a drum kit (the unknowns' music pattern)
+_RAIN_DRUM = re.compile(r"\b(rain\w*|raindrops?|hail\w*|drops|downpour)\b([^.;!?\n]{0,40}?)\bdrums?\b"
+                        r"(?=\s+(?:down\s+)?(?:on|onto|against|upon|across|over)\b)", re.I)
+_WHISTLE = re.compile(r"\bwhistl(?:e|es|ed|ing)\b", re.I)
+_WHISTLE_BLOWN = re.compile(r"\b(?:referee|coach|police|sports|pea|tin|final)\s*'?s?\s+whistle|"
+                            r"\bblow\w*\s+(?:a|the|his|her|their)\s+whistle", re.I)
+_LEAK = re.compile(r"\bleak(?:s|ing|ed|y)?\b", re.I)
+_DRIP = re.compile(r"\bdrip\w*|\btaps?\b|\bfaucets?\b", re.I)
+_BUBBLE_POP = re.compile(r"\bbubbles?\s+pop(?:s|ping|ped)?\b|\bpop(?:s|ping|ped)?\s+(?:of\s+)?bubbles?\b", re.I)
+_GURGLE = re.compile(r"\bgurgl\w*", re.I)
+_DRAIN_WORD = re.compile(r"\bdrains?\b|\bplughole\b|\bsinks?\b", re.I)
+_WATER_ROLES = {"bubbles", "trickle", "bottle_fill", "pouring_water", "boiling_water", "tap_running", "bath_filling"}
+_WATER_BEDS = {"stream", "river", "creek", "underwater"}
+_BOOK_WORDS = re.compile(r"\b(?:note|paper|text|story|picture|hard|exercise)?books?\b|\bhardcovers?\b|\bpages?\b", re.I)
+_PLACED = re.compile(r"\bplac(?:e|es|ed|ing)\b(?:\s+down)?", re.I)
+_STIR = re.compile(r"\bstirr?\w*", re.I)
+_OWN_KITCHEN = re.compile(r"\bkitchen\s+(\w+)", re.I)
+
+
+def mask_v11_collisions(text: str, intent: Intent) -> str:
+    """The text with the tranche-2 word collisions masked (see `_V11_FALSE_FRIENDS`)."""
+    for rx, rep in _V11_FALSE_FRIENDS:
+        text = rx.sub(rep, text)
+    text = _RAIN_DRUM.sub(r"\1\2patters", text)
+    items = _items(intent)
+    roles = {it.role for it in items}
+    acts = {it.action for it in items if it.role == ACT_ROLE}
+    objs = {it.obj for it in items if it.role == ACT_ROLE}
+    if roles & {"kettle_whistle", "wind_whistle"} and not _WHISTLE_BLOWN.search(text):
+        text = _WHISTLE.sub(" ", text)
+    if roles & {"hiss", "steam"} and not _DRIP.search(text):
+        text = _LEAK.sub(" ", text)
+    if "bubbles" in roles:
+        text = _BUBBLE_POP.sub(" bubbles ", text)
+    if "drain" not in roles and (roles & _WATER_ROLES or intent.texture in _WATER_BEDS) and not _DRAIN_WORD.search(text):
+        text = _GURGLE.sub(" ", text)
+    if "book" in objs:
+        text = _BOOK_WORDS.sub(" ", text)
+    if "place" in acts:
+        text = _PLACED.sub(" ", text)
+    if "stir" in acts:
+        text = _STIR.sub(" ", text)
+    return mask_own_kitchen(text, intent)
+
+
+def mask_own_kitchen(text: str, intent: Intent) -> str:
+    """'kitchen' inside a row's own sound name ("a kitchen blender") is not a place."""
+    for it in _items(intent):
+        for m in _OWN_KITCHEN.finditer(gloss(it)):
+            noun = re.escape(m.group(1).rstrip("s"))
+            text = re.sub(rf"\bkitchen(?=\s+(?:\w+\s+)?{noun}s?\b)", " ", text, flags=re.I)
+    return text
+
+
+def check_unknowns_v11(text: str, intent: Intent) -> str | None:
+    """As `natural_prompts.check_unknowns`, but an asked-for mention is matched by its label
+    and kind (found by `find_unknowns`), not by its literal text (0007-001)."""
+    roles = {it.role for it in _items(intent)}
+    asked = intent.words.get("unsupported", [])
+    allowed = {u["label"] for u in asked}
+    for u in asked:
+        allowed |= {n.label for n in find_unknowns(u["text"])[1]}
+    # each asked-for mention may be said once under another label of its kind
+    # ("crowd chatter" for "crowd chatting"), never as a second sound of that kind
+    spare = Counter(u.get("kind") or kind_of(u["label"]) for u in asked)
+    notes = find_unknowns(nat.mask_sign_off(_RAIN_DRUM.sub(r"\1\2patters", text)))[1]
+    for n in notes:
+        if not n.closest and n.label in allowed:
+            spare[n.kind] -= 1
+    for n in notes:
+        if n.closest:
+            if not set(roles_named(n.closest)) <= roles:
+                return f"'{n.said}' would put in {n.closest}"
+        elif n.label not in allowed:
+            if spare[n.kind] <= 0 or n.kind == "other":
+                return f"mentions {n.label} ('{n.said}'), intent has no such mention"
+            spare[n.kind] -= 1
+    return None
+
+
 def check_foreign_v11(text: str, intent: Intent) -> str | None:
-    masked = nat.mask_bed_own(nat.mask_false_friends(text), intent)
+    masked = nat.mask_bed_own(nat.mask_false_friends(mask_v11_collisions(text, intent)), intent)
     _, hint = read_space(masked)
     if hint and hint.phrase:
         masked = masked.replace(hint.phrase, " ")
     for u in intent.words.get("unsupported", []):
         masked = re.sub(re.escape(u["text"].removeprefix("a ").removeprefix("an ")), " ", masked, flags=re.I)
+    for n in find_unknowns(masked)[1]:
+        if n.label in {u["label"] for u in intent.words.get("unsupported", [])} or \
+                n.kind in {u.get("kind") for u in intent.words.get("unsupported", [])}:
+            masked = masked.replace(n.said, " ")
     for it in _items(intent):
         if it.role == ACT_ROLE:
             masked = _mask(masked, _act_words(it))
@@ -1393,7 +1500,7 @@ def distance_word(text: str) -> str | None:
 
 
 def check_space_v11(text: str, intent: Intent) -> str | None:
-    _, hint = read_space(text)
+    _, hint = read_space(mask_own_kitchen(text, intent))
     want = intent.words.get("space")
     dw = distance_word(text)
     if dw:
@@ -1416,7 +1523,10 @@ _ONLY_RX = re.compile(r"\b(?:only this|just this|nothing else|on (?:its|their) o
 def flags_v11(text: str, intent: Intent) -> list[str]:
     """Not rejects, counted: a force word with no force or loudness in the row, an exclusivity phrase."""
     out = []
-    if not any(it.force or it.level for it in _items(intent)) and _FORCE_WORDS.search(text):
+    # a force word that is the row's own gloss ("a door slamming shut") is the sound's name, not a force
+    own = {w.lower()[:4] for g in _row_glosses(intent) for w in _FORCE_WORDS.findall(g)}
+    said = [w for w in _FORCE_WORDS.findall(text) if w.lower()[:4] not in own]
+    if not any(it.force or it.level for it in _items(intent)) and said:
         out.append("force word")
     if _ONLY_RX.search(text):
         out.append("exclusivity phrase")
@@ -1432,7 +1542,7 @@ def check_text_v11(text: str, intent: Intent, banned: set[str] | frozenset[str] 
     r = check_bg_unspecified(text, intent.words.get("bed_mode"))
     if r:
         return r
-    for chk in (check_numbers_v11, nat.check_unknowns, check_material_v11, check_foreign_v11, nat.check_mood):
+    for chk in (check_numbers_v11, check_unknowns_v11, check_material_v11, check_foreign_v11, nat.check_mood):
         r = chk(text, intent)
         if r:
             return r
