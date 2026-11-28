@@ -369,7 +369,7 @@ These settle every case the blind v3 labelers reported. They are part of the law
 - E11. A hedge with no level word ("shaking a little") → the plain low level of the verb's column.
 - E12. "almost silent" → FORCE vlow (bed_level vlow on a bed).
 - E13. "close mic", "close-miked" → distance near.
-- E14. An adjective after a sound noun or after a comma is read as if before the noun it describes: a size word → SIZE (S1), another level word → FORCE; at the very end of the prompt, C11.
+- E14. An adjective after a sound noun or after a comma is read as if before the noun it describes, in its own column and with no `null`: a size word → SIZE (S1), a TONE, RATE or PITCH word → that column, a force word → FORCE; at the very end of the prompt, C11 (amended by 17.18).
 - E15. "far, then closer, then right over" → one event, motion approach; three events only when three sounds are separated in time.
 - E16. "slowly", "slow" on a moving continuous source → RATE `["low", null]`.
 - E17. "medium", "moderately" are hedges (`HEDGES`): plain level ("medium loud" → FORCE high).
@@ -409,11 +409,208 @@ These settle every case the blind v3 labelers reported. They are part of the law
 
 **L. Long scenes (12 to 16 or more sounds).**
 - L1. One wanted sound per distinct source the prompt says, each counted by section 9 and B. Sounds a scene only implies are not written, not even in `optional`.
-- L2. `optional` holds only sounds said as a possibility ("maybe a dog"), B11 sounds that are not wanted, and over-limit sounds (L3).
-- L3. More than 16 distinct sounds said: the first 16 in prompt order are `sounds`; each further named sound goes to `optional` as its role name; each further unknown sound is folded into a kept unknown sound of the same kind (its hi + 1), or left out when none of its kind is kept. Tag `over_limit`.
+- L2. `optional` holds only sounds said as a possibility ("maybe a dog"), B11 sounds that are not wanted, and over-limit sounds (L3). An unknown sound there is `{"role": ["unknown"], "kind": [...]}` with no count (17.29). L1, L2, L5 and L7 hold for every row, not only long scenes (17.28).
+- L3. More than 16 distinct sounds said: the first 16 in prompt order are `sounds`; each further named sound goes to `optional` as its role name; each further `act` goes to `optional` as a full sound object with no count; each further unknown sound is folded into a kept unknown sound of the same kind (its hi + 1), or, when none of its kind is kept, goes to `optional` as an unknown of its kind (17.30). Tag `over_limit`.
 - L4. Lower bounds adding up to more than 16: lower the largest lower bound first, one at a time, never below 1, until they add up to 16; upper bounds stay. Tag `over_limit`.
 - L5. `order` over many sounds: group the sounds by the sequence words and write the pairs between neighbouring groups only (every sound of group k before every sound of group k + 1). Sounds said with "while", "and", "as", "in the background" are in no pair.
 - L6. A sound said as the background ("traffic in the background", "rain outside") is the bed, not an event. Two beds said → both (C14).
 - L7. Duration only when said (N3). The scene's place gives one space for the whole row.
 
-**W. Waiting lists.** Until a role, bed or word exists, label by G6, D10 or `unknown`; never invent a name. Roles: generic UI beep, robot beep, car lock beep, elevator ding, phone notification ding, level-up chime, menu hover, wrong-answer buzzer, magic sparkle, singing bowl, lightning strike, cannon, balloon pop, rubber stamp, rubbery stretch, windscreen wipers, candle blown out, rumble, clunk, clack, flame whoosh, stapler, spike trap, typewriter, carriage wheels, falling snow, ropes creaking, gravel under tyres, fizzing into a glass, waterfall, lake water lapping, wind chimes, train or steam whistle, grandfather clock chime. Beds: market, bar or cafe crowd, swamp, waterfall, lake shore. Words: deadbolt, pen, shoe, rope, shutter (objects); lino, slate (materials); pick up, throw, scatter, spill (actions); shiny, magic (mood). Outer space: space `["none"]`, tag `rule_gap`.
+**W. Waiting lists.** Until a role, bed or word exists, label by G6, D10 or `unknown`; never invent a name. Roles: generic UI beep, robot beep, car lock beep, elevator ding, phone notification ding, level-up chime, menu hover, wrong-answer buzzer, magic sparkle, singing bowl, lightning strike, cannon, balloon pop, rubber stamp, rubbery stretch, windscreen wipers, candle blown out, rumble, clunk, clack, flame whoosh, stapler, spike trap, typewriter, carriage wheels, falling snow, ropes creaking, gravel under tyres, fizzing into a glass, waterfall, lake water lapping, wind chimes, train or steam whistle, grandfather clock chime (G15 names it). Beds: market, bar or cafe crowd, swamp, waterfall, lake shore. Words: deadbolt, pen, shoe, rope, shutter (objects); lino, slate (materials); pick up, throw, scatter, spill (actions); shiny, magic (mood). Outer space: space `["none"]`, tag `rule_gap`.
+
+## 17. Addendum: rulings on the conformance open points and the training-data findings (2026-11-28)
+
+Every example here is invented. Each rule names its touch tag (`r17-N`): the re-check pass takes the rows that selection picks out of the 19 conformed files and applies the rule to them. Where a rule overturns a labeler or a settler, the overturned reading is named by batch, never by prompt. Where section 15 or 16 already decides a point, the rule names it and adds nothing. Section 17 wins over sections 15 and 16 where they differ.
+
+**Counts**
+- 17.1 A REPEAT verb followed by a particle that makes it a change of state (off, on, open, shut, closed) is one event: `[1, 1]`. "the lid bangs open" → act open, FORCE high, `[1, 1]`. Settler 13's `[2, 4]` is overturned. (r17-1)
+- 17.2 B4 goes by the verb, whatever the article. "a heavy door thumps" → act hit `[2, 4]`, because thump is a REPEAT verb. Settler 09's b3-284 stands. Reason: this is one test that every labeler applies the same way, and the article does not count repeats. (r17-2)
+- 17.3 These verbs join the B4 lists (`label-tables.json`): one-shot hit, slap, flop, lock, unlock, pass; repeat tick, clank, clang, jingle, flap, chime. Any other verb → `[1, 4]` + `rule_gap`. A passive participle counts as the gerund ("keys jingled" = "jingling"). (r17-3)
+- 17.4 A trailing gerund on thunder ("thunder rolling") is B15: `[1, 1]`. A movement verb is not a sound verb. Two thunders at different distances joined by "then" are separate events. "distant thunder, then a crack overhead" → two `thunder` events. (r17-4)
+- 17.5 A role whose name is plural, said as its own bare plural ("hooves", "coins jingling"), → `[1, 1]`. Settler 02 is overturned. (r17-5)
+- 17.6 B2 group words: "a load of", "a bunch of", "a pile of" count as group words. The range applies to each noun when the things sound separately. A bunch shaken as one is one event. Scattering debris is B9. "a bunch of keys shaken" → act shake, obj key, `[1, 1]`. (r17-6)
+- 17.7 Things that move as one unit are one event: `[1, 1]`. B14 is only for things that sound separately. "the double doors swing shut" → one act close. (r17-7)
+- 17.8 Unknown counts:
+  - a call (voice or animal, human gerunds included) → `[1, 4]`;
+  - a machine or other with a REPEAT verb → `[1, 4]`, else `[1, 1]`;
+  - a bare plural unknown → `[1, 4]`;
+  - a vague count word → `[1, hi]`; an exact word or number → exact;
+  - B6 counts the repeats unless the doubled word names one cue;
+  - "a burst of" on a voice → `[1, 1]`;
+  - two unsupported sources → two unknowns.
+  
+  Example: "a robot whirring" → unknown machine `[1, 1]`; "robots beeping" → `[1, 4]`. (r17-8)
+- 17.9 "maybe" or "perhaps" before a number is B5. "perhaps three knocks" → `[2, 4]`. (r17-9)
+- 17.10 "now and then" on a continuous sound → `[2, 4]`. Labeler 18 is overturned. An occasional pop inside `fire_crackle` is B15 and adds no event. "a kettle hissing now and then" → `[2, 4]`. (r17-10)
+- 17.11 "again" adds one to the count of the sound it follows and sets no `order`. "a knock, and again" → knock `[2, 2]`. (r17-11)
+- 17.12 A singular repeating noun takes a run, `[2, 4]` with RATE and no `rule_gap`, when it carries a rate or regularity word or reads "the X of". Otherwise it is `[1, 1]`. "a steady drip" → water_drop `[2, 4]`; "a drip" → `[1, 1]`. (r17-12)
+- 17.13 A role list of mixed kinds, or act + role, takes the union of the ranges. A count word applies to the whole sound. `["water_drop", "dripping_tap"]` with "drips" → `[1, 4]`. (r17-13)
+- 17.14 A clock striking with the hour unsaid → `[1, 12]`. "the town clock strikes" → `["church_bell", "bell"]` `[1, 12]`. (r17-14)
+- 17.15 A number on things produced is exact. "a printer spits out three pages" → `[3, 3]`. (r17-15)
+- 17.16 A re-check pass adds or removes `rule_gap` or `over_limit` only where a ruling names it. This rule touches no rows by itself.
+
+**Levels**
+- 17.17 E16 applies only to travelling sources. Footsteps, stationary acts and hit runs get plain RATE `["low"]`. "fast" on a continuous source → RATE `["high"]`. "slow footsteps" → footsteps RATE `["low"]`. This replaces any `null` in a RATE list. (r17-17)
+- 17.18 E14 is amended: the word goes in its own column, with no `null`. "bright" → TONE high, no mood. A trailing word followed by a use clause is C11. "a chime, bright" → TONE `["high"]`. (r17-18)
+- 17.19 Two level words → list both, with no `null`. When there are two beds, list the level only on the bed it is said of. "soft to loud thuds" → FORCE `["low", "high"]`. (r17-19)
+- 17.20 "no sudden loud bits" is E1: FORCE, and `bed_level` too when a bed is said. Settler 18 wins over reader R2 in batch 18. A sound the rule exempts keeps its own value. (r17-20)
+- 17.21 A level on a scene noun ("a quiet scene") is C11. "drama" and "comic" set nothing. (r17-21)
+- 17.22 "a bit of" on a bed → `bed_level` low. "some" sets nothing. A silent room → vlow. A hedge on an unknown sets nothing. "a bit of wind" → bed wind, bed_level `["low"]`. (r17-22)
+- 17.23 Fades:
+  - builds, grows, swells → fade_in;
+  - dies down, trails off, slowly stops → fade_out;
+  - a vehicle stopping → approach;
+  - a swell that passes → nothing;
+  - a swell then a fade → `["fade_in", "fade_out"]`;
+  - a pass wins over a fade;
+  - weather that "picks up" changes the bed only.
+  
+  Example: "an engine that slowly stops" → engine, motion approach. (r17-23)
+- 17.24 "over N seconds" with a change verb → duration N. "rain building over 6 seconds" → duration 6. (r17-24)
+
+**Order**
+- 17.25 throughout, the whole time and until never set order. "a fan humming until the door shuts" → no pair. (r17-25)
+- 17.26 These join the F1 sequence words: start with, begin with, last thing, last of all, lastly, to finish, next, near the end. (r17-26)
+- 17.27 A group runs to the next sequence word or to the end of the sentence. A sentence with no sequence word joins no pair. A "then" inside one list item orders that item only. "after X" orders X only. Pairs are between neighbouring groups only, in every scene. "Rain. A door, then steps." → only door < steps. (r17-27)
+
+**Long-scene rules for every row**
+- 17.28 L1, L2, L5 and L7 hold for every row. A verb whose sound is a listed role makes that sound wanted. (r17-28)
+- 17.29 An unknown said as a possibility → `optional` `{"role": ["unknown"], "kind": [...]}`, with no count. Labeler 18's "leave it out" is overturned, because the scorer fails unknown events that nothing takes. "maybe a hum" → optional unknown machine. The checker is changed to match (`label_defects`). (r17-29)
+- 17.30 L3: an over-limit act goes to `optional` as a full sound object with no count. An over-limit unknown is folded into a kept unknown of its kind; if there is none, it goes to `optional` as an unknown of its kind. The checker is changed to match. (r17-30)
+- 17.31 L4 lowers the bound one step at a time, always on the current largest lower bound. A tie goes to the first sound in prompt order. Each alt is lowered on its own. (r17-31)
+- 17.32 G4 wins over L1. G4 also applies to a part named separately with no verb. Write G4's alt whenever the parent has any wanted event. (r17-32)
+
+**Places and beds**
+- 17.33 The scene's place:
+  - it is the place with the most sounds said, ties to the last;
+  - it is the listener's place;
+  - a relative place → `["next_room", <listener place>]`;
+  - a house used as an outdoor landmark gives no living_room, and a landmark under the sound gives no space;
+  - "enters" is approach only when the listener is in that place;
+  - an alt that reads a place gives its own space;
+  - "two houses away" → distance far, no space.
+  
+  Example: "in the kitchen, a radio next door" → space kitchen; radio distance far. (r17-33)
+- 17.34 A place said before its own surface ("kitchen tiles") gives the place, plus E18 and ON. A place said before a thing is C7. A place word on a place keeps only the head. A material on the ground → ON. A beach or shore → ocean bed, field space. "steps on the beach" → bed ocean, space field. (r17-34)
+- 17.35 Storm parts → every bed said, wind included. R1 in batch 15 is overturned. Rain on a surface plus thunder → bed unsaid. Rain on a surface plus other sounds → bed unsaid unless a bed word is said separately. (r17-35)
+- 17.36 Alts:
+  - a C6 alt gives only bed and bed_level;
+  - a C12 alt adds the event and keeps the base bed;
+  - a bed alt drops the event it replaces, restates `order` and keeps the other beds;
+  - a C11 alt repeats FORCE;
+  - there is no safety alt for a merged run and no alt for a cue word.
+  
+  (r17-36)
+- 17.37 G8:
+  - base: `fire_crackle` plus the other beds;
+  - alt: bed fire indoors, campfire outdoors, both when the place is unsaid; the alt drops the event;
+  - fireplace or hearth: base `fire_crackle` + bed fire, alt `{"sounds": [], "bed": ["fire"]}`;
+  - base and alt swapped counts as a change;
+  - a burning sound → `fire_crackle`; a flame whoosh → `whoosh`.
+  
+  Example: "a crackling campfire by a stream" → base fire_crackle + bed stream; alt bed `["campfire", "stream"]`. (r17-37)
+- 17.38 "X room tone" → room_cold, space X. A plain room or hallway → bed unsaid. Streets and stadiums → bed unsaid. A gloss phrase wins over C4. "kitchen room tone" → bed room_cold, space kitchen. (r17-38)
+- 17.39 A night clock time → night. Dawn and morning → no bed. "a clock at 3 am" → bed night. (r17-39)
+- 17.40 "far left" → pan only; "far" alone → distance; upstage → nothing. One pan phrase applies to each sound listed with it. (r17-40)
+
+**Material and object**
+- 17.41 Adjectives ending in -y, and metallic → MAT, with no `null`. "a tinny clank" → MAT metal. (r17-41)
+- 17.42 Parts:
+  - a body part of the same thing takes the whole's MAT and SIZE; fittings do not;
+  - a size word on the sound noun wins;
+  - footwear, feet and paws → no MAT;
+  - when obj is the door, a key gives no material;
+  - a use clause supplies no obj.
+  
+  Example: "the oak chest's lid shuts" → MAT wood. (r17-42)
+- 17.43 D10 gives one value: pen → pencil. laminate, vinyl, lino and linoleum → plastic; tarmac → concrete; slate → stone. These words leave the W list. (r17-43)
+- 17.44 Containers:
+  - D7 covers any container landed in or filled, and applies to the whole sound. R2 in batch 16 is overturned;
+  - a container noun that is a material → ON;
+  - a liquid content → ON water;
+  - D8 covers furniture and floors;
+  - a driven nail → `hammer_nail` (there is no nail object);
+  - a tool in a vessel: if a vessel is said anywhere → obj that vessel.
+  
+  Example: "coins dropped into a jar" → coin_drop, obj jar. (r17-44)
+- 17.45 A size word on a walker or on footwear → SIZE on the footsteps. The agent's own word wins. "a giant's boots on stone" → footsteps SIZE high. (r17-45)
+
+**Roles**
+- 17.46 A W-list sound → unknown unless G6, G15, E5 or D10 names a role. Wind chimes → unknown other. (r17-46)
+- 17.47 Cues:
+  - a notification or elevator ding → `["bell", "ui_pop"]`;
+  - ka-ching → bell;
+  - a generic UI beep → ui_pop;
+  - a robot beep, a car lock, a cannon, a ship's horn, a train whistle → unknown machine;
+  - a cue followed by a simile → the cue; R1 in batch 08 is overturned;
+  - a manner adverb inside a simile sets nothing.
+  
+  (r17-47)
+- 17.48 A singing bowl → act hit, obj bowl, MAT metal. (r17-48)
+- 17.49 Logs or rubble settling → act drop, obj log, `[2, 4]`. Wood or a building settling → wood_creak. (r17-49)
+- 17.50 An animal walking → footsteps or hooves, plus E7 and section 6. "a dog trotting on gravel" → footsteps, ON gravel. (r17-50)
+- 17.51 "slam" on a role that is its own sound → that role, with no FORCE. On an act → FORCE high. "the cabinet slammed" → cabinet_close. (r17-51)
+- 17.52 "pulling away" → engine, motion recede. A door tied to a car → car_door; any other door → act close door. A B11 sound takes the motion of what carries it. (r17-52)
+- 17.53 A mood word inside a use clause sets mood. "a pop for a cute app" → mood cute. (r17-53)
+- 17.54 A source that equals the bed's gloss → the bed only. "the sea's waves" with bed ocean → no wave_crash event, unless the waves are counted. (r17-54)
+- 17.55 For a verb noun, the verb said decides. The action the noun implies is a second choice. (r17-55)
+- 17.56 "bump-bump" on a fall is a B6 count, with no alt for a single fall. A cue name said twice is one cue. (r17-56)
+- 17.57 A floorboard → wood_creak (legacy). (r17-57)
+- 17.58 D2: any comma segment that adds events counts as a later clause. (r17-58)
+- 17.59 Already decided, nothing added:
+  - an error buzz with an action → G5;
+  - body noises, unknown fields, chatter with murmur, champagne, indoor chatter → section 8;
+  - "idling low" PITCH and a vehicle with no size → section 6;
+  - "closer" → E8;
+  - also decided: C15 and N1; A1; D11; C1 and 15.6; "a few" and "a couple" by section 9; B1; E9;
+  - spacebar, chalk, ruler, rope → D10;
+  - C2 and C4; G2;
+  - a creature's non-vocal sound → G12;
+  - a burp simile → G9.
+- 17.60 Second looks (rows named by id): b3-284, b3-524, b3-623, b3-634, b3-182. Re-check each under 17.1 to 17.59. (r17-60)
+
+**Training-data findings (gen2-final, "Open findings for integration")**
+- 17.61 Home beds. The law (section 10's table of new roles) and the scorer (`labelscore.home_bed`) already agree with the data:
+  - engine_rev → traffic;
+  - hail and rain_on_roof → rain;
+  - wind_howl and wind_whistle → wind;
+  - trees_rustle → forest.
+  
+  Only the tables export was wrong: it read `freetext.HOME` alone. `label-tables.json` HOME_BED now comes from `labelscore.home_bed`, which is the scorer's own reading. "hail on a skylight" with no bed word → no bed needed; the hail's home is rain. No label changes; no touch.
+- 17.62 The counting kind (B1; `ROLE_KIND` in the tables; the renderer and the scorer are unchanged):
+  - whoosh, swell and noise_sweep are one gesture each and count like hits. "three whooshes" → `[3, 3]`; "whooshes" → `[2, 4]`;
+  - hooves, coins_jingle, microwave_beep, drill, hammer_nail, skateboard_roll, ping_pong and bouncing_ball are one event each whose sound is itself a run, so they count like continuous sounds. "a drill whirring" → `[1, 1]`; "hammering" → `[1, 1]`; "a ball bouncing" → `[1, 1]`;
+  - a number or a count word still counts events. "two drills" → `[2, 2]`.
+  
+  This matches what the data does. (r17-62)
+- 17.63 Rain on a surface (C6 names the role by the surface the rain is heard on):
+  - an umbrella, or a hood or parasol held overhead → `rain_on_umbrella`;
+  - a tent → `rain_on_roof`, ON fabric;
+  - a tarp → `rain_on_roof`, ON plastic;
+  - a car roof or a tin roof → `rain_on_roof`, ON metal;
+  - a window or windscreen → `rain_on_window`.
+  
+  "rain drumming on a tent" → `rain_on_roof`, ON fabric, never `rain_on_umbrella`. The 18 training readings with `rain_on_umbrella` for a tent are wrong. (r17-63)
+- 17.64 The roles that stay hit and are never counted in the data (toilet_flush, shell_drop, bottle_open_fizz, car_pass, door_open_creak, chair_scrape, sliding_door, bed_creak) are counted by B as written. "two toilet flushes" → `[2, 2]`. unknown is counted by B7 and 17.8, not by kind. This is a gap in the data's coverage, not a change to any label. No touch.
+- 17.65 D5 is tied to the role noun. A role's own material (ROLE_OWN_MATERIAL) is dropped as the bare role only when the material is said of that role's own noun (`ROLE_OWN_NOUN` in the tables). For a role with an empty list, the material is the sound itself. A material said of another thing is not the role's own:
+  - it is ON when the sound strikes or lands on that thing (N1);
+  - otherwise it sets nothing for this sound.
+  
+  "a wooden door slams" → door_slam, MAT dropped. "a door slams against a metal frame" → door_slam, ON metal. The probe in the data must check the noun before it drops anything. (r17-65)
+- 17.66 Code versus act, in one place. These eight roles each name one action on one object (`CODE_ACT` in the tables):
+  - door_slam = close door;
+  - cup_set_down = place cup;
+  - paper_tear = tear sheet;
+  - cabinet_close = close cabinet;
+  - book_close = close book;
+  - glass_break = break pane;
+  - bouncing_ball = bounce ball;
+  - knock = knock door.
+  
+  How to label:
+  - A blind label for that sound on that object writes the role list `[R, "act"]`, with that ACTION and OBJ, plus FORCE as said. The scorer then takes either the code or the act. "the cupboard door slams" → `{"role": ["door_slam", "act"], "action": ["close"], "obj": ["door"]}`, no FORCE (17.51). "she sets her mug down" → `["cup_set_down", "act"]`, action place, obj cup.
+  - When the object differs, or a material is said that the role does not take, the label is act alone. "a drawer slams" → act close, obj drawer, FORCE high.
+  - A training label has one target: the role when its own sound word or phrase is said (slam, knock, tear, shatter, bounce, set down, a book or cabinet closing); otherwise the act.
+  
+  G5 (two descriptions of one event) and G7 are unchanged. (r17-66, r17-66b)
+- 17.67 An unnamed object has no obj: `-`, never the nearest listed object. D10 applies only when the prompt names a thing: paper → sheet (named), pen → pencil. "something dropped on the floor" → act drop, no obj, never block. (r17-67)

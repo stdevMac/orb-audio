@@ -28,8 +28,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-from orb.labelscore import FIELDS, LEVEL_FIELDS, UNSAID, check_row, is_v3  # noqa: E402
+from check_labels import label_defects as check_row  # noqa: E402  (the label checker, LABELLING.md 17)
+from orb.labelscore import FIELDS, LEVEL_FIELDS, UNSAID, is_v3  # noqa: E402
 from orb.semantics import LEVELS  # noqa: E402
 
 ROW_FIELDS = ("bed", "bed_level", "mood", "duration", "space", "order", "optional", "alt")
@@ -328,18 +330,57 @@ def touches(row: dict, args) -> bool:
         return False
     if args.tag and args.tag not in (row.get("tags") or []):
         return False
-    snds = _all_sounds(row)
-    if args.role and not any(args.role in s["role"] for s in snds):
+    if args.id and row.get("id") not in args.id:
         return False
+    snds = _all_sounds(row)
+    if args.role:
+        snds = [s for s in snds if any(r in s["role"] for r in args.role.split(","))]
+        if not snds:
+            return False
+    if args.count:  # with --role: the same sound has that role and that count
+        want = [int(x) for x in args.count.split(",")]
+        if not any(list(s.get("count") or []) == want for s in snds):
+            return False
+    snds = _all_sounds(row)
     for fv in args.field or []:
         name, _, val = fv.partition("=")
         vals = [row.get(name)] + [a.get(name) for a in row.get("alt") or []] + [s.get(name) for s in snds]
         flat = [x for v in vals for x in (v if isinstance(v, list) else [v]) if x is not None]
         if not flat or (val and val not in [str(x) for x in flat]):
             return False
+    for fv in args.alt_field or []:
+        name, _, val = fv.partition("=")
+        vals = [a.get(name) for a in row.get("alt") or []]
+        flat = [x for v in vals for x in (v if isinstance(v, list) else [v]) if x is not None]
+        if not flat or (val and val not in [str(x) if not isinstance(x, dict) else "" for x in flat]):
+            return False
     if args.unknown_optional and not any(norm_sound(d)["role"] == ["unknown"] for d in row.get("optional") or []):
         return False
+    raw = [d for d in (row.get("sounds") or []) + (row.get("optional") or []) if isinstance(d, dict)]
+    raw += [d for a in row.get("alt") or [] for d in (a.get("sounds") or []) + (a.get("optional") or []) if isinstance(d, dict)]
+    if args.null and not any(isinstance(d.get(args.null), list) and None in d[args.null] for d in raw):  # as written
+        return False
+    if args.mixed_kind and not any(len(_kinds_of(s)) > 1 for s in snds):
+        return False
+    if args.multi_kind and not any(s["role"] == ["unknown"] and len(s.get("kind") or []) > 1 for s in snds):
+        return False
     return True
+
+
+_KINDS = None
+
+
+def _kinds_of(s: dict) -> set:
+    """The kinds (hit, continuous) of the roles and actions one sound accepts (LABELLING 16 B1)."""
+    global _KINDS
+    if _KINDS is None:
+        from check_labels import kinds
+        _KINDS = kinds()
+    k = _KINDS
+    out = {k["ROLE_KIND"][r] for r in s["role"] if r in k["ROLE_KIND"]}
+    if "act" in s["role"]:
+        out |= {k["ACTION_KIND"][a] for a in s.get("action") or [] if a in k["ACTION_KIND"]}
+    return out
 
 
 def touch(args) -> None:
@@ -445,10 +486,16 @@ def main() -> None:
     p = sub.add_parser("touch", help="rows a new ruling could touch (file:line, id; never a prompt)")
     p.add_argument("files", nargs="+")
     p.add_argument("--prompt", help="regex on the prompt (case-insensitive)")
-    p.add_argument("--role", help="a role in any sound, optional sound or alt sound")
+    p.add_argument("--role", help="a role (or any of R1,R2,...) in any sound, optional sound or alt sound")
+    p.add_argument("--count", help="LO,HI: a sound, optional sound or alt sound with that count (with --role: that sound)")
+    p.add_argument("--id", action="append", help="this row id (repeatable: any of them)")
     p.add_argument("--field", action="append", help="NAME or NAME=VALUE set on the row, an alt or a sound (repeatable)")
     p.add_argument("--tag")
     p.add_argument("--unknown-optional", action="store_true", help="an unknown sound in optional")
+    p.add_argument("--alt-field", action="append", help="NAME or NAME=VALUE set on an alt (repeatable)")
+    p.add_argument("--null", metavar="NAME", help="a sound whose NAME field (a level, on) holds null")
+    p.add_argument("--mixed-kind", action="store_true", help="a sound whose roles or actions mix hit and continuous kinds")
+    p.add_argument("--multi-kind", action="store_true", help="an unknown sound with more than one kind")
     p.add_argument("--out", help="also write the matching rows here (a subset for a re-check)")
     p.set_defaults(fn=touch)
     p = sub.add_parser("splice", help="put a conformed subset back into the full file, by id")

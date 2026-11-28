@@ -1,15 +1,15 @@
 {
  "ROLE_KIND": {
-  "whoosh": "continuous",
+  "whoosh": "hit",
   "impact": "hit",
   "ui_pop": "hit",
   "riser": "continuous",
-  "swell": "continuous",
+  "swell": "hit",
   "click": "hit",
   "bell": "hit",
   "sub_drop": "hit",
   "glitch": "hit",
-  "noise_sweep": "continuous",
+  "noise_sweep": "hit",
   "thunder": "hit",
   "door_slam": "hit",
   "knock": "hit",
@@ -51,7 +51,7 @@
   "vacuum_cleaner": "continuous",
   "washing_machine": "continuous",
   "brushing_teeth": "continuous",
-  "hooves": "hit",
+  "hooves": "continuous",
   "bow_shot": "hit",
   "arrow_hit": "hit",
   "gun_reload": "hit",
@@ -93,33 +93,33 @@
   "frying_sizzle": "continuous",
   "cutlery_clink": "continuous",
   "chopping": "continuous",
-  "microwave_beep": "hit",
+  "microwave_beep": "continuous",
   "cup_set_down": "hit",
   "cabinet_close": "hit",
   "bottle_open_fizz": "hit",
   "car_door": "hit",
   "car_pass": "hit",
   "bicycle_bell": "hit",
-  "drill": "hit",
-  "hammer_nail": "hit",
+  "drill": "continuous",
+  "hammer_nail": "continuous",
   "lawn_mower": "continuous",
   "traffic_light_beep": "continuous",
   "velcro_rip": "hit",
   "paper_tear": "hit",
   "match_strike": "hit",
   "lighter_flick": "hit",
-  "coins_jingle": "hit",
+  "coins_jingle": "continuous",
   "door_open_creak": "hit",
   "chair_scrape": "hit",
   "sliding_door": "hit",
   "bed_creak": "hit",
   "basketball_bounce": "hit",
   "tennis_hit": "hit",
-  "ping_pong": "hit",
+  "ping_pong": "continuous",
   "bowling_strike": "hit",
   "whistle_blow": "hit",
-  "skateboard_roll": "hit",
-  "bouncing_ball": "hit",
+  "skateboard_roll": "continuous",
+  "bouncing_ball": "continuous",
   "unknown": "hit",
   "bubbles": "continuous",
   "drain": "continuous",
@@ -193,6 +193,10 @@
   "bottle_open_fizz": "glass",
   "bottle_fill": "glass",
   "bouncing_ball": "rubber",
+  "branch_snap": "wood",
+  "coin_drop": "metal",
+  "door_open_creak": "wood",
+  "plastic_bag_rustle": "plastic",
   "car_door": "metal",
   "sword_draw": "metal",
   "sword_clash": "metal",
@@ -231,7 +235,13 @@
   "unzip",
   "fire",
   "set down",
-  "place"
+  "place",
+  "hit",
+  "slap",
+  "flop",
+  "lock",
+  "unlock",
+  "pass"
  ],
  "REPEAT_VERBS": [
   "beep",
@@ -256,7 +266,13 @@
   "ring",
   "honk",
   "squeak",
-  "creak"
+  "creak",
+  "tick",
+  "clank",
+  "clang",
+  "jingle",
+  "flap",
+  "chime"
  ],
  "SIZE_WORDS": {
   "vlow": [
@@ -937,9 +953,9 @@
   "glitch": null,
   "noise_sweep": null,
   "thunder": "rain",
-  "door_slam": null,
-  "knock": null,
-  "footsteps": null,
+  "door_slam": "room_cold",
+  "knock": "room_cold",
+  "footsteps": "room_cold",
   "water_drop": "drone",
   "explosion": "drone",
   "bird_chirp": "forest",
@@ -949,23 +965,23 @@
   "splash": "ocean",
   "frog": "night",
   "owl": "night",
-  "glass_break": null,
-  "clock_tick": null,
+  "glass_break": "room_cold",
+  "clock_tick": "room_cold",
   "phone_ring": "room_cold",
   "keyboard_typing": "room_cold",
   "mouse_click": null,
   "camera_shutter": null,
-  "paper_rustle": null,
-  "cork_pop": null,
+  "paper_rustle": "room_cold",
+  "cork_pop": "room_cold",
   "coin_drop": null,
-  "metal_clang": null,
-  "wood_creak": null,
-  "heartbeat": null,
+  "metal_clang": "room_cold",
+  "wood_creak": "room_cold",
+  "heartbeat": "room_cold",
   "applause": "room_cold",
-  "pouring_water": null,
-  "can_opening": null,
-  "clock_alarm": null,
-  "punch": null,
+  "pouring_water": "room_cold",
+  "can_opening": "room_cold",
+  "clock_alarm": "room_cold",
+  "punch": "room_cold",
   "sword_clash": "wind",
   "gunshot": "drone",
   "car_horn": "traffic",
@@ -977,16 +993,16 @@
   "vacuum_cleaner": "room_cold",
   "washing_machine": "room_cold",
   "brushing_teeth": "room_cold",
-  "hooves": null,
-  "bow_shot": null,
-  "arrow_hit": null,
-  "gun_reload": null,
-  "shell_drop": null,
-  "sword_draw": null,
-  "chest_open": null,
-  "lever_pull": null,
-  "body_fall": null,
-  "landing": null,
+  "hooves": "room_cold",
+  "bow_shot": "room_cold",
+  "arrow_hit": "room_cold",
+  "gun_reload": "room_cold",
+  "shell_drop": "room_cold",
+  "sword_draw": "room_cold",
+  "chest_open": "room_cold",
+  "lever_pull": "room_cold",
+  "body_fall": "room_cold",
+  "landing": "room_cold",
   "doorbell": "room_cold",
   "scissors_cut": "room_cold",
   "tape_pull": "room_cold",
@@ -1009,9 +1025,9 @@
   "insects_buzz": "forest",
   "footsteps_gravel": "forest",
   "footsteps_snow": "wind",
-  "footsteps_wood": null,
+  "footsteps_wood": "room_cold",
   "footsteps_leaves": "forest",
-  "footsteps_metal": null,
+  "footsteps_metal": "room_cold",
   "footsteps_water": "rain",
   "branch_snap": "forest",
   "rock_fall": "wind",
@@ -1046,35 +1062,155 @@
   "whistle_blow": "wind",
   "skateboard_roll": "city_hum",
   "bouncing_ball": "room_cold",
-  "act": null,
+  "act": "room_cold",
   "unknown": null,
-  "bubbles": null,
-  "drain": null,
-  "trickle": null,
-  "bottle_fill": null,
-  "blender": null,
-  "circular_saw": null,
-  "fan": null,
-  "hair_dryer": null,
-  "motor_hum": null,
-  "small_motor": null,
-  "electric_toothbrush": null,
-  "engine_rev": null,
-  "hail": null,
-  "sand_pour": null,
-  "zipper": null,
-  "rain_on_roof": null,
+  "bubbles": "room_cold",
+  "drain": "room_cold",
+  "trickle": "room_cold",
+  "bottle_fill": "room_cold",
+  "blender": "room_cold",
+  "circular_saw": "room_cold",
+  "fan": "room_cold",
+  "hair_dryer": "room_cold",
+  "motor_hum": "room_cold",
+  "small_motor": "room_cold",
+  "electric_toothbrush": "room_cold",
+  "engine_rev": "traffic",
+  "hail": "rain",
+  "sand_pour": "room_cold",
+  "zipper": "room_cold",
+  "rain_on_roof": "rain",
   "hiss": null,
-  "steam": null,
-  "spray": null,
-  "wind_howl": null,
-  "wind_whistle": null,
-  "trees_rustle": null,
-  "hand_clap": null,
-  "finger_snap": null,
-  "kettle_whistle": null,
-  "electric_buzz": null,
-  "electric_spark": null
+  "steam": "room_cold",
+  "spray": "room_cold",
+  "wind_howl": "wind",
+  "wind_whistle": "wind",
+  "trees_rustle": "forest",
+  "hand_clap": "room_cold",
+  "finger_snap": "room_cold",
+  "kettle_whistle": "room_cold",
+  "electric_buzz": "room_cold",
+  "electric_spark": "room_cold"
  },
- "MAX_EVENTS": 16
+ "MAX_EVENTS": 16,
+ "ROLE_OWN_NOUN": {
+  "door_slam": [
+   "door"
+  ],
+  "cabinet_close": [
+   "cabinet",
+   "cupboard"
+  ],
+  "chair_scrape": [
+   "chair"
+  ],
+  "can_opening": [
+   "can",
+   "tin"
+  ],
+  "cutlery_clink": [
+   "cutlery",
+   "fork",
+   "knife",
+   "spoon"
+  ],
+  "book_close": [
+   "book"
+  ],
+  "rock_fall": [
+   "rock",
+   "stone",
+   "boulder"
+  ],
+  "cup_set_down": [
+   "cup",
+   "mug"
+  ],
+  "bottle_open_fizz": [
+   "bottle"
+  ],
+  "bottle_fill": [
+   "bottle"
+  ],
+  "bouncing_ball": [
+   "ball"
+  ],
+  "branch_snap": [
+   "branch",
+   "stick",
+   "twig"
+  ],
+  "coin_drop": [
+   "coin"
+  ],
+  "door_open_creak": [
+   "door"
+  ],
+  "plastic_bag_rustle": [
+   "bag"
+  ],
+  "car_door": [
+   "door"
+  ],
+  "sword_draw": [
+   "sword",
+   "blade"
+  ],
+  "sword_clash": [
+   "sword",
+   "blade"
+  ],
+  "hammer_nail": [
+   "hammer",
+   "nail"
+  ],
+  "shell_drop": [
+   "shell",
+   "casing"
+  ],
+  "bell": [
+   "bell"
+  ],
+  "church_bell": [
+   "bell"
+  ],
+  "bicycle_bell": [
+   "bell"
+  ],
+  "metal_clang": []
+ },
+ "CODE_ACT": {
+  "door_slam": [
+   "close",
+   "door"
+  ],
+  "cup_set_down": [
+   "place",
+   "cup"
+  ],
+  "paper_tear": [
+   "tear",
+   "sheet"
+  ],
+  "cabinet_close": [
+   "close",
+   "cabinet"
+  ],
+  "book_close": [
+   "close",
+   "book"
+  ],
+  "glass_break": [
+   "break",
+   "pane"
+  ],
+  "bouncing_ball": [
+   "bounce",
+   "ball"
+  ],
+  "knock": [
+   "knock",
+   "door"
+  ]
+ }
 }

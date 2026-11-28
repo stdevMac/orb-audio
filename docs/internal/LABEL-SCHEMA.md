@@ -70,7 +70,9 @@ Several roles in one sound replace the old `accept` and `any_of`: the sound is s
 
 "super quiet tapping by a warm fire" (invented; 15.3, 15.4): `{"role": ["act"], "action": ["tap"], "force": ["vlow"], "count": [2, 4]}`, bed `["fire"]`, mood `["warm"]`, no tone.
 
-"a crackling hearth" (invented): bed `["fire"]`, `alt: [{"sounds": [{"role": ["fire_crackle"], "count": [1, 2]}], "bed": ["night", "none"]}]`.
+"a crackling hearth" (invented; LABELLING 17.37): sounds `[{"role": ["fire_crackle"], "count": [1, 1]}]`, bed `["fire"]`, `alt: [{"sounds": [], "bed": ["fire"]}]`.
+
+"the cupboard door slams" (invented; LABELLING 17.66): `{"role": ["door_slam", "act"], "action": ["close"], "obj": ["door"], "count": [1, 1]}`.
 
 "a knock, then one long creak" (invented) with a second reading of the creak as the door's: sounds `[knock, wood_creak]`, `"order": [[0, 1]]`, `alt: [{"sounds": [{"role": ["knock"], "count": [1, 1]}, {"role": ["door_open_creak"], "count": [1, 1]}], "order": [[0, 1]]}]`. Without the alt's `order` the checker reports a defect.
 
@@ -78,7 +80,7 @@ Several roles in one sound replace the old `accept` and `any_of`: the sound is s
 
 ## What the checker rejects
 
-Besides unknown keys and values outside the lists: a wanted sound without `count`; `count` on an optional sound; an `unknown` sound with any key but `kind`, `count`, `note`; counts whose lower bounds add up to more than `MAX_EVENTS` (16); `order` indices outside `sounds`; a bed level with bed `["none"]`; metres with no place; a duration that is neither a positive number nor a bound `[lo, hi]` (0 <= lo < hi) or `[lo, null]` (lo > 0); an alt that replaces `sounds` of a row with a non-empty `order` and gives no `order`.
+Besides unknown keys and values outside the lists: a wanted sound without `count`; `count` on an optional sound; an `unknown` sound with any key but `kind`, `count`, `note`; counts whose lower bounds add up to more than `MAX_EVENTS` (16); `order` indices outside `sounds`; a bed level with bed `["none"]`; metres with no place; a duration that is neither a positive number nor a bound `[lo, hi]` (0 <= lo < hi) or `[lo, null]` (lo > 0); an alt that replaces `sounds` of a row with a non-empty `order` and gives no `order`. The label checker (`scripts/check_labels.py`) accepts an optional `{"role": ["unknown"], "kind": [...]}` with no count (LABELLING 17.29) and an over-limit `act` in `optional` as a full sound object with no count (17.30).
 
 ## How a row is scored
 

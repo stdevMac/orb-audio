@@ -634,7 +634,12 @@ def test_touch_lists_rows_and_splice_puts_a_subset_back(tmp_path):
                        capture_output=True, text=True)
     rep = json.loads(r.stdout.splitlines()[-1])
     assert rep["rows"] == 3 and rep["replaced"] == 1
-    assert rep["defects"] == sum(len(check_row(x)) for x in rows[1:])  # splice re-checks every row
+    from check_labels import label_defects
+    assert rep["defects"] == sum(len(label_defects(x)) for x in rows[1:])  # splice re-checks every row
+    assert run("--id", "b3-002", "--id", "b3-003") == ["b3-002", "b3-003"]
+    assert run("--role", "footsteps,knock", "--count", "2,4") == ["b3-003"] and run("--role", "knock", "--count", "1,1") == ["b3-001"]
+    assert run("--role", "footsteps", "--count", "2,4") == []  # role and count on the same sound
+    assert run("--mixed-kind") == [] and run("--multi-kind") == [] and run("--alt-field", "bed") == []
     got = [json.loads(ln) for ln in open(tmp_path / "o.jsonl")]
     assert got[0]["sounds"][0]["count"] == [2, 2] and got[1:] == rows[1:]
 
@@ -649,8 +654,8 @@ def test_check_labels_writes_the_labeler_tables(tmp_path):
             "STRENGTHENERS", "BED_EVENT", "ROLE_OWN_MATERIAL"} <= set(t)
     assert set(t["ROLE_KIND"]) == set(t["EVENT_ROLES"]) - {"act"} and set(t["ACTION_KIND"]) == set(t["ACTIONS"])
     k = t["ROLE_KIND"]
-    assert k["footsteps"] == k["fire_crackle"] == k["rain_on_roof"] == k["whoosh"] == "continuous"
-    assert k["knock"] == k["wave_crash"] == k["thunder"] == k["hooves"] == "hit"
+    assert k["footsteps"] == k["fire_crackle"] == k["rain_on_roof"] == k["hooves"] == "continuous"  # hooves: 17.62
+    assert k["knock"] == k["wave_crash"] == k["thunder"] == k["whoosh"] == "hit"  # whoosh: 17.62
     assert t["ACTION_KIND"]["stir"] == "continuous" and t["ACTION_KIND"]["creak"] == "hit"
     assert all(t["BED_EVENT"][b] in t["EVENT_ROLES"] and b in t["BEDS"] for b in t["BED_EVENT"])
     assert set(t["SIZE_WORDS"]) == set(t["FORCE_WORDS"]) == {"vlow", "low", "high", "vhigh"}
@@ -745,3 +750,74 @@ def test_the_v3_label_files_are_clean_and_line_up_with_their_sources(name):
     src = [json.loads(ln) for ln in open(ROOT / "data" / f"{relabel_v3.SETS[name][0]}.jsonl")]
     assert [r["prompt"] for r in rows] == [r["prompt"] for r in src]
     assert all(r["schema"] == 3 and not check_row(r) for r in rows)
+
+
+def test_check_labels_takes_an_unknown_possibility_and_an_over_limit_act_in_optional(tmp_path):
+    """LABELLING.md 17.29 and 17.30: the label checker and the rule agree; the scorer is unchanged."""
+    from check_labels import label_defects
+
+    maybe = v3([{"role": ["knock"], "count": [1, 1]}],
+               optional=[{"role": ["unknown"], "kind": ["animal"]},  # "a knock, maybe a dog" (invented)
+                         {"role": ["act"], "action": ["drop"], "obj": ["cup"]},  # a 17th act (L3)
+                         "wind_gust"])
+    assert label_defects(maybe) == []
+    assert [e for e in check_row(maybe) if "cannot be optional" in e]  # the frozen shared checker still says it
+    bad = v3([{"role": ["knock"], "count": [1, 1]}],
+             optional=[{"role": ["unknown"], "kind": ["animal"], "count": [1, 1]}, "act",
+                       {"role": ["unknown"], "kind": ["bird"]}])
+    errs = label_defects(bad)
+    assert any("optional[0]: an optional sound has no count" in e for e in errs)
+    assert any("optional[1]: 'act' is not a named role" in e for e in errs)
+    assert any("optional[2].kind" in e for e in errs)
+    alt = v3([{"role": ["knock"], "count": [1, 1]}], alt=[{"optional": [{"role": ["unknown"], "kind": ["voice"]}]}])
+    assert label_defects(alt) == []
+    f = tmp_path / "m.jsonl"
+    f.write_text(json.dumps(maybe) + "\n" + json.dumps(bad) + "\n")
+    out = subprocess.run([PY, str(ROOT / "scripts" / "check_labels.py"), str(f)], capture_output=True, text=True)
+    assert out.returncode == 1 and f"{f}:1:" not in out.stdout and f"{f}:2:" in out.stdout
+    assert out.stdout.strip().endswith("2 rows (2 v3), 1 with defects")
+    t = check_labels_tables(tmp_path)
+    assert {"hit", "lock", "pass"} <= set(t["ONE_SHOT_VERBS"]) and {"tick", "clank", "chime"} <= set(t["REPEAT_VERBS"])
+    assert not set(t["ONE_SHOT_VERBS"]) & set(t["REPEAT_VERBS"])
+    rows = [v3([{"role": ["water_drop", "dripping_tap"], "count": [1, 4]}], id="x1"),
+            v3([{"role": ["unknown"], "kind": ["machine", "other"], "count": [1, 1]}], id="x2"),
+            v3([{"role": ["fire_crackle"], "count": [1, 1]}], alt=[{"sounds": [], "bed": ["fire"]}], id="x3")]
+    g = tmp_path / "k.jsonl"
+    g.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def touch(*a):
+        out = subprocess.run([PY, str(ROOT / "scripts" / "adjudicate_labels.py"), "touch", str(g), *a],
+                             capture_output=True, text=True, check=True).stdout
+        return [ln.split("\t")[1] for ln in out.splitlines()[:-1]]
+    assert touch("--mixed-kind") == ["x1"] and touch("--multi-kind") == ["x2"]
+    assert touch("--alt-field", "bed=fire") == ["x3"] and touch("--alt-field", "bed=campfire") == []
+    assert touch("--null", "rate") == []
+    g.write_text(json.dumps(v3([{"role": ["footsteps"], "count": [1, 1], "rate": ["low", None]}], id="x4")) + "\n")
+    assert touch("--null", "rate") == ["x4"] and touch("--null", "force") == []
+
+
+def check_labels_tables(tmp_path):
+    out = tmp_path / "t.json"
+    subprocess.run([PY, str(ROOT / "scripts" / "check_labels.py"), "--tables", str(out)], check=True)
+    return json.loads(out.read_text())
+
+
+def test_label_tables_carry_the_training_data_rulings(tmp_path):
+    """LABELLING.md 17.61, 17.62, 17.65, 17.66: home beds as the scorer reads them, the counting
+    kind, the role-noun table and the code-versus-act table; the scorer and vocabulary are unchanged."""
+    from orb import labelscore, semantics
+    t = check_labels_tables(tmp_path)
+    hb = t["HOME_BED"]
+    assert {r: hb[r] for r in ("engine_rev", "hail", "rain_on_roof", "wind_howl", "wind_whistle", "trees_rustle")} == {
+        "engine_rev": "traffic", "hail": "rain", "rain_on_roof": "rain", "wind_howl": "wind",
+        "wind_whistle": "wind", "trees_rustle": "forest"}
+    assert all(hb[r] == labelscore.home_bed(r) for r in hb)  # one definition: what the scorer accepts
+    k = t["ROLE_KIND"]
+    assert [k[r] for r in ("whoosh", "swell", "noise_sweep")] == ["hit"] * 3
+    assert all(k[r] == "continuous" for r in ("hooves", "coins_jingle", "microwave_beep", "drill", "hammer_nail",
+                                               "skateboard_roll", "ping_pong", "bouncing_ball"))
+    assert all(k[r] == "hit" for r in ("toilet_flush", "shell_drop", "car_pass", "sliding_door", "door_open_creak"))
+    assert set(t["ROLE_OWN_NOUN"]) == set(labelscore.ROLE_OWN_MATERIAL)
+    assert all(n in semantics.OBJECTS for n in ("door", "cup", "book", "ball", "coin", "bottle", "chair", "cabinet"))
+    for role, (action, obj) in t["CODE_ACT"].items():
+        assert role in t["EVENT_ROLES"] and action in semantics.ACTIONS and obj in semantics.OBJECTS

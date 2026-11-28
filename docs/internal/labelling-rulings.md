@@ -291,3 +291,22 @@ Valid: it is how an alt says "this reading has no sequence" when the base has on
 | interim brief rule: change over time → nothing, `rule_gap` | — | E8, E9 (fades are motion; no `rule_gap`) |
 
 New rulings: B14, B15, C15, E16, E17, E18, S1, M1, G16, G17, G18, N1, N2, N3, L1–L7.
+
+## Section 17 addendum (2026-11-28): why, where proposals were opposite
+
+| point | chosen | reason |
+|---|---|---|
+| REPEAT verb + off/on/open/shut (settler 13 vs others) | `[1, 1]` (17.1) | the particle makes a change of state; one state change is one event |
+| article before a REPEAT verb (settler 09 vs settler 13) | the verb decides (17.2) | one test every labeler applies alike; the article does not count repeats |
+| plural-named role, bare plural (settler 02) | `[1, 1]` (17.5) | the role's one event is already the plural sound |
+| "now and then" on a continuous sound (labeler 18) | `[2, 4]` (17.10) | the words say separate returns of the sound |
+| possible unknown: optional or left out (labeler 18) | optional unknown (17.29) | the scorer fails an unknown event that no sound takes |
+| no-sudden-loud on the bed (settler 18 vs R2 18) | E1 on FORCE and bed_level (17.20) | the wish covers the whole scene |
+| storm: wind bed (R1 15) | every bed said (17.35) | wind is said; L1 keeps every said source |
+| container landed in (R2 16) | D7 for any container (17.44) | one rule for every container, as D7 is written |
+| cue + simile (R1 08) | the cue (17.47) | G9: the simile adds nothing |
+| whoosh, swell, noise_sweep kind (tables vs data) | hit (17.62) | each is one gesture; the data counts them |
+| run roles (tables hit vs data uncounted) | continuous for 8 run roles; hit for the rest (17.62, 17.64) | a gallop or a drill run is one event; a flush or a scrape is not a run |
+| rain on a tent (training readings vs C6) | `rain_on_roof` (17.63) | C6 already names tent as a roof surface; an umbrella is held, a tent is a roof |
+| code vs act (data split) | role list `[R, "act"]` for blind labels; the role for training (17.66) | both render the same sound; the scorer takes either, training needs one target |
+| unnamed object: `-` or nearest (data split) | `-` (17.67) | D10 maps a named thing; it does not invent one |
