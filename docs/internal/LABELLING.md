@@ -447,7 +447,7 @@ Every example here is invented. Each rule names its touch tag (`r17-N`): the re-
 - 17.13 A role list of mixed kinds, or act + role, takes the union of the ranges. A count word applies to the whole sound. `["water_drop", "dripping_tap"]` with "drips" → `[1, 4]`. (r17-13)
 - 17.14 A clock striking with the hour unsaid → `[1, 12]`. "the town clock strikes" → `["church_bell", "bell"]` `[1, 12]`. (r17-14)
 - 17.15 A number on things produced is exact. "a printer spits out three pages" → `[3, 3]`. (r17-15)
-- 17.16 A re-check pass adds or removes `rule_gap` or `over_limit` only where a ruling names it. This rule touches no rows by itself.
+- 17.16 A re-check pass adds or removes `rule_gap` or `over_limit` only where a ruling names it. This rule touches no rows by itself. (Amended by 17.94.)
 
 **Levels**
 - 17.17 E16 applies only to travelling sources. Footsteps, stationary acts and hit runs get plain RATE `["low"]`. "fast" on a continuous source → RATE `["high"]`. "slow footsteps" → footsteps RATE `["low"]`. This replaces any `null` in a RATE list. (r17-17)
@@ -455,7 +455,7 @@ Every example here is invented. Each rule names its touch tag (`r17-N`): the re-
 - 17.19 Two level words → list both, with no `null`. When there are two beds, list the level only on the bed it is said of. "soft to loud thuds" → FORCE `["low", "high"]`. (r17-19)
 - 17.20 "no sudden loud bits" is E1: FORCE, and `bed_level` too when a bed is said. Settler 18 wins over reader R2 in batch 18. A sound the rule exempts keeps its own value. (r17-20)
 - 17.21 A level on a scene noun ("a quiet scene") is C11. "drama" and "comic" set nothing. (r17-21)
-- 17.22 "a bit of" on a bed → `bed_level` low. "some" sets nothing. A silent room → vlow. A hedge on an unknown sets nothing. "a bit of wind" → bed wind, bed_level `["low"]`. (r17-22)
+- 17.22 "a bit of" on a bed → `bed_level` low. "some" sets nothing. A silent room → vlow (only when a room-tone bed is said: 17.77). A hedge on an unknown sets nothing. "a bit of wind" → bed wind, bed_level `["low"]`. (r17-22)
 - 17.23 Fades:
   - builds, grows, swells → fade_in;
   - dies down, trails off, slowly stops → fade_out;
@@ -532,7 +532,7 @@ Every example here is invented. Each rule names its touch tag (`r17-N`): the re-
   - a driven nail → `hammer_nail` (there is no nail object);
   - a tool in a vessel: if a vessel is said anywhere → obj that vessel.
   
-  Example: "coins dropped into a jar" → coin_drop, obj jar. (r17-44)
+  Example: "coins dropped into a jar" → coin_drop, no obj (D7; corrected by 17.76). (r17-44)
 - 17.45 A size word on a walker or on footwear → SIZE on the footsteps. The agent's own word wins. "a giant's boots on stone" → footsteps SIZE high. (r17-45)
 
 **Roles**
@@ -608,9 +608,123 @@ Every example here is invented. Each rule names its touch tag (`r17-N`): the re-
   - knock = knock door.
   
   How to label:
-  - A blind label for that sound on that object writes the role list `[R, "act"]`, with that ACTION and OBJ, plus FORCE as said. The scorer then takes either the code or the act. "the cupboard door slams" → `{"role": ["door_slam", "act"], "action": ["close"], "obj": ["door"]}`, no FORCE (17.51). "she sets her mug down" → `["cup_set_down", "act"]`, action place, obj cup.
+  - A blind label for that sound on that object writes the role list `[R, "act"]`, with that ACTION and OBJ, plus FORCE as said. The scorer then takes either the code or the act. "the front door slams" → `{"role": ["door_slam", "act"], "action": ["close"], "obj": ["door"]}`, no FORCE (17.51). (A cupboard or cabinet door is the cabinet: see 17.68.) "she sets her mug down" → `["cup_set_down", "act"]`, action place, obj cup.
   - When the object differs, or a material is said that the role does not take, the label is act alone. "a drawer slams" → act close, obj drawer, FORCE high.
   - A training label has one target: the role when its own sound word or phrase is said (slam, knock, tear, shatter, bounce, set down, a book or cabinet closing); otherwise the act.
   
   G5 (two descriptions of one event) and G7 are unchanged. (r17-66, r17-66b)
 - 17.67 An unnamed object has no obj: `-`, never the nearest listed object. D10 applies only when the prompt names a thing: paper → sheet (named), pen → pencil. "something dropped on the floor" → act drop, no obj, never block. (r17-67)
+
+**Open points of the re-check (`RK/open-points-recheck.md`, settlers, readers and the top-up batches 17–19) and the training-data agent (2026-11-28)**
+- 17.68 Scope of `[R, "act"]` (17.66):
+  - write `[R, "act"]` only when R's own sound word is said (slam, knock, tear, shatter, bounce, set down, a book or cabinet closing). A plain close, click or thud shut → act close alone, no door_slam;
+  - a cupboard or cabinet door is the cabinet (15.1): "the cupboard door slams" → `["cabinet_close", "act"]`, action close, obj cabinet. 17.66's earlier cupboard example is corrected;
+  - "slam" on `[R, "act"]` sets no FORCE (17.51). FORCE is written only for a separate force word ("slams hard" → FORCE high);
+  - "shuts hard" → act close, FORCE high (shut is not a slam word);
+  - set-down vessels follow 17.66: a mug, cup or glass set down → `["cup_set_down", "act"]`, action place, obj cup, MAT as said (glass → MAT glass, never act close).
+  
+  The training target stays as 17.66 writes it: the role only when its own word is said. (r17-68)
+- 17.69 Breaking glass:
+  - a drinking glass, tumbler or wine glass breaking → act break, obj cup, MAT glass (17.66: glass_break is break pane);
+  - a bare "glass breaking" or a window or pane breaking → `["glass_break", "act"]`, action break, obj pane;
+  - a bare "paper tearing" → `["paper_tear", "act"]`, action tear, obj sheet, MAT paper (D1); an envelope or a page → sheet. (r17-69)
+- 17.70 C3 holds inside a bed alt: a time word beside a said bed adds no bed in the alt either. "wind at night" → alt bed `["wind"]`. (r17-70)
+- 17.71 E16's `null` stays for travelling vehicles only (17.17 is unchanged). A manner word said between two sounds applies to both. No touch. (r17-71)
+- 17.72 E10 wins for weather that changes over time (the bed changes, no fade on an event). `bed_level` is one field per row (17.19): the level said of one bed is written plainly, `["low"]`, with no `null` for the other bed. (r17-72)
+- 17.73 Calls (17.8 read with B7):
+  - a call is `[1, 4]` when said as a bare plural, a gerund or a present verb ("crows cawing", "a crow caws");
+  - a singular call noun or source noun with no verb ("a crow's caw", "a whistle"), or a mass voice noun ("chatter", "laughter" as one sound) → `[1, 1]`;
+  - a voice noun that is not a call → `[1, 1]`.
+  
+  (r17-73)
+- 17.74 Relative places (17.33, amended):
+  - when the listener's place is said, space is that place and the sound in the relative place (next door, upstairs, the other room) takes distance far. This is 17.33's example;
+  - when the listener's place is not said, space `["next_room", <home place>]` alone, with no distance far added; upstairs or downstairs in a house → `["next_room", "living_room"]`;
+  - a source outside a said indoor place → distance far. "outside" with no listener place sets nothing;
+  - a landmark under the sound gives no space (17.33). "in front of the house" → street;
+  - a café, bar, pub or diner → space `["living_room", "hall"]` (C1, nearest space, two equally near);
+  - a repeat merged by 17.11 keeps the distance of its first sound.
+  
+  (r17-74)
+- 17.75 17.54 applies whatever gives the ocean bed (sea, ocean, beach, shore). A wave event stays only when the waves are counted, have a rate or period (B13), have an ON, or strike something said (rocks, a hull). A lake shore gives no ocean bed. A splash is not a wave. "waves on a beach" → bed ocean, space field, no event. (r17-75)
+- 17.76 Containers (17.44 and D7, confirmed):
+  - D7 holds: a container landed in or filled is no obj of the falling thing's role. 17.44's example is corrected to "coins dropped into a jar → coin_drop, no obj";
+  - a container noun that is a material → ON; into a liquid → ON water only ("into a glass of water" → ON water);
+  - a pour → ON the container's material when said; bottle_fill takes no ON (D6);
+  - in a mixed role list, ON is written when any listed role takes it;
+  - a saucer follows D7: no ON unless a material is said;
+  - things rattled in a said container → obj the things or the container, with the container's said material as MAT.
+  
+  No touch. (r17-76)
+- 17.77 "a quiet room" or "a silent room" with no room tone said is a plain room (17.38): bed unsaid, no `bed_level` (C10). 17.22's "silent room → vlow" applies only when a room-tone bed is said ("silent room tone" → room_cold, vlow). (r17-77)
+- 17.78 Fire (17.37, G8, G5):
+  - G8 covers a crackling or popping fire: a fireplace, hearth, campfire, bonfire or a bare fire;
+  - a hand-held flame (torch, match, lighter, burner) → fire_crackle only, no G8 alt;
+  - a campfire that is the place → base gets the beds said, the alt campfire alone (C3);
+  - the fireplace alt `{"sounds": [], "bed": ["fire"]}` stands as written;
+  - "drops the event" (17.36, 17.37) means the event is removed from the alt, not moved to `optional`. Where G8 or C5 say "move to optional", 17.36 and 17.37 win for alts;
+  - a crackle burst said apart from the steady fire is a separate event: it stays in base and alt;
+  - an alt with no `bed` key and one with the bed restated are the same form.
+  
+  (r17-78)
+- 17.79 A said material is written (D5) even when it is the role's own: 17.65 drops it in scoring, not in the label. "a wooden door slams" → `["door_slam", "act"]`, MAT wood. (r17-79)
+- 17.80 17.3 is read strictly: the said verb decides, whatever the article. A verb in neither B4 list → `[1, 4]` plus `rule_gap`, also when a nearest action is mapped ("picks up" → act place). A sound said as a noun alone is counted by the noun. A mixed-kind act list takes the union of the bounds. A bare plural with a verb in neither list goes by the verb (B14 does not narrow it). (r17-80)
+- 17.81 17.49 is for plural logs or rubble → `[2, 4]`. A single log settling → act drop, obj log, `[1, 4]` plus `rule_gap` (settle is in neither B4 list). (r17-81)
+- 17.82 A bare "stopping" sets no fade. Footsteps that stop after "closer" keep approach (E8). No touch. (r17-82)
+- 17.83 B9 and 17.6: a loose spill, a collapse, or uncounted fragments after a break are a debris scatter → `[1, 8]`. An alt that reads separate drops → bare plural `[2, 4]`. A pile shuffled as one action is one event. No touch. (r17-83)
+- 17.84 Beeps and cues (17.47):
+  - a kitchen or oven timer ding → bell;
+  - a robot's electronic noises (beep, chirp, a beepy bark) → unknown machine;
+  - a beep that confirms a user action on an interface (card reader, keypad, scanner, checkout) → ui_pop;
+  - a device's own status or warning beep → unknown machine;
+  - a negated noun before a simile sets nothing; the cue stays;
+  - 17.36's "no alt for a cue word" means no extra unknown. A G5 alt for an error buzz stays.
+  
+  (r17-84)
+- 17.85 A doubled sound word on a real device or a repeating sound is a B6 count: "beep beep" → `[2, 2]`. A cue name is a word that names a whole cue: "wah wah" → `[1, 1]` (17.56). No touch. (r17-85)
+- 17.86 One noun said far and then closer is one event with motion approach (E8, E15), not two. No touch. (r17-86)
+- 17.87 Order (17.27):
+  - a group with no wanted event (bed only, silence) is skipped, and its neighbours pair;
+  - an untimestamped sound in the same sentence as a timestamp joins that group; one in its own sentence joins none;
+  - groups pair only across a sequence word: a sentence break alone pairs nothing, also when both sentences hold sequence words;
+  - pairs are between neighbouring groups only. An all-before-one list is cut to the neighbouring pair;
+  - a repeat merged by 17.11 ("then … again") adds no pair;
+  - "near the end" and "at the start" order the sound against the neighbouring group only (17.26).
+  
+  No touch. (r17-87)
+- 17.88 Objects (D10, D11, 17.42, 17.55, 17.67, 17.7):
+  - a deadbolt → act slide, obj bar, MAT metal;
+  - a door said in any clause counts for D11;
+  - no object is taken from another clause or sound (17.67);
+  - paper → obj sheet, MAT paper; a pouch → bag; hinges are one unit; a zipper is a fitting;
+  - a nail driven into wood → hammer_nail, ON wood;
+  - a material said of the object that makes the sound is MAT; a material of another thing is ON only when the sound strikes it (17.65). "a wheel on a metal trolley" → MAT metal when the trolley is the obj;
+  - 17.42's "footwear → no MAT" is for footsteps (the ground decides). An act whose obj is the footwear (rubber soles squeaking) takes the said MAT (D3).
+  
+  No touch. (r17-88)
+- 17.89 17.41 covers -y adjectives that name a material in MATERIALS. One that names nothing there ("rusty") sets nothing. (r17-89)
+- 17.90 Lake water lapping → unknown other, `[1, 4]`, bed unsaid (17.46, 17.75). (r17-90)
+- 17.91 "slow" on a single hit act sets duration only, no RATE (17.17 is for runs and travelling sources). (r17-91)
+- 17.92 One scene place: a room said to be the kitchen keeps the head place only (17.34). (r17-92)
+- 17.93 Kept as labelled, nothing added:
+  - a group word whose range contains the B6 count stays;
+  - a crowd member stays inside the crowd's unknown;
+  - an alt may drop a named source only when another listed sound is that source's sound;
+  - 17.24 sets duration only when the changing sound is the whole clip; a build that is part of a long scene sets no duration;
+  - 17.18 and C11: a sound's own level word wins over a scene level word;
+  - "again" as a return to a steady state is not 17.11 and adds no event;
+  - 17.62: N bounces inside a run role are exact;
+  - a car interior heard from inside stays car_interior;
+  - in a D2 merged alt event, ON follows the first clause;
+  - 17.32 and G4: G4 is added only for a named part with no verb of its own; "far up stage left" → pan only (17.40);
+  - a train pulling away or pulling in → train, motion recede or approach. 17.52's engine is for a vehicle with no role of its own;
+  - rain on a car roof → rain_on_roof, ON metal (17.63), with no `null`.
+  
+  (r17-93)
+- 17.94 Tags (amends 17.16). A re-check or touch adds `rule_gap` or `over_limit` where a ruling's text makes it owed (B4 and 17.3, B13, C12, L3 and L4). It removes the tag when the law now decides every gap the note gave for it. If the note names no gap, the tag is kept. A tag change counts as a change, and the compare keeps tags. (r17-94)
+- 17.95 V2_RULES space readings for training (the 97 phrases of `gen2-v2rules-gaps.tsv`). By line 167 and C1, a place word sets its space, and a place outside the 15 spaces gives the nearest space:
+  - V2_RULES stands for: cave (cave); kitchen (kitchen); café (living_room; the blind label accepts `["living_room", "hall"]`); office hvac (living_room); workshop (hall); harbour wall (field); subway tunnel (tunnel); mountain blizzard and white-out (field); trail camp (forest); server hall and data hall (hall); sleeper cabin (living_room);
+  - "in a mountain cave" and "inside a mountain cavern" → cave (the head place, 17.34);
+  - the reading is wrong, and the phrase loses its space, for: "a diner" that is a person (snapping fingers); a rooftop under an owl (a landmark under the sound); a window frame that wind whistles through (a thing the sound is made on); "tyres on the road" (car_interior; the road is under the sound).
+  
+  The `read_space` API is frozen: fix these by rewording the lexicon phrase, or by dropping the place in V2_RULES. (r17-95)

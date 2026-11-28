@@ -310,3 +310,31 @@ New rulings: B14, B15, C15, E16, E17, E18, S1, M1, G16, G17, G18, N1, N2, N3, L1
 | rain on a tent (training readings vs C6) | `rain_on_roof` (17.63) | C6 already names tent as a roof surface; an umbrella is held, a tent is a roof |
 | code vs act (data split) | role list `[R, "act"]` for blind labels; the role for training (17.66) | both render the same sound; the scorer takes either, training needs one target |
 | unnamed object: `-` or nearest (data split) | `-` (17.67) | D10 maps a named thing; it does not invent one |
+| `[R, act]` on a plain close; cupboard door; FORCE on slam; "shuts hard" (recheck a, data agent 2a, R1 17) | own sound word only; cupboard = cabinet; no FORCE for slam; shuts hard = act close FORCE high (17.68) | the training target (17.66) uses the role only when its word is said; the blind list must not ask for a sound the prompt never names |
+| drinking glass vs glass_break (recheck b) | act break, obj cup, MAT glass (17.69) | glass_break is break pane in CODE_ACT; a cup is not a pane |
+| time word in a bed alt (recheck c) | C3 holds in the alt (17.70) | the alt is the same scene read another way, not a new set of beds |
+| E16 null scope, shared manner word (recheck d, settlers 13) | 17.17 unchanged; a word between two sounds applies to both (17.71) | 17.17 already limits E16 to travelling sources |
+| E10 vs fade; one or two bed levels (recheck e) | E10; one plain field (17.72) | 17.19 already says one field, no null |
+| singular call noun (recheck f, settler 13) | `[1, 1]`; plural, gerund, verb `[1, 4]` (17.73) | a noun said once is one sound; the verb or plural is what says repeats |
+| relative place with and without a listener place (recheck g, R1 17, R1 18) | said: place + far; unsaid: next_room alone; café two spaces (17.74) | 17.33's rule and its example each cover one case; one label per case |
+| bare waves with an ocean bed (recheck h, settler 13) | bed only unless counted, rate, ON or strike (17.75) | 17.54 is about the bed's gloss, whatever word gives it |
+| container cases (recheck i, settler 13, R1 18) | D7 confirmed; 17.44's example fixed (17.76) | the example contradicted D7, which 17.44 says it follows |
+| quiet room: unsaid vs vlow (17.22 vs 17.38) | plain room unsaid (17.77) | 17.38 is the newer, specific rule; vlow needs a bed to sit on |
+| G8 scope, alt drop vs optional (recheck, data agent 2b, R1 18, R2 18) | fires only; drop = remove; fireplace alt stands (17.78) | readers split on "drops"; removal is what 17.36 and 17.37 say |
+| said material on a role that owns it (17.65) | written (17.79) | the label records what is said; the scorer decides what counts |
+| 17.3 strict vs loose; mapped verbs; mixed lists (settlers, R1 19) | strict, by the said verb (17.80) | one test every labeler applies alike; the gap is tagged, not guessed |
+| single log settling (17.49) | B4 `[1, 4]` + rule_gap (17.81) | 17.49 was written for plural logs |
+| "stopping", closer then stop (17.23) | no fade; approach kept (17.82) | 17.23 lists only "slowly stops" as a fade |
+| debris scatter vs drops (17.6, B9) | scatter `[1, 8]`; read drops `[2, 4]` (17.83) | B9 already names debris |
+| cue beeps: timer, robot, card reader (17.47, R1 17) | bell; unknown machine; ui_pop for interface confirms (17.84) | a beep confirming a user action is the UI cue the role is for |
+| doubled sound word vs cue name (17.56 vs B6) | B6 count; cue name one (17.85) | 17.56 covers a cue word, B6 a sound word |
+| far then closer (17.4 vs E15) | one event, approach (17.86) | the words describe one source moving |
+| order across sentences, skipped groups, merged repeats (17.27, R1 19, R2 17, R2 18) | sequence word needed; neighbours only (17.87) | 17.27 as written; no pair the words do not say |
+| deadbolt, pouch, paper, nail, trolley wheel, rubber soles (D10, D11, 17.42, R2 18, R1 19) | as listed (17.88) | each is D10 or D3 applied to a named thing |
+| rusty (17.41) | nothing (17.89) | 17.41 maps to MATERIALS only |
+| lake lapping (17.46) | unknown other `[1, 4]` (17.90) | no role or bed covers a lake |
+| "slow" on a single hit (17.17) | duration only (17.91) | RATE needs a run |
+| kitchen said of a room (17.34) | head place only (17.92) | one scene place |
+| kept as labelled (recheck misc, R1 17–19, R2 17) | no change (17.93) | the labels already follow the law |
+| stale and owed tags (settler 13, R1 17, R2 17) | add where owed; remove where decided (17.94) | tags must say what is still open, or the gap list is wrong |
+| V2_RULES space gaps (data agent 2c, 97 phrases) | 91 stand, 6 change (17.95) | line 167 and C1 already decide the space of a place word |
