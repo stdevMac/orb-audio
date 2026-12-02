@@ -227,7 +227,7 @@
     <section class="numbers" aria-label="Key numbers">
       <div class="wrap">
         <ul class="stats reveal">
-          <li><b>5.1M</b><span data-i18n="num.1">planner parameters, 20.4&nbsp;MB. Runs on this page.</span></li>
+          <li><b>15.0M</b><span data-i18n="num.1">planner parameters (15.1&nbsp;MB int8). Runs on this page.</span></li>
           <li><b>9.1M</b><span data-i18n="num.2">optional detail pass, 36.3&nbsp;MB, CC&nbsp;BY-NC&nbsp;4.0. Python only.</span></li>
           <li><b>48 kHz</b><span data-i18n="num.3">stereo, every event placed to the sample</span></li>
           <li><b>NumPy</b><span data-i18n="num.4">is all the DSP renderer needs</span></li>
@@ -246,8 +246,8 @@
         <a href="https://huggingface.co/datasets/marcosmaceo/orb-planner-data" rel="noopener">Dataset</a>
         <a href="https://github.com/stdevMac/orb-audio/blob/main/LICENSE" rel="noopener">Apache-2.0</a>
       </nav>
-      <p class="foot-note" data-i18n="foot.note">Honest limits: ORB synthesizes, it does not record, so a real door slam still wins. 47 sound roles (birds, thunder, footsteps, UI and more) and 13 beds; no music and no voices. The planner reads its caption grammar exactly and plain words on a best-effort basis (about 60–70% of test prompts planned fully right; for a sound it has no role for, it may invent the nearest one); the second-opinion helper is plain keyword rules. The detail model is subtle: it passes the no-noise gate but misses its 10% restoration target (+0.84%), and takes tens of seconds per cue on a CPU.</p>
-      <p class="foot-meta" data-i18n="foot.meta">ORB 0.1.0 · every sound on this page was synthesized from a JSON score · film photos by Theo Tab and Ales Nesetril on Unsplash; <a href="https://github.com/stdevMac/orb-audio/blob/main/NOTICE" rel="noopener">credits</a></p>
+      <p class="foot-note" data-i18n="foot.note">Honest limits: ORB synthesizes, it does not record, so a real field recording still wins on timbre. 147 sound roles, compositional action/object/material events, 31 ambience beds, and 8 acoustic rooms; no music and no voices (vocal prompts are refused). Strong at SFX, ambience, rooms/distance, counted sequences, and game-audio packs; complex multi-sentence narrative scripts remain future work.</p>
+      <p class="foot-meta" data-i18n="foot.meta">ORB 2.0.0 · every sound on this page was synthesized from a JSON score · film photos by Theo Tab and Ales Nesetril on Unsplash; <a href="https://github.com/stdevMac/orb-audio/blob/main/NOTICE" rel="noopener">credits</a></p>
     </div>
   </footer>
 

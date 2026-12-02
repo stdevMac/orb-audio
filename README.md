@@ -295,7 +295,7 @@ Further reading: [`docs/architecture.md`](docs/architecture.md) (how it works),
 [`docs/agents.md`](docs/agents.md) (MCP server and agent workflows),
 [`docs/training.md`](docs/training.md) (GPU runbook),
 [`docs/eval.md`](docs/eval.md) (gates),
-[`docs/internal/`](docs/internal/) (original plan and pre-build red-team).
+[`docs/internal/`](docs/internal/) (engine specs, evaluation reports, and evidence tables).
 
 ## Training
 

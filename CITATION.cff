@@ -8,8 +8,8 @@ abstract: >-
 authors:
   - family-names: "Maceo"
     given-names: "Marcos"
-version: 0.1.0
-date-released: "2026-11-16"
+version: 2.0.0
+date-released: "2026-12-02"
 license: Apache-2.0
 repository-code: "https://github.com/stdevMac/orb-audio"
 url: "https://stdevmac.github.io/orb-audio/"

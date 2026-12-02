@@ -865,7 +865,7 @@ def render_gallery(force: bool, ffmpeg: str) -> None:
                         "caption": caption(score_from_spec(spec, with_music=False)),
                         "planned": spec.texture != NO_BED})
     payload = {
-        "version": "0.1.0",
+        "version": "2.0.0",
         "sample_rate": 48000,
         "renderer": renderer,
         "detail": detail_key,

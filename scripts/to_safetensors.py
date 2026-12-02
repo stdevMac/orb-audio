@@ -65,7 +65,11 @@ def main() -> None:
         + "\n"
     )
 
-    dck = torch.load(ROOT / "weights/detail.pt", map_location="cpu", weights_only=False)
+    detail_path = ROOT / "weights/detail.pt"
+    if not detail_path.exists():
+        print("skip weights/detail.pt (not present locally; distributed separately)")
+        return
+    dck = torch.load(detail_path, map_location="cpu", weights_only=False)
     detail = DetailUNet(**dck["config"]["model"])
     detail.load_state_dict(dck["generator"])
     _save(detail.state_dict(), ROOT / "hf/model-detail/detail.safetensors")
