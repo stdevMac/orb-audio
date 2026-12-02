@@ -32,7 +32,7 @@ from .common import CSVLogger, cosine_lr, get_device, save_checkpoint, set_seed
 
 @torch.no_grad()
 def evaluate(model: Planner, loader: DataLoader, device: torch.device, max_batches: int = 50,
-             amp: bool = False) -> float:
+             amp_dtype: torch.dtype | None = None) -> float:
     model.eval()
     total_loss = 0.0
     total_tokens = 0.0
@@ -40,7 +40,7 @@ def evaluate(model: Planner, loader: DataLoader, device: torch.device, max_batch
     for batch in loader:
         ids = batch["input_ids"].to(device)
         labels = batch["labels"].to(device)
-        with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=amp):
+        with torch.autocast(device_type=device.type, dtype=amp_dtype or torch.bfloat16, enabled=amp_dtype is not None):
             logits, _ = model(ids)
         # Same causal shift as Planner.forward: logits at t predict token t + 1.
         shift_logits = logits[:, :-1].float()
@@ -156,7 +156,18 @@ def train_planner(
     if device.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True  # the fp32 parts (optimizer, norms) on Ampere and later
         torch.backends.cudnn.allow_tf32 = True
-    amp = device.type == "cuda" and cfg.get("amp", "bf16") == "bf16"
+    amp_mode = str(cfg.get("amp", "auto")).lower()
+    amp_dtype: torch.dtype | None = None
+    if device.type == "cuda" and amp_mode not in ("off", "none", "false", "0", "fp32"):
+        if amp_mode == "bf16":
+            amp_dtype = torch.bfloat16
+        elif amp_mode == "fp16":
+            amp_dtype = torch.float16
+        else:  # "auto": bf16 on Ampere+/L4/A100, fp16 + GradScaler on Turing/T4
+            amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    use_scaler = device.type == "cuda" and amp_dtype == torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+    grad_accum = max(int(cfg.get("grad_accum", 1)), 1)
     tok = tokenizer or ScoreTokenizer()
     out = Path(cfg.get("out", "runs/planner"))
     out.mkdir(parents=True, exist_ok=True)
@@ -175,39 +186,82 @@ def train_planner(
         val_dataset = dataset_cls(cfg["val_data"], tok, cfg.get("max_len", 1024))
         val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False,
                                 **{**loader_kw, "persistent_workers": False})
+    dev_loader = None
+    if cfg.get("dev_data"):
+        dev_dataset = dataset_cls(cfg["dev_data"], tok, cfg.get("max_len", 1024))
+        dev_loader = DataLoader(dev_dataset, batch_size=batch_size, shuffle=False,
+                                **{**loader_kw, "persistent_workers": False})
 
-    model = Planner(tok.vocab_size, **cfg.get("model", {})).to(device)
+    raw_model = Planner(tok.vocab_size, **cfg.get("model", {})).to(device)
     if cfg.get("init_from") and not resume:
-        _init_from(model, cfg["init_from"], tok, cfg.get("init_allow", ()))
+        _init_from(raw_model, cfg["init_from"], tok, cfg.get("init_allow", ()))
     optimizer = torch.optim.AdamW(
-        model.parameters(),
+        raw_model.parameters(),
         lr=cfg.get("lr", 3e-4),
         weight_decay=cfg.get("weight_decay", 0.1),
         betas=(0.9, 0.95),
     )
-    steps_per_epoch = max(len(dataset) // batch_size, 1)
+    eff_batch = batch_size * grad_accum
+    steps_per_epoch = max(len(dataset) // eff_batch, 1)
     total = cfg.get("epochs", 1) * steps_per_epoch
     if cfg.get("max_steps"):
         total = min(total, cfg["max_steps"])
 
     step = 0
     best_val = float("inf")
+    best_dev = float("inf")
+    ema_decay = float(cfg.get("ema_decay", 0.999))
+    ema_start = int(cfg.get("ema_start", 1000))
+    ema_state: dict[str, torch.Tensor] | None = None
     if resume:
         ckpt = torch.load(resume, map_location=device, weights_only=False)
-        model.load_state_dict(ckpt["model"])
+        raw_model.load_state_dict(ckpt["model"])
         if ckpt.get("optimizer") is not None:
             optimizer.load_state_dict(ckpt["optimizer"])
+        if use_scaler and ckpt.get("scaler") is not None:
+            scaler.load_state_dict(ckpt["scaler"])
         step = int(ckpt.get("step", 0))
         best_val = float(ckpt.get("best_val", best_val))
-        print(f"resumed from {resume} at step {step} (best val {best_val:.4f})")
+        best_dev = float(ckpt.get("best_dev", best_dev))
+        print(f"resumed from {resume} at step {step} (best val {best_val:.4f}, best dev {best_dev:.4f})")
+    if ema_decay > 0.0:
+        ema_path = out / "ema.pt"
+        if resume and ema_path.exists():
+            ema_ckpt = torch.load(ema_path, map_location=device, weights_only=False)
+            ema_state = {k: v.float().clone() for k, v in ema_ckpt["model"].items()}
+        else:
+            ema_state = {k: v.detach().float().clone() for k, v in raw_model.state_dict().items()}
+    model = raw_model
+    if cfg.get("compile") and device.type == "cuda":
+        try:
+            model = torch.compile(raw_model, dynamic=True)
+            print("torch.compile(dynamic=True) enabled", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"torch.compile skipped ({e})", flush=True)
+    print(f"device={device} amp={amp_dtype} grad_accum={grad_accum} eff_batch={eff_batch} "
+          f"steps_per_epoch={steps_per_epoch} total_steps={total}", flush=True)
     logger = CSVLogger(out / "log.csv", append=bool(resume))
     names = tok.token_names() if hasattr(tok, "token_names") else None
 
     def extra() -> dict:
-        return {"best_val": best_val, "vocab": tok.vocab_size, **({"token_names": names} if names else {})}
+        d = {"best_val": best_val, "best_dev": best_dev, "vocab": tok.vocab_size,
+             **({"token_names": names} if names else {})}
+        if use_scaler:
+            d["scaler"] = scaler.state_dict()
+        return d
 
     def save(path: Path) -> None:
-        save_checkpoint(path, model, optimizer, step, cfg, extra())
+        save_checkpoint(path, raw_model, optimizer, step, cfg, extra())
+
+    def save_ema() -> None:
+        if ema_state is None:
+            return
+        tmp = (out / "ema.pt").with_name("ema.pt.tmp")
+        cpu_ema = {k: v.cpu() for k, v in ema_state.items()}
+        torch.save({"model": cpu_ema, "optimizer": None, "step": step, "config": cfg,
+                    "best_val": best_val, "best_dev": best_dev, "vocab": tok.vocab_size,
+                    **({"token_names": names} if names else {})}, tmp)
+        tmp.replace(out / "ema.pt")
 
     keep_last = cfg.get("keep_last", 0)
 
@@ -235,48 +289,86 @@ def train_planner(
     try:
         while step < total and not stop:
             epoch, pos = divmod(step, steps_per_epoch)
-            sampler.set_epoch(epoch, pos * batch_size)
+            sampler.set_epoch(epoch, pos * eff_batch)
+            optimizer.zero_grad(set_to_none=True)
+            micro = 0
+            acc_loss = 0.0
             for batch in loader:
-                lr = cosine_lr(step, total, cfg.get("lr", 3e-4), cfg.get("warmup", 100))
-                for group in optimizer.param_groups:
-                    group["lr"] = lr
                 ids = batch["input_ids"].to(device, non_blocking=True)
                 labels = batch["labels"].to(device, non_blocking=True)
                 weights = batch["weights"].to(device, non_blocking=True)
-                with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=amp):
+                with torch.autocast(device_type=device.type, dtype=amp_dtype or torch.bfloat16, enabled=amp_dtype is not None):
                     _, loss = model(ids, labels, weights)
+                scaled = loss / grad_accum
+                if use_scaler:
+                    scaler.scale(scaled).backward()
+                else:
+                    scaled.backward()
+                acc_loss += float(loss.detach()) / grad_accum
+                tokens += int((labels != -100).sum())
+                micro += 1
+                if micro < grad_accum:
+                    continue
+
+                lr = cosine_lr(step, total, cfg.get("lr", 3e-4), cfg.get("warmup", 100))
+                for group in optimizer.param_groups:
+                    group["lr"] = lr
+                if use_scaler:
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0)
+                    optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
-                loss.backward()  # bf16 keeps fp32's range: no loss scaling needed
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
+                value = acc_loss
+                micro = 0
+                acc_loss = 0.0
                 step += 1  # at once: a checkpoint written after this point has this batch in it
                 s = step - 1
-                tokens += int((labels != -100).sum())
+                if ema_state is not None:
+                    with torch.no_grad():
+                        if step <= ema_start:
+                            for k, v in raw_model.state_dict().items():
+                                ema_state[k].copy_(v.detach().float())
+                        else:
+                            for k, v in raw_model.state_dict().items():
+                                ema_state[k].mul_(ema_decay).add_(v.detach().float(), alpha=1.0 - ema_decay)
 
                 val_loss = ""
+                dev_loss = ""
                 if val_loader is not None and s % cfg.get("eval_every", 500) == 0:
-                    val_loss = evaluate(model, val_loader, device, cfg.get("eval_batches", 50), amp)
+                    val_loss = evaluate(model, val_loader, device, cfg.get("eval_batches", 50), amp_dtype)
                     if val_loss < best_val:
                         best_val = val_loss
                         save(out / "best.pt")
+                    if dev_loader is not None:
+                        dev_loss = evaluate(model, dev_loader, device, 0, amp_dtype)
+                        if dev_loss < best_dev:
+                            best_dev = dev_loss
+                            save(out / "best_dev.pt")
 
                 if s % cfg.get("log_every", 10) == 0:
-                    value = float(loss.detach())
                     dt = max(time.time() - t_log, 1e-9)
                     mem = (torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else _rss_gb())
-                    logger.log(step=s, epoch=epoch, loss=value, val_loss=val_loss, lr=lr,
+                    logger.log(step=s, epoch=epoch, loss=value, val_loss=val_loss, dev_loss=dev_loss, lr=lr,
                                tok_s=round(tokens / dt), mem_gb=round(mem, 2))
                     suffix = f"  val {val_loss:.4f}" if val_loss != "" else ""
+                    if dev_loss != "":
+                        suffix += f"  dev {dev_loss:.4f}"
                     print(f"step {s:6d}  loss {value:.4f}{suffix}  lr {lr:.2e}  "
                           f"{tokens / dt:,.0f} tok/s  mem {mem:.2f} GB", flush=True)
                     t_log, tokens = time.time(), 0
                 if step % cfg.get("save_every", 500) == 0:
                     save(out / f"step{step}.pt")
                     save(out / "last.pt")
+                    save_ema()
                     prune()
                 if step >= total or stop:
                     break
         save(out / "last.pt")
+        save_ema()
         if stop:
             print(f"stopped at step {step}; saved {out / 'last.pt'} (resume with --resume auto)", flush=True)
     except (KeyboardInterrupt, RuntimeError) as e:
@@ -291,4 +383,4 @@ def train_planner(
         for sig, h in old_handlers.items():
             signal.signal(sig, h)
         logger.close()
-    return model
+    return raw_model

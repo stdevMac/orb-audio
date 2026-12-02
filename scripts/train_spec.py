@@ -30,17 +30,23 @@ def main() -> None:
     ap.add_argument("--device", help="cuda / mps / cpu (default: the config's, else auto)")
     ap.add_argument("--max-steps", type=int)
     ap.add_argument("--batch-size", type=int)
+    ap.add_argument("--grad-accum", type=int)
+    ap.add_argument("--amp")
+    ap.add_argument("--compile", action="store_true", default=None)
     ap.add_argument("--workers", type=int)
     ap.add_argument("--out")
     ap.add_argument("--data")
     ap.add_argument("--val-data")
+    ap.add_argument("--dev-data")
+    ap.add_argument("--ema-decay", type=float)
     ap.add_argument("--init-from")
     args = ap.parse_args()
     cfg = json.loads(Path(args.config).read_text())
-    for key in ("device", "max_steps", "batch_size", "workers", "out", "data", "val_data", "init_from"):
+    for key in ("device", "max_steps", "batch_size", "grad_accum", "amp", "compile",
+                "workers", "out", "data", "val_data", "dev_data", "ema_decay", "init_from"):
         if getattr(args, key) is not None:
             cfg[key] = getattr(args, key)
-    for key in ("data", "val_data", "init_from", "out"):
+    for key in ("data", "val_data", "dev_data", "init_from", "out"):
         if isinstance(cfg.get(key), str):
             cfg[key] = str(Path(cfg[key]).expanduser())
     print(json.dumps({k: v for k, v in cfg.items() if k != "model"}))

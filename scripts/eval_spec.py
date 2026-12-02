@@ -23,8 +23,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from orb.data.spec_dataset import SpecDataset, spec_from_row  # noqa: E402
 from orb.model.planner import Planner  # noqa: E402
-from orb.model.spec_tokenizer import SpecGrammar, SpecTokenizer, quantize_distance, token_names  # noqa: E402
+from orb.model.spec_tokenizer import CTX, SpecGrammar, SpecTokenizer, quantize_distance, token_names  # noqa: E402
 from orb.model.vocab_remap import adapt_state_dict, remap_line  # noqa: E402
+from orb.semantics import SEMANTIC_FIELDS  # noqa: E402
 from orb.train.common import get_device  # noqa: E402
 
 
@@ -62,15 +63,21 @@ def main() -> None:
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--data", default="data/heldout.jsonl")
     ap.add_argument("--n", type=int, default=500)
-    ap.add_argument("--max-len", type=int, default=1024)
+    ap.add_argument("--max-len", type=int, default=CTX)
     ap.add_argument("--max-batches", type=int, default=50)
     ap.add_argument("--temperature", type=float, default=1e-6)
     args = ap.parse_args()
 
     device = get_device()
     tok = SpecTokenizer()
-    dataset = SpecDataset(ROOT / args.data, tok, max_len=args.max_len)
-    ckpt = torch.load(ROOT / args.checkpoint, map_location="cpu", weights_only=False)
+    data_path = Path(args.data).expanduser()
+    if not data_path.is_absolute():
+        data_path = ROOT / data_path
+    ckpt_path = Path(args.checkpoint).expanduser()
+    if not ckpt_path.is_absolute():
+        ckpt_path = ROOT / ckpt_path
+    dataset = SpecDataset(data_path, tok, max_len=args.max_len)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     # An older planner's rows are carried to the current layout by name, in
     # memory (as `orb.api.load_planner`), and decoded with only the tokens it
     # was trained on.
@@ -92,10 +99,13 @@ def main() -> None:
 
     n = min(args.n, len(dataset))
     exact = 0
+    legacy_exact = 0
     decode_fail = 0
+    by_class: dict[str, list[int]] = {}
     fields = {
         "duration": 0,
         "texture": 0,
+        "bed_level": 0,
         "mood": 0,
         "n_events": 0,
         "roles": 0,
@@ -106,8 +116,9 @@ def main() -> None:
         "seeds": 0,
         "space": 0,
         "distances": 0,
+        "semantics": 0,
     }
-    per_event = ("times", "durs", "gains", "pans", "seeds", "distances")
+    per_event = ("times", "durs", "gains", "pans", "seeds", "distances", "semantics")
     t_err = 0.0
     dur_err = 0.0
     events = 0
@@ -126,33 +137,41 @@ def main() -> None:
             grammar=grammar,
         )
         generated = out[0, len(prompt) :].tolist()
+        row_classes = row.get("classes") or []
         try:
             pred = tok.decode_spec(generated)
         except ValueError:
             decode_fail += 1
+            for c in row_classes:
+                by_class.setdefault(c, [0, 0])[1] += 1
             continue
 
-        ok = True
+        ok_legacy = True
+        ok_sem = True
         if abs(pred.duration - true.duration) < 0.005:
             fields["duration"] += 1
         else:
-            ok = False
+            ok_legacy = False
         if pred.texture == true.texture:
             fields["texture"] += 1
         else:
-            ok = False
+            ok_legacy = False
+        if pred.bed_level == true.bed_level:
+            fields["bed_level"] += 1
+        else:
+            ok_sem = False
         if pred.mood == true.mood:
             fields["mood"] += 1
         else:
-            ok = False
+            ok_legacy = False
         if pred.space == true.space:
             fields["space"] += 1
         else:
-            ok = False
+            ok_legacy = False
         if len(pred.events) == len(true.events):
             fields["n_events"] += 1
         else:
-            ok = False
+            ok_legacy = False
 
         same_roles = len(pred.events) == len(true.events) and all(
             a.role == b.role for a, b in zip(pred.events, true.events)
@@ -160,7 +179,7 @@ def main() -> None:
         if same_roles:
             fields["roles"] += 1
         else:
-            ok = False
+            ok_legacy = False
 
         if same_roles:
             for a, b in zip(pred.events, true.events):
@@ -179,6 +198,11 @@ def main() -> None:
                 same_dist = a.distance == quantize_distance(b.distance)
                 if same_dist:
                     fields["distances"] += 1
+                same_sem = all(getattr(a, k) == getattr(b, k) for k in SEMANTIC_FIELDS)
+                if same_sem:
+                    fields["semantics"] += 1
+                else:
+                    ok_sem = False
                 if not (
                     abs(a.t - b.t) < 0.005
                     and abs(a.dur - b.dur) < 0.005
@@ -187,18 +211,31 @@ def main() -> None:
                     and a.seed == b.seed
                     and same_dist
                 ):
-                    ok = False
+                    ok_legacy = False
+        ok = ok_legacy and ok_sem
+        if ok_legacy:
+            legacy_exact += 1
         if ok:
             exact += 1
+        for c in row_classes:
+            pair = by_class.setdefault(c, [0, 0])
+            pair[0] += int(ok)
+            pair[1] += 1
 
     print(f"free-run n   {n}")
     print(f"exact        {exact}/{n}  ({100.0 * exact / max(n, 1):.1f}%)")
+    if legacy_exact != exact:
+        print(f"legacy_exact {legacy_exact}/{n}  ({100.0 * legacy_exact / max(n, 1):.1f}%)")
     print(f"decode fail  {decode_fail}")
     for k, v in fields.items():
         denom = events if k in per_event else n
         print(f"  {k:10s} {v:5d}  ({100.0 * v / max(denom, 1):.1f}%)")
     print(f"mean |t| err {1000.0 * t_err / max(events, 1):.2f} ms")
     print(f"mean |dur| err {1000.0 * dur_err / max(events, 1):.2f} ms")
+    if by_class:
+        print("by class (v11 exact):")
+        for c, (hit, tot) in sorted(by_class.items()):
+            print(f"  {c:14s} {hit:4d}/{tot:<4d} ({100.0 * hit / max(tot, 1):.1f}%)")
 
 
 if __name__ == "__main__":

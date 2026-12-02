@@ -6,7 +6,7 @@
   "init_allow": [],
   "out": "runs/planner_v11_ft",
   "device": "auto",
-  "amp": "bf16",
+  "amp": "auto",
   "seed": 0,
   "max_len": 1536,
   "batch_size": 32,
