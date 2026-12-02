@@ -29,9 +29,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from scipy.signal import butter, sosfilt
+try:
+    from scipy.signal import butter, sosfilt
+except ImportError:  # Pyodide / numpy-only browser runtime
+    butter = sosfilt = None
 
-from .dsp import LN1000, TAU
+from .dsp import LN1000, TAU, bandlimit
 from .modal_fits import FITS
 
 MATERIALS = tuple(FITS)
@@ -152,10 +155,14 @@ def contact_noise(rng: np.random.Generator, n: int, sr: int, at: int, length: fl
     env[:r] *= 0.5 - 0.5 * np.cos(np.pi * (np.arange(r) + 0.5) / r)
     lo = max(80.0, centroid / 2.5)
     hi = min(0.45 * sr, centroid * 2.0)
-    # causal band-pass on the burst alone: a zero-phase filter would smear
-    # the contact ahead of the event time
-    sos = butter(2, (lo, hi), btype="bandpass", fs=sr, output="sos")
-    out[at:] = sosfilt(sos, np.r_[rng.standard_normal(k) * env, np.zeros(n - at - k)])
+    burst = np.r_[rng.standard_normal(k) * env, np.zeros(n - at - k)]
+    if butter is not None:
+        # causal band-pass on the burst alone: a zero-phase filter would smear
+        # the contact ahead of the event time
+        sos = butter(2, (lo, hi), btype="bandpass", fs=sr, output="sos")
+        out[at:] = sosfilt(sos, burst)
+    else:
+        out[at:] = bandlimit(burst, sr, lo, hi)
     return out
 
 

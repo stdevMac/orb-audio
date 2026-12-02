@@ -51,20 +51,21 @@ PY_FILES = [
     "orb/io.py",
     "orb/score.py",
     "orb/grammar.py",
-    "orb/render/__init__.py",
-    "orb/render/dsp.py",
-    "orb/render/events.py",
-    "orb/render/foley.py",
-    "orb/render/natural.py",
-    "orb/render/ambience.py",
-    "orb/render/mix.py",
-    "orb/render/music.py",
-    "orb/render/texture.py",
+    "orb/semantics.py",
+    "orb/spacewords.py",
+    "orb/unknowns.py",
     "orb/eval/__init__.py",
     "orb/eval/audit.py",
     "orb/eval/retrieval.py",
     "orb/model/spec_tokenizer.py",  # numpy-only; the in-browser planner decodes with it
-]
+] + sorted(
+    p.relative_to(SRC).as_posix()
+    for p in (SRC / "orb" / "render").rglob("*")
+    if p.is_file()
+    and p.suffix in (".py", ".tsv")
+    and p.name != "detail.py"
+    and "__pycache__" not in p.parts
+)
 # orb/model/__init__.py imports torch, so the bundle ships an empty one instead.
 PY_STUBS = {"orb/model/__init__.py": b'"""Browser bundle: only the numpy-only spec tokenizer."""\n'}
 SITE_MODULES = ["orb_web.py", "orb_planner.py"]

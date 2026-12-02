@@ -40,7 +40,10 @@ a copy). Every model is deterministic.
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import resample_poly
+try:
+    from scipy.signal import resample_poly
+except ImportError:  # Pyodide / numpy-only browser runtime
+    resample_poly = None
 
 from .foley import _fade_out, _fftconv, _modes_ir, _norm, _smooth
 from .kit_street import _onset, _strike
@@ -136,7 +139,11 @@ def _slips(rng, n, sr, rate, amp, jit, shimmer=0.25, width=0.00012, up=4):
     w = max(3, int(width * srh))
     win = np.hanning(w + 2)[1:-1]
     hi = np.convolve(hi, win / win.sum())[: n * up]
-    return resample_poly(hi, 1, up)[:n] * up
+    if resample_poly is not None:
+        return resample_poly(hi, 1, up)[:n] * up
+    # numpy-only anti-aliased decimation (exact Nyquist truncation via rFFT)
+    spec = np.fft.rfft(hi)
+    return np.fft.irfft(spec[: n // 2 + 1], n=n)
 
 
 def _ring(x, sr, freqs, t60s, gains):
