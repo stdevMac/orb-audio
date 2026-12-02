@@ -26,7 +26,7 @@ from .dsp import (
     sweep_sine,
 )
 from .foley import FOLEY_PARAMS, render_foley
-from .resolve import needs_resolver
+from .resolve import migration, needs_resolver
 from .modal import declank
 from .foley import ROLES as _FOLEY_ROLES
 from .natural import PARAMS as NATURAL_PARAMS
@@ -277,6 +277,11 @@ def render_event(ev: Event, sr: int, seed: int = 0, tail: bool = False, hit: int
         from .resolve import render_resolved_event
 
         return render_resolved_event(ev, sr, seed=seed, tail=tail, hit=hit)
+    migrated = migration(ev.role, seed)  # always None unless the legacy -> engine switch is on
+    if migrated is not None:
+        from .resolve import render_migrated
+
+        return render_migrated(ev, migrated, sr, seed=seed)
     idx = EVENT_ROLES.index(ev.role)
     rng = np.random.default_rng((seed * 1_000_003 + idx * 7_919 + int(ev.t * 1000)) & 0xFFFFFFFF)
     p = {**ROLE_PARAMS[ev.role], **ev.params}

@@ -773,9 +773,10 @@ class Scorer:
         ast_top = []
         if "probs" in self.realE:
             P = self.realE["probs"][ii].astype(np.float32)
-            ok = np.isfinite(P).all(axis=1)
+            ok = np.isfinite(P).all(axis=1)  # a clip with no AST row is left out, never read as label 0 ("Speech")
             ast_top = [self.labels[j] for j in P[ok].argmax(axis=1)]
         r = {"n": len(ii), "clap": _share(top, {ref}), "ast": _share(ast_top, self.ast_sets[ref]) if ast_top else None,
+             "ast_n": len(ast_top), "ast_missing": len(ii) - len(ast_top),
              "clap_labels": Counter(top), "kind": e["kind"]}
         if e["kind"] == "bed":
             xs = real_audio(self.store, ref, N_REAL_AUDIO)
@@ -913,7 +914,9 @@ def choose(addr: dict, res: list[dict]) -> tuple[str | None, str]:
         if r["tier"] not in allowed:
             why.append(f"{p}: tier {r['tier']}" + (f" ({r['hygiene']})" if r["tier"] == "F" else ""))
             continue
-        if now and now.get("fused") is not None and addr["key"] not in NO_INCUMBENT_RULE:
+        # the no-incumbent rule lowers the tier bar only: the preset must still be
+        # closer to real than the role's stand-in (BRIEF: "a weak right sound beats a wrong one")
+        if now and now.get("fused") is not None:
             if not r["fused"] < now["fused"]:
                 why.append(f"{p}: not closer than now ({r['fused']:.3f} vs {now['fused']:.3f})")
                 continue
@@ -996,6 +999,10 @@ def write_table(results: list[dict], path: str) -> None:
                 note.append("fused per set " + "/".join(_f(v) for v in r["fused_sets"]))
             if r.get("ast") is not None:
                 note.append(f"AST judge {_f(r['ast'], 2)} vs real {_f(rs.get('ast'), 2)}")
+            if rs.get("ast_missing"):
+                note.append(f"AST-UNCHECKED {rs['ast_missing']}/{rs['n']} real clips have no AST score "
+                            f"(real AST share from {rs.get('ast_n', 0)} clips)" if rs.get("ast_n")
+                            else f"AST-UNCHECKED: none of the {rs['n']} real clips has an AST score")
             if r.get("confused") and r.get("confused_real") is not None:
                 note.append(f"real clips on '{r['confused'][0]}' {_f(r['confused_real'], 2)}")
             if r.get("hiss"):

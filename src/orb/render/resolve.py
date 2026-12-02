@@ -24,7 +24,7 @@ a coin is metal); the filled value is not "said". The lookup chain, best first:
 2. the same action and object, any material;
 3. the same action and material, any object (``a/-/m`` first);
 4. a related action (`RELATED_ACTIONS`) with the same object or material;
-5. the action's own stand-in (``act:a``);
+5. the action's own row (``act:a``): its engine when active, else its stand-in;
 6. silence.
 
 At every step an active engine row (or the legacy role of an address in
@@ -34,12 +34,15 @@ action's stand-in. `Resolution.quality` says how close the result is: exact
 (step 1), family (steps 2-3), nearest (step 4 or any stand-in) or none.
 
 Levels never reach an engine as strings: `LEVEL_CONTROLS` turns each into the
-number of the control the preset's kind takes (provisional values: the roles
-agent calibrates them). Force is heard on every path: where it cannot be a
-control it is a gain trim (`FORCE_TRIM_DB`).
+number of a control the preset accepts (`accepted`), per engine, with the
+values the roles package calibrated against loudness and spectral targets.
+Force and size are heard on every path: where they cannot be a control they
+are gain trims (`FORCE_TRIM_DB`, `SIZE_TRIM_DB`).
 
 The 120 legacy roles and 13 legacy beds never come here unless an event carries
-a v11 field. A Spec with no v11 word renders bit-identically to v10.
+a v11 field. A Spec with no v11 word renders bit-identically to v10. The
+legacy -> engine migration (`MIGRATIONS`, off by default: `MIGRATE_LEGACY` or
+ORB_MIGRATE_LEGACY=1) is the one exception, and only when switched on.
 """
 
 from __future__ import annotations
@@ -95,10 +98,10 @@ RELATED_ACTIONS: tuple[tuple[str, ...], ...] = (
 )
 assert all(a in ACTIONS for g in RELATED_ACTIONS for a in g)
 
-# The action stand-ins that are far from the action: kept (a cue keeps its
-# rhythm) but, like every stand-in, reported as "nearest". For these, silence
-# would be more honest than the stand-in; the resolver-table package should
-# replace them with engine rows or silence.
+# The action stand-ins that were far from the action (a tear for a crush, a
+# jingle for a spin). The roles package removed them: these actions render
+# silence (quality none) until an engine row for the bare action is active
+# (step 5). Kept as the record of what they were and why they went.
 FAR_STAND_INS: dict[str, str] = {
     "crush": "paper_tear: a tear, not a crush",
     "scratch": "paper_rustle: a rustle, not a scratch",
@@ -108,22 +111,79 @@ FAR_STAND_INS: dict[str, str] = {
     "stir": "cutlery_clink: separate clinks, not a stir",
 }
 
-# Level -> engine control, by the preset's kind (provisional numbers: the roles
-# agent calibrates them). (preset kind, field) -> (keyword, {level: value}).
-LEVEL_CONTROLS: dict[tuple[str, str], tuple[str, dict[str, float]]] = {
-    ("event", "force"): ("effort", {"vlow": 0.2, "low": 0.4, "high": 1.6, "vhigh": 2.5}),
-    ("event", "size"): ("size", {"vlow": 0.5, "low": 0.75, "high": 1.4, "vhigh": 2.0}),
-    ("event", "tone"): ("hardness", {"vlow": 0.1, "low": 0.3, "high": 0.7, "vhigh": 0.9}),
-    ("texture", "force"): ("level", {"vlow": 0.2, "low": 0.4, "high": 1.6, "vhigh": 2.5}),
-    ("texture", "rate"): ("rate", {"vlow": 0.5, "low": 0.7, "high": 1.4, "vhigh": 2.0}),
-    ("texture", "pitch"): ("pitch", {"vlow": 0.7, "low": 0.85, "high": 1.2, "vhigh": 1.4}),
-    ("texture", "tone"): ("tilt", {"vlow": -6.0, "low": -3.0, "high": 3.0, "vhigh": 6.0}),
+# Level -> engine control, per engine and field: the keywords in order of
+# preference, each with its value per level; the first keyword the preset
+# accepts (`accepted`) is used. Calibrated by the roles package
+# (docs/internal/roles-results.md, "Levels"): force so the level changes the
+# loudness by FORCE_TRIM_DB (-14 / -8 / +4 / +8 dB), size so it moves the
+# spectral centroid by +0.5 / +0.25 / -0.25 / -0.5 octave (bigger = darker),
+# tone by -0.5 / -0.25 / +0.25 / +0.5 octave (harder = brighter), rate as the
+# multiple 0.5 / 0.7 / 1.4 / 2.0. Each value is the median over the presets
+# swept (a line through the default fitted to 9 swept values per preset).
+# Where no keyword moved what it should (liquids size, rotary load, air
+# pressure/speed as force, core pitch), the field has no control here: force
+# and size then become gain trims, the rest is reported ignored.
+_DB = {"vlow": 0.2, "low": 0.398, "high": 1.585, "vhigh": 2.512}  # a level multiple: exactly the FORCE_TRIM_DB gains
+_RATE = {"vlow": 0.5, "low": 0.7, "high": 1.4, "vhigh": 2.0}
+LEVEL_CONTROLS: dict[str, dict[str, tuple[tuple[str, dict[str, float]], ...]]] = {
+    "solids": {
+        "force": (("effort", {"vlow": 0.218, "low": 0.419, "high": 1.546, "vhigh": 2.389}),),
+        "size": (("size", {"vlow": 0.635, "low": 0.797, "high": 1.255, "vhigh": 1.575}),),
+        "tone": (("hardness", {"vlow": 0.35, "low": 0.425, "high": 0.575, "vhigh": 0.65}),),
+        "rate": (("speed", _RATE),),
+    },
+    "core": {
+        "force": (("effort", {"vlow": 0.356, "low": 0.554, "high": 1.343, "vhigh": 1.805}), ("level", _DB)),
+        "size": (("size", {"vlow": 0.585, "low": 0.765, "high": 1.307, "vhigh": 1.708}),),
+        # tilt is not calibrated (the centroid of the swept texture jumped, it did not move): +-3 / 6 dB kept
+        "tone": (("hardness", {"vlow": 0.319, "low": 0.41, "high": 0.59, "vhigh": 0.681}),
+                 ("tilt", {"vlow": -6.0, "low": -3.0, "high": 3.0, "vhigh": 6.0})),
+        "rate": (("rate", _RATE),),
+        # pitch moved nothing measurable on the swept texture: the provisional values are kept
+        "pitch": (("pitch", {"vlow": 0.7, "low": 0.85, "high": 1.2, "vhigh": 1.4}),),
+    },
+    "granular": {
+        "force": (("level", _DB),),
+        "size": (("size", {"vlow": 0.563, "low": 0.75, "high": 1.333, "vhigh": 1.776}),),
+        "rate": (("pace", _RATE), ("density", _RATE)),
+    },
+    "liquids": {
+        "force": (("level", {"vlow": 0.186, "low": 0.383, "high": 1.616, "vhigh": 2.613}),),
+        "rate": (("rate", _RATE), ("flow", _RATE)),
+    },
+    "rotary": {
+        "force": (("level", {"vlow": 0.176, "low": 0.371, "high": 1.643, "vhigh": 2.698}),),
+        "rate": (("rpm", _RATE),),
+    },
+    "air": {
+        "force": (("level", _DB),),
+        "size": (("size", {"vlow": 0.703, "low": 0.838, "high": 1.193, "vhigh": 1.423}),),
+    },
 }
-PRESET_KINDS = ("event", "texture")
-assert all(set(v) == set(LEVELS) for _, v in LEVEL_CONTROLS.values())
+FORCE_KEYWORDS = frozenset({"effort", "level"})
+assert all(set(v) == set(LEVELS) for e in LEVEL_CONTROLS.values() for opts in e.values() for _, v in opts)
 
 # Force where it cannot be an engine control (a legacy role, a stand-in): a gain trim.
 FORCE_TRIM_DB: dict[str, float] = {"vlow": -14.0, "low": -8.0, "high": 4.0, "vhigh": 8.0}
+# Size where it cannot be a control: a gain trim (a bigger thing is a little
+# louder). The median loudness change the calibrated size values gave on the
+# swept engine presets: -1.0 / -1.0 / +0.8 / +1.6 dB, made monotone.
+SIZE_TRIM_DB: dict[str, float] = {"vlow": -1.5, "low": -1.0, "high": 1.0, "vhigh": 1.5}
+
+# Legacy -> engine migration: a legacy role whose engine preset measured
+# closer to real recordings (tier A or B, not worse on the judges; the roles
+# package's evidence table). Off by default; with it off nothing changes (the
+# legacy path never looks here). (role, the seed variant it covers) -> (preset,
+# gain dB that matches the legacy variant's loudness). A legacy role draws its
+# variant from the seed (engine: seed % 3, 0 = idling; frying_sizzle: seed % 4,
+# 0 = a steady sizzle); only the variant the preset is migrates.
+MIGRATE_ENV = "ORB_MIGRATE_LEGACY"
+MIGRATE_LEGACY = False
+MIGRATIONS: dict[str, tuple[int, int, str, float]] = {
+    # role: (modulus, variant, preset, gain dB)
+    "engine": (3, 0, "core/engine_idle", 0.0),
+    "frying_sizzle": (4, 0, "granular/frying", 0.0),
+}
 
 # legacy role -> the address it is the exact sound of
 LEGACY_IMAGE: dict[str, tuple[str, str | None, str]] = {r: k for k, r in LEGACY_EXACT.items()}
@@ -240,40 +300,82 @@ def registered(ref: str) -> bool:
         return False
 
 
-def _engine_controls(ref: str) -> tuple[str, ...] | None:
-    """The fields an engine says it takes (its optional ``CONTROLS``); None if it does not say."""
-    from . import engines
-
-    c = getattr(engines.engine(ref.partition("/")[0]), "CONTROLS", None)
-    return None if c is None else tuple(c)
-
-
-def preset_kind(ref: str) -> str:
-    """"event" or "texture" for "engine/preset"."""
-    from . import engines
-
-    e, _, p = ref.partition("/")
-    return engines.engine(e).PRESETS[p].get("kind", "event")
+_VARIABLE_CONTROLS = {
+    # keyword controls an engine's render takes only when the preset lists them
+    "liquids": frozenset({"rate", "flow", "heat", "fill", "fill_to", "vessel"}),
+    "granular": frozenset({"wetness"}),
+}
 
 
-def level_controls(kind: str, levels: dict[str, str], allowed: tuple[str, ...] | None = None) -> dict[str, float]:
-    """Level fields -> the numeric keyword arguments a preset of `kind` takes.
+@lru_cache(maxsize=None)
+def accepted(ref: str) -> frozenset[str]:
+    """The keyword controls "engine/preset" takes (what its render does not reject).
 
-    A field the kind has no control for (rate on an event) is left out; the
-    caller reports it. An unknown kind or field raises TypeError.
+    From the engine's render signature, narrowed by what the engine checks per
+    preset: air's per-kind CONTROLS, core's event or texture path, the
+    liquids and granular controls a preset must list, granular's footstep
+    controls (pace, weight) for kind "steps" only.
     """
-    if kind not in PRESET_KINDS:
-        raise TypeError(f"unknown preset kind {kind!r}")
+    import inspect
+
+    from . import engines
+
+    e, _, name = ref.partition("/")
+    mod = engines.engine(e)
+    p = mod.PRESETS[name]
+    if e == "air":
+        return frozenset(mod.controls(p))
+    fn = mod.render
+    if e == "core":
+        fn = mod.render_texture if p.get("kind", "event") == "texture" else mod.render_event
+    out = {k for k, v in inspect.signature(fn).parameters.items() if v.kind is inspect.Parameter.KEYWORD_ONLY}
+    listed = set(p.get("controls", ()) or ())
+    out -= _VARIABLE_CONTROLS.get(e, frozenset()) - listed
+    if e == "granular" and p.get("kind", "bed") != "steps":
+        out -= {"pace", "weight"}
+    return frozenset(out)
+
+
+def level_controls(engine: str, levels: dict[str, str], accepts: frozenset[str] | set[str] | None = None,
+                   hit: bool = False) -> dict[str, float]:
+    """Level fields -> the numeric keyword arguments for a preset of `engine`.
+
+    Per field, the first keyword of `LEVEL_CONTROLS[engine][field]` that is in
+    `accepts` (every keyword when None). A field with no accepted keyword is
+    left out (the caller trims or reports it). On a hit-kind event (`hit`)
+    rate is carried by the event times, so it is not also a control. An
+    unknown engine or field raises TypeError.
+    """
+    if engine not in LEVEL_CONTROLS:
+        raise TypeError(f"no level controls for engine {engine!r}")
+    table_e = LEVEL_CONTROLS[engine]
     out: dict[str, float] = {}
     for f, lvl in levels.items():
         if f not in MODIFIERS:
             raise TypeError(f"unknown control {f!r}")
-        if lvl is None or (allowed is not None and f not in allowed):
+        if lvl is None or (hit and f == "rate"):
             continue
-        spec = LEVEL_CONTROLS.get((kind, f))
-        if spec is not None:
-            out[spec[0]] = spec[1][lvl]
+        for kw, vals in table_e.get(f, ()):
+            if accepts is None or kw in accepts:
+                out[kw] = vals[lvl]
+                break
     return out
+
+
+def migration_on() -> bool:
+    """Whether the legacy -> engine migration is switched on (`MIGRATE_LEGACY` or ORB_MIGRATE_LEGACY=1)."""
+    import os
+
+    return MIGRATE_LEGACY or os.environ.get(MIGRATE_ENV, "") == "1"
+
+
+def migration(role: str, seed: int) -> str | None:
+    """The engine preset a legacy role's variant migrates to, or None (always None when off)."""
+    m = MIGRATIONS.get(role)
+    if m is None or not migration_on():
+        return None
+    mod, variant, preset, _ = m
+    return preset if seed % mod == variant and registered(preset) else None
 
 
 # -- the chain ---------------------------------------------------------------
@@ -383,6 +485,9 @@ def chain(action: str, obj: str | None, material: str | None, on: str | None,
             for kind, ref in cands:
                 if kind == "legacy":
                     return legacy(ref, EXACT)
+    bare = rows.get(f"act:{action}")  # step 5 as an engine: the action's own engine row
+    if bare is not None and bare.status == ACTIVE and bare.candidate and registered(bare.candidate):
+        return _Pick(ENGINE, bare.candidate, bare.key, NEAREST, (None, None, None))
     # then, step by step, the rows' stand-ins and the exact legacy roles of the
     # sibling addresses (family at steps 2-3; a related action's is nearest)
     # (a sibling's legacy role is that address's own measured sound, so within a
@@ -410,18 +515,25 @@ def _finish(address: str, pick: _Pick, said: dict, ev_kind: str | None, base_use
     controls: dict[str, object] = {}
     trim = 0.0
     levels = {k: said[k] for k in MODIFIERS if k in said}
+    by_control: set[str] = set()
     if pick.via == ENGINE:
-        allowed = _engine_controls(pick.sound)
-        kind = preset_kind(pick.sound)
-        controls.update(level_controls(kind, levels, allowed))
-        used |= {f for f in levels if (kind, f) in LEVEL_CONTROLS and (allowed is None or f in allowed)}
-        if "on" in said and allowed is not None and "on" in allowed:
+        engine = pick.sound.partition("/")[0]
+        accepts = accepted(pick.sound)
+        got = level_controls(engine, levels, accepts, hit=ev_kind == HIT)
+        controls.update(got)
+        kw_field = {kw: f for f, opts in LEVEL_CONTROLS[engine].items() for kw, _ in opts}
+        by_control = {kw_field[k] for k in got}
+        used |= by_control
+        if "on" in said and "on" in accepts:
             controls["on"] = said["on"]
             used.add("on")
     if "force" in said:  # always heard: as effort / level, else as a gain trim (C5)
         used.add("force")
-        if not any(k in controls for k in ("effort", "level")):
+        if "force" not in by_control:
             trim = FORCE_TRIM_DB[said["force"]]
+    if "size" in said and "size" not in by_control:  # heard as a gain trim where it is not a control
+        used.add("size")
+        trim += SIZE_TRIM_DB[said["size"]]
     if "rate" in said and ev_kind == HIT:
         used.add("rate")  # carried by the event times of the run (C8)
     ignored = tuple(k for k in said if k not in used)
@@ -584,6 +696,28 @@ def render_resolved_event(ev: Event, sr: int, seed: int = 0, tail: bool = False,
     if res.trim_db:
         clip = clip * db_to_gain(res.trim_db)
     return apply_motion(clip, ev.motion, n)
+
+
+MIGRATE_EDGE_S = 0.005  # the edge fades of a migrated event (the engine render starts and stops anywhere)
+
+
+def render_migrated(ev: Event, preset: str, sr: int, seed: int = 0) -> np.ndarray:
+    """A plain legacy event rendered by its migration preset (`migration`), stereo (n, 2).
+
+    Loudness-matched to the legacy variant it replaces (`MIGRATIONS` gain),
+    with 5 ms edge fades, then the event's own pan and gain.
+    """
+    from . import engines
+
+    n = max(1, int(ev.dur * sr))
+    gain = MIGRATIONS[ev.role][3]
+    clip = np.asarray(engines.render(preset, n, sr, _rng(f"migrate:{ev.role}", seed, ev.t)), dtype=np.float64)
+    clip = clip - clip.mean(axis=0, keepdims=True)
+    k = min(n // 2, max(1, int(MIGRATE_EDGE_S * sr)))
+    ramp = np.linspace(0.0, 1.0, k)
+    clip[:k] *= ramp[:, None]
+    clip[n - k:] *= ramp[::-1, None]
+    return _pan_gain(clip, ev.pan, ev.gain_db + gain)
 
 
 def render_resolved_bed(tx: Texture, sr: int, seed: int = 0, loop: bool = False) -> np.ndarray:
