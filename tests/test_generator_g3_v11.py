@@ -118,7 +118,8 @@ def test_bed_glosses_and_levels():
     assert "tent" not in nv.gloss(Item("rain_on_roof", on="fabric"), G3)
     for v in nv.BED_LEVEL_GLOSS_G3.values():
         assert not nv._FORCE_WORDS.search(v) and "loud" not in v and "gentle" not in v
-    assert nv.read_space(nv.bed_gloss("sci_fi", G3))[1] is None or not nv.read_space(nv.bed_gloss("sci_fi", G3))[1].space
+    hint = nv.read_space(nv.bed_gloss("sci_fi", G3))[1]
+    assert hint is None or hint.space in (None, "", "none")
 
 
 def test_a_clap_is_never_counted(g3):

@@ -113,14 +113,20 @@ def test_offsets_are_int64_and_the_dataset_pickles(jsonl):
     _same(back[3], ds[3])
 
 
+def _collate_with_pad(batch, pad_id):
+    return collate_scores(batch, pad_id)
+
+
 def test_workers_read_the_same_items(jsonl):
+    from functools import partial
+
     tok = SpecTokenizer()
     ds = SpecDataset(jsonl, tok)
     old = OldSpecDataset(jsonl, tok)
 
     def batches(d, workers):
         loader = DataLoader(d, batch_size=8, shuffle=False, num_workers=workers,
-                            collate_fn=lambda b: collate_scores(b, tok.pad_id))
+                            collate_fn=partial(_collate_with_pad, pad_id=tok.pad_id))
         return list(loader)
 
     for a, b in zip(batches(ds, 2), batches(old, 0)):

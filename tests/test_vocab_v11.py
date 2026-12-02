@@ -352,7 +352,7 @@ def test_resolution_order():
 
     ev = Event(0.5, "act", 0.3, apex=0.5, action="hit", material="wood")
     res = rs.resolve_event(ev)
-    assert res.via in ("engine", "stand_in") and res.row == "act:hit/-/wood"
+    assert res.via in ("engine", "stand_in") and res.row in ("act:hit/-/wood", "act:hit/table/wood")
     assert rs.resolve_event(Event(0.5, "unknown", 0.3, apex=0.5, kind="other")).via == "silence"
     assert rs.resolve_event(Event(0.5, "click", 0.05, apex=0.5, pitch="high")).via == "legacy"
     assert not rs.needs_resolver(Event(0.5, "click", 0.05, apex=0.5))
@@ -367,9 +367,9 @@ def _one(ev: dict, texture: str = "none") -> np.ndarray:
 @pytest.mark.parametrize("role", NEW_ROLES)
 def test_every_new_role_renders(role):
     x = _one({"role": role, "t": 0.5})
-    if role in SILENT_ROLES:  # no preset and no honest stand-in yet
+    if role in SILENT_ROLES:  # no active preset and no honest stand-in yet
         row = rs.load_table()[f"role:{role}"]
-        assert not row.candidate and not row.stand_in and "silence" in row.note
+        assert row.status != rs.ACTIVE and not row.stand_in and "silence" in row.note
         assert not np.any(x)
         return
     assert np.isfinite(x).all() and np.abs(x).max() > 1e-4

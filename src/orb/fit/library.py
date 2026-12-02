@@ -22,7 +22,7 @@ from .event import SNR_PROTO, SNR_STATS, fit_event, tail_check
 from .texture import fit_texture
 
 REFS = os.path.expanduser("~/orb-work/refs/fsd50k")
-CACHE = os.path.expanduser("~/orb-work/fitcore/cache")
+CACHE = os.path.expanduser(os.environ.get("ORB_FIT_CACHE", "~/orb-work/fitcore/cache"))
 
 # family -> kind, manifest classes, the hand-written role it is compared with
 FAMILIES: dict[str, dict] = {
