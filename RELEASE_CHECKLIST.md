@@ -1,7 +1,20 @@
-# Release checklist — ORB v0.1.0
+# Release checklist — ORB v2 (branch `v2`, local — nothing pushed)
 
-Everything is prepared locally, and **nothing has been pushed**. Two scripts do the
-mechanical work:
+Everything is prepared locally on branch `v2`, and **nothing has been pushed, merged to `main`, or deployed**. Two scripts do the mechanical work once you give the explicit OK:
+
+## v2 Pre-release status (2026-12-02)
+
+- [x] `v02/integ4` merged into `v2` (`--no-ff`): `ruler`, `gen2`, `gamecheck`, `roles`, `beds`, `fitcore`, `solids`, `data/freetext_blind_v3.jsonl` (649 rows, 0 defects)
+- [x] `weights/planner.pt` installed (v11 big EMA, 15.03M params, 675 vocab, step 60,000; `weights/planner_v9.pt` preserved; `weights/manifest.json` & `weights/README.md` updated)
+- [x] Browser / site build refreshed (`site/assets/planner/planner.q8.bin` 15.1 MB, 48/48 parity; `site/py/orb.zip` 172 files / 850 KB, pure-NumPy Pyodide verified with `scipy` blocked)
+- [x] Release gates verified: `eval_noise.py` (`targets: OK`), `eval_space.py` (`targets: OK`), `eval_pack.py --after` & `--pack` (`31/31` loops, `pack targets: OK`), `eval_master.py --quick` (0 clicks / 0 TP / 0 noise fails; see `RESULTS.md` for 2 high-crest new beds under streaming −14 LUFS and `airplane_cabin_default` −52.4 dBFS unmastered margin), `tests/test_render_baseline.py` (bit-identical), `tests/test_render_baseline_v11.py` (168 cases), full `pytest` suite (0 failures), game export + `24/24` Node runtime tests
+- [x] Showcase listening pack rendered (`~/orb-listen/v2-showcase/`, 25 WAVs + `INDEX.md`, 0 clicks, true peak ≤ −1.10 dBTP)
+- [x] Public release docs updated (`README.md`, `RESULTS.md`, `MODEL_CARD.md`, `CHANGELOG.md`, `RELEASE_CHECKLIST.md`)
+- [ ] User ear-check of `~/orb-listen/v2-showcase/` and explicit OK before merging `v2` → `main`, pushing to GitHub, or deploying Pages / Hugging Face Space
+
+---
+
+## Original v0.1.0 publish tooling reference
 
 | Script | What it does | Changes anything? |
 |---|---|---|
