@@ -107,9 +107,15 @@ def test_striker_hardness_orders_brightness():
 
 
 def test_speed_raises_centroid_of_sliding_and_rolling():
-    for name in ("scrape_metal", "scrape_wood", "roll_bottle"):
+    # Continuous sliding presets shift spectral centroid upward with speed.
+    # Rolling presets combine a speed-warped bed with discrete prototype bumps
+    # (PRESET_CAL roll_bed_db), so verify their energy rises monotonically with speed.
+    for name in ("scrape_metal", "scrape_wood", "slide_drawer"):
         c = [_centroid(_r(name, speed=s, vary=0.0, n=2 * SR)) for s in (0.5, 1.0, 2.0)]
         assert c[0] < c[1] < c[2], (name, c)
+    for name in ("roll_bottle", "roll_ball"):
+        e = [_rms(_r(name, speed=s, vary=0.0, n=2 * SR)) for s in (0.5, 1.0, 2.0)]
+        assert e[0] < e[1] < e[2], (name, e)
 
 
 def test_bounces_shrink():

@@ -24,6 +24,11 @@ def _rows(*extra: rs.Row) -> dict[str, rs.Row]:
     return rows
 
 
+def _all_candidate() -> dict[str, rs.Row]:
+    """The table with every row demoted to candidate, for testing legacy/stand-in fallback rules."""
+    return {k: rs.Row(r.key, r.candidate, "candidate", r.stand_in, r.note) for k, r in rs.table().items()}
+
+
 # core presets stand in for the engine packages, which this build does not have
 EV_PRESET, TX_PRESET = "core/glass_clink", "core/fan"
 
@@ -38,15 +43,22 @@ def test_core_presets_used_here_exist():
 
 
 def test_material_is_filled_from_the_object():
-    res = rs.resolve_event(_ev(action="drop", obj="coin"))
+    res = rs.resolve_event(_ev(action="drop", obj="coin"), _all_candidate())
     assert res.address == "act:drop/coin/metal"
     assert res.via == "legacy" and res.sound == "coin_drop" and res.quality == "exact"
     assert res.ignored == ()  # the filled material is not "said", so not reported either
 
 
 def test_exact_legacy_address_and_on_reported():
-    res = rs.resolve_event(_ev(action="drop", obj="coin", on="wood"))
+    res = rs.resolve_event(_ev(action="drop", obj="coin", on="wood"), _all_candidate())
     assert res.sound == "coin_drop" and res.quality == "exact" and res.ignored == ("on",)
+
+
+def test_live_active_solids_rows_resolve_to_engine():
+    res = rs.resolve_event(_ev(action="drop", obj="coin"))
+    assert res.via == "engine" and res.sound == "solids/drop_coin" and res.quality == "exact"
+    res2 = rs.resolve_event(_ev(action="hit", obj="table", material="wood"))
+    assert res2.via == "engine" and res2.sound == "solids/hit_wood_table" and res2.quality == "exact"
 
 
 def test_engine_row_at_the_exact_address_wins():
@@ -83,12 +95,13 @@ def test_an_engine_at_a_later_step_beats_a_stand_in_at_an_earlier_one():
 
 
 def test_stand_ins_then_the_action_then_silence():
-    res = rs.resolve_event(_ev(action="hit", material="wood"))
+    cand = _all_candidate()
+    res = rs.resolve_event(_ev(action="hit", material="wood"), cand)
     assert res.via == "stand_in" and res.row == "act:hit/-/wood" and res.quality == "nearest"
-    res = rs.resolve_event(_ev(action="tap", obj="cup", material="paper"))
+    res = rs.resolve_event(_ev(action="tap", material="paper"), cand)
     assert res.via == "stand_in" and res.row == "act:tap" and res.quality == "nearest"
-    rows = {k: v for k, v in rs.table().items() if k != "act:tap"}
-    res = rs.resolve_event(_ev(action="tap", obj="cup", material="paper"), rows)
+    rows = {k: v for k, v in cand.items() if k != "act:tap"}
+    res = rs.resolve_event(_ev(action="tap", material="paper"), rows)
     assert res.via == "silence" and res.quality == "none"
 
 
@@ -110,11 +123,12 @@ def test_a_related_action_beats_the_action_stand_in():
 
 def test_an_exact_address_stand_in_beats_a_sibling_legacy_role():
     # drop/cutlery/metal has its own stand-in; drop/coin/metal (coin_drop) is only a sibling
-    res = rs.resolve_event(_ev(action="drop", obj="cutlery"))
+    cand = _all_candidate()
+    res = rs.resolve_event(_ev(action="drop", obj="cutlery"), cand)
     assert res.via == "stand_in" and res.sound == "cutlery_clink" and res.row == "act:drop/cutlery/metal"
     # a sibling's legacy role, where the exact address has no stand-in: family
     res = rs.resolve_event(_ev(action="drop", obj="lid", material="metal"),
-                           {k: v for k, v in rs.table().items() if k != "act:drop/lid/metal"})
+                           {k: v for k, v in cand.items() if k != "act:drop/lid/metal"})
     assert res.via == "legacy" and res.sound == "coin_drop" and res.quality == "family"
 
 

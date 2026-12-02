@@ -28,6 +28,7 @@ __pycache__/
 !/data/freetext_blind_v2labels.jsonl
 !/data/feedback_eval_v2labels.jsonl
 !/data/freetext_blind_v2.jsonl
+!/data/freetext_blind_v3.jsonl
 !/data/freetext_val.jsonl
 !/data/heldout_v7.jsonl
 !/data/heldout_v7_2k.jsonl
