@@ -20,6 +20,11 @@ grown phrase tables (`V11_LEX`, `orb.phrases_v11`):
 * ``timing``       at the start / end / halfway, after a pause, right after,
                    at the same moment
 * ``plain``        the v10 intents said with the v11 tables
+* ``fields``       the tranche-2 intents (`orb.natural_v11.sample_v11`): act items (action,
+                   object, material, surface), the 27 new roles, the 18 new beds, size /
+                   force / speed / pitch / tone, motion, bed level, unknown sounds and
+                   9-16-event scenes, said by `say_fields` and checked by
+                   `natural_v11.check_text_v11`
 
 Every label is `freetext.label(text, intent, V11)`. Every row of a class other
 than ``plain`` passes `natural_prompts.check_text` (the 1a checks): a row that
@@ -35,6 +40,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import freetext as ft
+from . import lexicon_v11 as lx
 from . import natural_prompts as nat
 from .freetext import COUNTABLE, CONTINUOUS, MAX_EVENTS, V11, Intent, Item, Lexicon
 from .grammar import Spec
@@ -43,11 +49,17 @@ from .unknowns import find_unknowns
 
 
 def _grow(base: dict, extra: dict) -> dict:
+    """base tables plus extra phrases; keys only in `extra` (new roles and beds) come last.
+    A v10 phrase that names one of the 27 new roles ("engine revving" under engine, "howling
+    wind" under the wind bed) is left out of the v11 tables, so v11 text never teaches the
+    old label for a new sound (`phrase_check.names_new_role`; the v10 tables stay as they are)."""
+    from .phrase_check import names_new_role
+
     out = {}
-    for k, v in base.items():
+    for k in list(base) + [k for k in extra if k not in base]:
         seen = set()
         out[k] = []
-        for p in list(v) + list(extra.get(k, [])):
+        for p in [q for q in base.get(k, []) if names_new_role(k, q) is None] + list(extra.get(k, [])):
             if p not in seen:
                 seen.add(p)
                 out[k].append(p)
@@ -57,8 +69,9 @@ def _grow(base: dict, extra: dict) -> dict:
 V11_LEX = Lexicon(_grow(ft.ROLE_PHRASES, ROLE_EXTRA), _grow(ft.TEXTURE_PLACES, PLACES_EXTRA),
                   _grow(ft.TEXTURE_BARE, BARE_EXTRA))
 
-CLASS_SHARES = {"plain": 0.30, "vague": 0.07, "count_forms": 0.09, "repeats": 0.07, "long": 0.09,
-                "framing": 0.08, "unsupported": 0.08, "soft_loud": 0.08, "duration": 0.07, "timing": 0.07}
+CLASS_SHARES = {"plain": 0.16, "vague": 0.07, "count_forms": 0.07, "repeats": 0.07, "long": 0.07,
+                "framing": 0.08, "unsupported": 0.08, "soft_loud": 0.08, "duration": 0.07, "timing": 0.07,
+                "fields": 0.18}
 CLASSES = tuple(CLASS_SHARES)
 
 # -- loudness words: one table, per kind of sound --------------------------------
@@ -98,7 +111,7 @@ LEVEL_WORDS: list[tuple[str, str, frozenset]] = [
         ("huge", "loud", "boom"), ("massive", "loud", "boom"), ("booming", "loud", "boom"), ("heavy", "loud", "boom hit"),
         ("hard", "loud", "hit"), ("forceful", "loud", "hit boom"), ("solid", "loud", "hit"), ("blaring", "loud", "tone"),
         ("shrill", "loud", "tone"), ("piercing", "loud", "tone"), ("strident", "loud", "tone"),
-        ("full-volume", "loud", "any"), ("cranked up", "loud", "cont tone"), ("pounding", "loud", "hit"),
+        ("full-volume", "loud", "any"), ("cranked up", "loud", "cont tone"),
         ("noisy", "loud", "cont"), ("raucous", "loud", "cont"), ("upfront", "loud", "any"),
         ("very loud", "very_loud", "any"), ("deafening", "very_loud", "boom tone cont"),
         ("ear-splitting", "very_loud", "boom tone"), ("extremely loud", "very_loud", "any"),
@@ -110,8 +123,21 @@ LEVEL_WORDS: list[tuple[str, str, frozenset]] = [
 
 
 def level_words(level: str, role: str) -> list[str]:
+    """The loudness words for `level` on `role`. In v11 a soft / loud word sets FORCE, so a
+    word the lexicon reads as another field ("big" SIZE, "shrill" PITCH, "muffled" TONE) is
+    not said for loudness (`orb.lexicon_v11.read_level`)."""
     k = kind_of(role)
-    return [w for w, lv, kinds in LEVEL_WORDS if lv == level and ("any" in kinds or k in kinds)]
+    return [w for w, lv, kinds in LEVEL_WORDS if lv == level and ("any" in kinds or k in kinds)
+            and (lx.read_level(w) is None or lx.read_level(w)[0] == "force")]
+
+
+def length_words(it: Item) -> list[str]:
+    """The words for `it.length` in v11 (LABELLING section 6): on a counted run a speed word
+    (it becomes RATE), on one hit or a continuous sound a length word (duration only)."""
+    run = it.role in COUNTABLE and it.count > 1 and it.role not in CONTINUOUS
+    if run:
+        return list(lx.SPEED_WORDS["high" if it.length == "quick" else "low"])
+    return [w for w in ft.LENGTH_MODS[it.length][0] if w not in ("fast", "slow", "tiny")]
 
 
 DIST_SAY = {"distant": list(ft.MODS["distant"][0]) + ["way off", "from afar"],
@@ -219,13 +245,13 @@ def _says_nothing_else(clause: str) -> bool:
     from .phrase_check import SAID_WORDS  # a framing clause carries no level, length, side or mood word
 
     from .phrase_stems import roles_named
-    from .spacewords import read_space
+    from .spacewords import V2_RULES, read_space
 
     low = clause.replace("{b}", " ").lower()
     if any(re.search(rf"(?<![\w-]){re.escape(w.lower())}(?![\w-])", low) for _, w in SAID_WORDS):
         return False
     nb = nat.read_numbers(low)
-    return not (roles_named(low) or read_space(low)[1] or find_unknowns(low)[1] or nb.counts or nb.times
+    return not (roles_named(low) or read_space(low, rules=V2_RULES)[1] or find_unknowns(low)[1] or nb.counts or nb.times
                 or nb.vague or nb.bare_unit)
 
 
@@ -369,17 +395,49 @@ def _repeat_text(rng, it: Item, sing: str, plural: str) -> str:
                        f"{s} again", f"a second {s}"])
 
 
+# Ruling B4: a gerund or present of a repeat verb with no count on a hit sound reads as
+# a run of 2-4 ("a tap dripping", "the microwave beeps"). One event is never said that way.
+def _hit_kind(it: Item) -> bool:
+    from . import natural_v11 as nv
+
+    return nv.hit_kind(it)
+
+
+def b4_risk(text: str) -> bool:
+    """`text` says a repeat verb as a gerund or present (ruling B4: a run, not one event)."""
+    from . import natural_v11 as nv
+
+    return nv.B4_RX.search(text.lower()) is not None
+
+
+def _role_raw(rng, it: Item, lex: Lexicon) -> str:
+    """A role phrase; for one event of a hit sound, one that does not read as a run (B4)."""
+    ps = list(lex.roles[it.role])
+    if it.count == 1 and _hit_kind(it):
+        ps = [p for p in ps if not b4_risk(p.partition("|")[0])] or ps
+    return str(_pick(rng, ps))
+
+
+def _b4_once(text: str, it: Item) -> str:
+    """Last resort: a single hit said with a run verb gets "once" (a counted verb is one event)."""
+    if it.count == 1 and _hit_kind(it) and b4_risk(text) and not re.search(r"\b(?:once|one|single)\b", text):
+        return f"{text} once"
+    return text
+
+
 def _item_text(rng, intent: Intent, idx: int, it: Item, lex: Lexicon, repeat: bool) -> str:
-    raw = str(_pick(rng, lex.roles[it.role]))
+    raw = _role_raw(rng, it, lex)
     sing, _, plural = raw.partition("|")
     if it.role == "bird_chirp" and not sing.startswith(("a ", "an ", "one ")):
-        sing = _pick(rng, ["a bird chirping", "a little bird", "a single bird", "one bird singing"])
+        # not "a bird chirping" (B4: a run) nor "a little bird" (S1: a size word)
+        sing = _pick(rng, ["a single bird", "one bird", "a single chirp", "one chirp from a bird"])
     if repeat:
         text = _repeat_text(rng, it, sing, plural)
     elif it.role in COUNTABLE and it.count > 1:
         text = _count_text(rng, intent, idx, it, sing, plural)
     else:
         text = _art(sing) if rng.random() < 0.4 else sing
+    text = _b4_once(text, it)
     if it.level in ("distant", "close"):
         w = _pick(rng, DIST_SAY[it.level])
         it.said = w
@@ -395,7 +453,7 @@ def _item_text(rng, intent: Intent, idx: int, it: Item, lex: Lexicon, repeat: bo
         w = _pick(rng, ws)
         text = _mod(rng, text, w) if rng.random() < 0.7 else f"{text}, {w}"
     if it.length:
-        text = _mod(rng, text, str(_pick(rng, ft.LENGTH_MODS[it.length][0])))
+        text = _mod(rng, text, str(_pick(rng, length_words(it))))
     if it.side:
         text = f"{text} {_pick(rng, ft.PAN_MODS[it.side][0])}"
     if it.at:
@@ -508,6 +566,216 @@ class Stats:
     rows: Counter = field(default_factory=Counter)  # rows per class drawn for
     tags: Counter = field(default_factory=Counter)  # rows showing each class
     rejects: Counter = field(default_factory=Counter)  # check_text reasons (first words)
+    bal11: object = None  # the `natural_v11.BalanceV11` of the fields class (made on first use)
+
+
+# -- the fields class: tranche-2 intents in template words -------------------------
+
+_NUM_OF = {v: k for k, v in nat._NUM_WORDS.items()}
+# count words per count that also read with "times" (an act item has no plural)
+_VAGUE_TIMES = {2: "a couple of", 3: "a few", 4: "several", 6: "many"}
+# motion words that say only the movement (no distance word, no vehicle verb)
+FIELD_MOTION = {"approach": ["approaching", "coming closer", "getting closer", "drawing near"],
+                "recede": ["moving away", "going away", "receding"],
+                "pass_lr": ["passing from left to right", "going past from left to right", "moving left to right"],
+                "pass_rl": ["passing from right to left", "going past from right to left", "moving right to left"],
+                "fade_in": ["fading in", "slowly fading in"], "fade_out": ["fading out", "slowly fading out"]}
+_WET_BEDS = {"rain", "storm"}
+
+
+def _field_words(fld: str, level: str) -> list[str]:
+    from . import lexicon_v11 as lx
+    return [w for w in lx.level_phrases(fld, level) if w not in lx.SHARED_LEVEL_WORDS]
+
+
+def _bed_level_word(rng, texture: str, level: str) -> str:
+    ws = [w for w in lx.BED_LEVEL_WORDS[level] if texture in _WET_BEDS or w not in ("pouring", "torrential")]
+    if not ws:
+        ws = ["very strong"] if level == "vhigh" else ["strong"]
+    return str(_pick(rng, ws))
+
+
+def _field_item(rng, intent: Intent, idx: int, it: Item, lex: Lexicon, repeat: bool) -> str:
+    from . import natural_v11 as nv
+
+    plural = ""
+    if it.role == nv.ACT_ROLE:
+        one = it.count == 1 and _hit_kind(it)
+        if (rng.random() < 0.5 or it.on) and not (one and b4_risk(nv.act_gloss(it))):
+            sing = nv.act_gloss(it)
+        else:
+            verbs = [v for v in lx.VERBS[it.action] if " " not in v[3]]
+            v = _pick(rng, verbs) if verbs else lx.VERBS[it.action][0]
+            ger = f"someone {v[2]} {nv.thing_phrase(it)}"
+            # one hit: the past form, not "someone knocking" (B4 reads the gerund as a run)
+            sing = f"{nv.thing_phrase(it)} {v[3]}" if rng.random() < 0.6 or (one and b4_risk(ger)) else ger
+    elif it.material or it.on or it.role not in lex.roles or not lex.roles[it.role]:
+        sing = nv.gloss(it)
+        if it.on and it.role != "rain_on_roof" and not it.material:
+            # the gloss may carry its own surface ("footsteps on a hard floor"): say only the asked one
+            base = nv.ROLE_GLOSS[it.role].split(" on a ")[0]
+            sing = f"{base} on {nv.SAFE_SURFACES[it.on][0]}"
+        if it.count > 1:
+            sing = sing.replace("a single ", "a ")
+    else:
+        raw = _role_raw(rng, it, lex)
+        sing, _, plural = raw.partition("|")
+    n = it.count
+    if nv.countable(it) and n > 1:
+        w = intent.words
+        vg, cf = w.get("vague") or {}, w.get("count_form") or {}
+        if vg.get("item") == idx:
+            if plural and rng.random() < 0.7:
+                text = f"{vg['say']} {plural}"
+            else:
+                vg["say"] = _VAGUE_TIMES.get(n, vg["say"])
+                text = f"{sing} {vg['say']} times"
+        elif cf.get("item") == idx:
+            form = cf["form"]
+            if form == "repeat_word" and (it.role not in ONOMATO or n > 6):
+                form = "times"
+            cf["form"] = form
+            word = _NUM_OF.get(n, str(n))
+            if form == "digits":
+                text = f"{n} {plural}" if plural and rng.random() < 0.6 else f"{sing}, {n} times"
+            elif form == "word":
+                text = f"{word} {plural}" if plural and rng.random() < 0.6 else f"{sing} {word} times"
+            elif form == "repeat_word":
+                o = _pick(rng, ONOMATO[it.role])
+                text = f"{_art(sing)}: {_pick(rng, [' ', ', ']).join([o] * n)}"
+            elif form == "x_n":
+                text = _pick(rng, [f"{_strip_art(sing)} x{n}", f"{_strip_art(sing)} (x{n})", f"{n}x {_strip_art(sing)}"])
+            elif form == "one_after_another":
+                tail = _pick(rng, ["one after another", "in a row", "back to back", "one after the other"])
+                text = f"{n} {plural} {tail}" if plural else f"{sing} {n} times {tail}"
+            else:
+                text = f"{sing} {_pick(rng, TIMES[n]) if n in TIMES else f'{n} times'}"
+        elif plural and rng.random() < 0.5:
+            text = f"{_pick(rng, PLAIN_NUM[n]) if n in PLAIN_NUM else _num(rng, n) if n in NUM_WORD else str(n)} {plural}"
+        else:
+            text = f"{sing} {_pick(rng, TIMES[n]) if n in TIMES else f'{n} times'}"
+    elif repeat:
+        text = _pick(rng, [f"another {_strip_art(sing)}", f"{_art(sing)} again", f"{_strip_art(sing)} again"])
+    else:
+        text = _art(sing) if rng.random() < 0.4 else sing
+    text = _b4_once(text, it)
+    for f in ("size", "pitch", "tone", "force", "rate"):
+        lv = getattr(it, f)
+        if lv:
+            ws = _field_words(f, lv)
+            if ws:
+                text = f"{text}, {_pick(rng, ws)}" if rng.random() < 0.6 else _mod(rng, text, str(_pick(rng, ws)))
+    if it.level:
+        ws = level_words(it.level, it.role) or _field_words("force", lx.INTENSITY_FORCE[it.level])
+        text = f"{text}, {_pick(rng, ws)}"
+    if it.length:
+        if nv.countable(it) and n > 1:
+            ws = list(lx.SPEED_WORDS["high" if it.length == "quick" else "low"])
+        else:
+            ws = [w for w in lx.LENGTH_WORDS[it.length] if w not in ("fast", "slow")]
+        text = f"{text}, {_pick(rng, ws)}"
+    if it.motion:
+        text = f"{text} {_pick(rng, FIELD_MOTION[it.motion])}"
+    if it.side:
+        text = f"{text} {_pick(rng, ft.PAN_MODS[it.side][0])}"
+    if it.at:
+        text = _pick(rng, AT_SAY[it.at]).format(p=text)
+    return text
+
+
+def say_fields(rng: np.random.Generator, intent: Intent, lex: Lexicon = V11_LEX) -> str:
+    """One way to ask for a `natural_v11.sample_v11` intent, in template words."""
+    w = intent.words
+    items = [it for st in intent.steps for it in st]
+    idx = {id(it): i for i, it in enumerate(items)}
+    seen: set = set()
+    groups = []
+    for st in intent.steps:
+        g = ""
+        for j, it in enumerate(st):
+            key = (it.role, it.action, it.obj)
+            p = _field_item(rng, intent, idx[id(it)], it, lex, repeat=key in seen)
+            seen.add(key)
+            if j == 0:
+                g = p
+            elif it.after == "with":
+                g += _pick(rng, WITH_JOIN) + p
+            else:
+                g += (" and " if rng.random() < 0.5 else _pick(rng, PAR_JOIN)) + p
+        groups.append((st, g))
+    sounds = ""
+    for si, (st, g) in enumerate(groups):
+        if si == 0:
+            sounds = g
+            continue
+        gap = next((it.after for it in st if it.after in ("pause", "right_after")), None)
+        sounds += _pick(rng, PAUSE_JOIN if gap == "pause" else RIGHT_AFTER_JOIN if gap == "right_after" else SEQ_JOIN) + g
+    mode = w.get("bed_mode")
+    body, front = sounds, False
+    if mode == "said":
+        t = intent.texture
+        lvl = _bed_level_word(rng, t, intent.bed_level) if intent.bed_level else None
+        places, bare = lex.places.get(t) or [], lex.bare.get(t) or []
+        if bare and (lvl or not places or rng.random() < 0.3):
+            b = str(_pick(rng, bare))
+            b = f"{lvl} {_strip_art(b)}" if lvl else b
+            body = f"{sounds} {_pick(rng, ['over', 'with', 'under', 'on top of'])} {b}"
+        elif places:
+            place = str(_pick(rng, places))
+            front = rng.random() >= 0.65
+            body = f"{place}, {sounds}" if front else f"{sounds} {place}"
+            if lvl:
+                body += f", the background {lvl}"
+        else:
+            from . import natural_v11 as nv
+            body = f"{sounds} over {(lvl + ' ') if lvl else ''}{_strip_art(nv.BED_GLOSS[t])}"
+    elif mode == "none":
+        nb = _pick(rng, NO_BED_SAY)
+        body = f"{sounds}, {nb}" if rng.random() < 0.75 else f"{sounds} ({nb})"
+    if w.get("mood_said"):
+        body = ft._with_mood(rng, body, intent.mood)
+    if w.get("space"):
+        sp = _pick(rng, nat.SPACE_SAY[w["space"]])
+        body, front = (f"{body} {sp}", front) if rng.random() < 0.7 else (f"{sp}, {body}", True)
+    if intent.duration is not None:
+        body = f"{body}, {_duration_text(rng, intent.duration)}"
+    for u in w.get("unsupported") or []:
+        x = u["text"]
+        f = _pick(rng, NEG_FRAMES).format(x=_strip_art(x)) if u["negated"] else _pick(rng, POS_FRAMES).format(x=x)
+        body = f"{body}, {f}"
+    if w.get("purpose"):
+        p = w["purpose"]
+        body = f"{body} {p}" if rng.random() < 0.6 or front else f"{p}: {body}"
+    text = _pick(rng, [f for f in FILLERS if not front or f == "" or f.endswith(": ")]) + body + _pick(rng, SUFFIXES)
+    text = ft._typos(rng, text)
+    c = rng.random()
+    if c < 0.25:
+        text = text[:1].upper() + text[1:]
+    return " ".join(text.split())
+
+
+def _fields(rng, stats: Stats, banned) -> tuple[str, Intent, Spec] | str:
+    from . import natural_v11 as nv
+
+    if stats.bal11 is None:
+        stats.bal11 = nv.BalanceV11()
+    bal = stats.bal11
+    sub = list(nv.CLASS_SHARES)
+    cls = str(rng.choice(sub, p=[nv.CLASS_SHARES[c] for c in sub]))
+    intent = nv.sample_v11(rng, cls, bal)
+    text = say_fields(rng, intent)
+    why = nv.check_text_v11(text, intent, banned) or nv.also_mention_conflict(intent) or nv.b4_conflict(text, intent)
+    if why:
+        return why
+    spec = nv.natural_label(text, intent)
+    why = nv.ruling_conflict(text, spec)
+    if why:
+        return why
+    for fl in nv.flags_v11(text, intent):  # counted, not rejected (as for the writer rows)
+        stats.rejects["fields kept, flagged: " + fl] += 1
+    bal.add(intent)
+    nv._tag_classes(intent)
+    return text, intent, spec
 
 
 def _plain(rng) -> tuple[str, Intent, Spec]:
@@ -524,6 +792,17 @@ def _plain(rng) -> tuple[str, Intent, Spec]:
     return text, intent, ft.label(text, intent, V11)
 
 
+def _also_conflict(intent: Intent, text: str = "") -> str | None:
+    """A row the rulings drop: a self-contradicting also_mention, or one hit said as a run (B4)."""
+    from . import natural_v11 as nv
+    return nv.also_mention_conflict(intent) or nv.b4_conflict(text, intent)
+
+
+def _ruling(text: str, spec: Spec) -> str | None:
+    from . import natural_v11 as nv
+    return nv.ruling_conflict(text, spec)
+
+
 def sample_v11(rng: np.random.Generator, cls: str, bal: nat.Balance, stats: Stats | None = None,
                banned: frozenset | set = frozenset(), tries: int = 40) -> tuple[str, Spec, list[str]]:
     """One row of class `cls`: (text, label, the classes it shows)."""
@@ -535,22 +814,41 @@ def sample_v11(rng: np.random.Generator, cls: str, bal: nat.Balance, stats: Stat
             if nat.norm(text) in banned:
                 stats.rejects["is an evaluation prompt"] += 1
                 continue
+            why = _also_conflict(intent, text) or _ruling(text, spec)
+            if why:
+                stats.rejects[why.split(" (")[0].split("'")[0][:48]] += 1
+                continue
             tags = ["plain"]
             stats.tags.update(tags)
             return text, spec, tags
         raise RuntimeError("plain: no row outside the evaluation prompts")
+    if cls == "fields":
+        for _ in range(tries):
+            got = _fields(rng, stats, banned)
+            if isinstance(got, str):
+                stats.rejects["fields: " + re.sub(r"'.*", "", got).split(" (")[0][:40]] += 1
+                continue
+            text, intent, spec = got
+            tags = ["fields"] + [c for c in intent.words["classes"] if c != "fields"]
+            stats.tags.update(tags)
+            return text, spec, tags
+        raise RuntimeError(f"fields: no row passed check_text_v11 in {tries} tries")
     for _ in range(tries):
         intent = nat.sample_natural(rng, cls, bal)
         if intent.words.get("purpose"):
             intent.words["purpose"] = str(_pick(rng, FRAMING))
         text = say_natural(rng, intent)
-        why = nat.check_text(text, intent, banned)
+        why = nat.check_text(text, intent, banned) or _also_conflict(intent, text)
         if why:
             stats.rejects[re.sub(r"'.*", "", why).split(" (")[0][:48]] += 1
             continue
+        spec = ft.label(text, intent, V11)
+        why = _ruling(text, spec)
+        if why:
+            stats.rejects[why.split(" (")[0].split("'")[0][:48]] += 1
+            continue
         bal.add(intent)
         nat._tag_classes(intent)
-        spec = ft.label(text, intent, V11)
         tags = list(intent.words["classes"])
         stats.tags.update(tags)
         return text, spec, tags

@@ -127,6 +127,7 @@
       this.buses = {};       // bus -> GainNode
       this._pickers = {};
       this._ambience = {};   // bus -> { id, src, gain }
+      this._fading = {};     // bus -> loop voices fading out (a turn back brings one back)
       this.master = null;
     }
 
@@ -240,7 +241,22 @@
       const cur = this._ambience[s.bus];
       if (cur && cur.id === sid) return cur;
       const ctx = this.context, t = ctx.currentTime, fade = opts.fade === undefined ? 1.5 : opts.fade;
-      if (cur) fadeOut(cur, t, fade);
+      if (cur) this._fadeOut(s.bus, cur, t, fade);
+      // turning back at a zone edge: the loop we are leaving is still fading out; bring that voice back from
+      // the gain it has (a new voice would start from 0 while the old one keeps falling: a dip of ~2 dB)
+      const fading = this._fading[s.bus] || [];
+      const back = fading.find((v) => v.id === sid && t < v.ramp.t + v.ramp.fade);
+      if (back) {
+        fading.splice(fading.indexOf(back), 1);
+        if (opts.gain !== undefined) back.level = opts.gain;
+        rampGain(back, t, Math.max(0.005, fade), gainAt(back, t), back.level, "in");
+        // a later stop() replaces the one the fade-out scheduled (Web Audio: the last stop() call wins). Far,
+        // but inside Firefox's range: it throws a RangeError for a stop time of 9e6 s (5e6 is accepted), and
+        // the fade-out's stop then stays, silencing the voice that came back.
+        try { back.source.stop(t + FAR_STOP_S); } catch (e) { /* already stopped */ }
+        this._ambience[s.bus] = back;
+        return back;
+      }
       const f = s.files[0], buf = this.buffers[sid][0];
       const src = ctx.createBufferSource();
       src.buffer = buf;
@@ -249,14 +265,26 @@
       src.loopEnd = f.loop_end / this.manifest.sample_rate;
       const g = ctx.createGain();
       const level = opts.gain === undefined ? 1 : opts.gain;
-      g.gain.setValueAtTime(fade > 0 ? 0 : level, t);
-      if (fade > 0) g.gain.linearRampToValueAtTime(level, t + fade);
       src.connect(g);
       g.connect(this.buses[s.bus]);
+      const voice = { id: sid, source: src, gain: g, level, ramp: null, stop: (fd = fade) => { if (this._ambience[s.bus] === voice) delete this._ambience[s.bus]; this._fadeOut(s.bus, voice, ctx.currentTime, fd); } };
+      if (fade > 0) {
+        g.gain.value = 0;
+        rampGain(voice, t, fade, 0, level, "in");
+      } else {
+        g.gain.value = level;
+        g.gain.setValueAtTime(level, t);
+      }
       src.start(t, src.loopStart);
-      const voice = { id: sid, source: src, gain: g, stop: (fd = fade) => { fadeOut(voice, ctx.currentTime, fd); if (this._ambience[s.bus] === voice) delete this._ambience[s.bus]; } };
       this._ambience[s.bus] = voice;
       return voice;
+    }
+
+    _fadeOut(bus, voice, t, fade) {
+      fadeOut(voice, t, fade);
+      const list = (this._fading[bus] || []).filter((v) => v !== voice && t < v.ramp.t + v.ramp.fade + 0.05);
+      list.push(voice);
+      this._fading[bus] = list;
     }
 
     /** Stop the loop on `bus` (default "ambience"). */
@@ -284,12 +312,56 @@
     resume() { return this.context.resume ? this.context.resume() : Promise.resolve(); }
   }
 
+  /*
+   * Loop fades use an equal-power law (sin in, cos out): two unrelated beds crossfaded with straight-line
+   * gains sum to half their power half-way (-3 dB); sin/cos keep the sum constant. The fade is built from
+   * FADE_SEGMENTS straight ramps along the sin/cos (within 0.01 dB of it), not a setValueCurveAtTime:
+   * Firefox keeps an interrupted value curve on the timeline and refuses any event inside it, so a fade
+   * interrupted half-way (turning back at a zone edge) could not be rescheduled there. The points are kept
+   * so the next fade starts from the gain the voice really has, not from AudioParam.value, which browsers
+   * do not all update during automation; the ramp in progress at the cancel time is re-made up to that
+   * point (the same straight line), so the gain stays continuous in every engine.
+   */
+  const FADE_SEGMENTS = 32;
+  const FAR_STOP_S = 1e6; // about 11.6 days
+
+  function rampGain(voice, t, fade, from, to, dir) {
+    const n = FADE_SEGMENTS + 1, c = new Float32Array(n), q = Math.PI / 2;
+    // the voice's angle on the quarter circle: "in" is L sin(a), "out" L cos(a), a sweeping from the angle
+    // the voice is at now to pi/2. A fade from 0 (or from the level) is plain sin / cos; two voices
+    // interrupted together (turning back at a zone edge) start at the same angle and stay power-complementary.
+    const L = dir === "in" ? to : voice.level === undefined ? from : voice.level;
+    const u = L > 0 ? Math.min(1, Math.max(0, from / L)) : 0;
+    const a0 = dir === "in" ? Math.asin(u) : Math.acos(u);
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (q - a0) * (i / (n - 1));
+      c[i] = dir === "in" ? L * Math.sin(a) : L * Math.cos(a);
+    }
+    c[0] = from; c[n - 1] = to; // exact ends (cos(pi/2) is not 0 in floating point)
+    const g = voice.gain.gain, r = voice.ramp;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(t);
+    // inside the previous fade the cancel removed the segment in progress: re-make it up to t (same line)
+    if (r && t > r.t && t < r.t + r.fade) g.linearRampToValueAtTime(from, t);
+    else g.setValueAtTime(from, t);
+    for (let i = 1; i < n; i++) g.linearRampToValueAtTime(c[i], t + (fade * i) / (n - 1));
+    voice.ramp = { t, fade, curve: c };
+  }
+
+  /** The gain a loop voice has at time t (its last fade's points, linearly interpolated as the ramps are). */
+  function gainAt(voice, t) {
+    const r = voice.ramp;
+    if (!r) return voice.gain.gain.value;
+    const n = r.curve.length;
+    if (t <= r.t) return r.curve[0];
+    if (t >= r.t + r.fade) return r.curve[n - 1];
+    const p = ((t - r.t) / r.fade) * (n - 1), i = Math.floor(p);
+    return r.curve[i] + (r.curve[Math.min(i + 1, n - 1)] - r.curve[i]) * (p - i);
+  }
+
   function fadeOut(voice, t, fade) {
-    const g = voice.gain.gain;
-    g.cancelScheduledValues && g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(0, t + Math.max(0.005, fade));
-    try { voice.source.stop(t + Math.max(0.005, fade) + 0.05); } catch (e) { /* already stopped */ }
+    const d = Math.max(0.005, fade);
+    rampGain(voice, t, d, gainAt(voice, t), 0, "out");
+    try { voice.source.stop(t + d + 0.05); } catch (e) { /* already stopped */ }
   }
 
   function decode(ctx, data) {

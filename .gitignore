@@ -28,10 +28,14 @@ __pycache__/
 !/data/freetext_blind_v2labels.jsonl
 !/data/feedback_eval_v2labels.jsonl
 !/data/freetext_blind_v2.jsonl
+!/data/freetext_blind_v3.jsonl
 !/data/freetext_val.jsonl
 !/data/heldout_v7.jsonl
 !/data/heldout_v7_2k.jsonl
 !/data/heldout_v8.jsonl
+# Schema v3 labels (LABEL-SCHEMA.md) and the reviewed per-row changes that build them (scripts/relabel_v3.py)
+!/data/*_v3labels.jsonl
+!/data/relabel_v3.tsv
 /artifacts/
 /artifacts_test/
 

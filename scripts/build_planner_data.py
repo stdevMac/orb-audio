@@ -56,6 +56,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from gen_freetext import spec_dict  # noqa: E402
 
 from orb import natural_prompts as nat  # noqa: E402
+from orb import natural_v11 as nv  # noqa: E402
 from orb.data.spec_dataset import index_jsonl, spec_from_row  # noqa: E402
 from orb.freetext import sample_pair  # noqa: E402
 from orb.grammar import NO_SPACE, caption, sample_score  # noqa: E402
@@ -149,8 +150,9 @@ def write_part(source: str, n: int, seed: int, chunk: tuple[int, int], space_p: 
 
 
 def natural_rows(d: Path, batches: list[int], need_readback: bool, banned: frozenset[str],
-                 skip: frozenset[str] = frozenset()) -> tuple[list[dict], dict]:
-    """(rows, info) for written batches: re-checked with today's rules, labelled here."""
+                 skip: frozenset[str] = frozenset(), rule4: bool = False) -> tuple[list[dict], dict]:
+    """(rows, info) for written batches: re-checked with today's rules, labelled here. With
+    `rule4`, a v11 row whose intent fails rule 4 (`natural_v11.rule4_reasons`) is left out."""
     rows, used, dropped = [], {}, Counter()
     for b in batches:
         agreed, ok = d / f"agreed_{b:04d}.jsonl", d / f"ok_{b:04d}.jsonl"
@@ -164,18 +166,45 @@ def natural_rows(d: Path, batches: list[int], need_readback: bool, banned: froze
                 if not ln.strip():
                     continue
                 r = json.loads(ln)
-                intent = nat.intent_from_dict(r["intent"])
-                why = nat.check_text(r["text"], intent, banned)
+                v11_row = nv.is_v11(r["intent"])  # tranche 2: v11 fields, v11 checks
+                intent = (nv.intent_from_dict if v11_row else nat.intent_from_dict)(r["intent"])
+                why = (nv.check_text_v11 if v11_row else nat.check_text)(r["text"], intent, banned)
+                if why is None and not v11_row and nat.when_conflict(nat.writer_row(r["id"], intent)):
+                    why = "when fields contradict"
+                if why is None and not v11_row:
+                    why = nv.check_bg_unspecified(r["text"], intent.words.get("bed_mode"))
+                if why is None:
+                    why = nv.also_mention_conflict(intent)
+                if why is None:
+                    why = nv.b4_conflict(r["text"], intent)
+                if why is None and rule4 and v11_row:
+                    r4 = nv.rule4_reasons(intent)
+                    why = f"rule 4 {r4[0]}" if r4 else None
                 if why:
                     dropped[why.split(" (")[0].split("'")[0][:48]] += 1
                     continue
                 if nat.norm(r["text"]) in skip:
                     dropped["a natural development text"] += 1
                     continue
-                spec = nat.natural_label(r["text"], intent)
+                spec = (nv.natural_label if v11_row else nat.natural_label)(r["text"], intent)
+                why = nv.ruling_conflict(r["text"], spec)
+                if why:
+                    dropped[why.split(" (")[0].split("'")[0][:48]] += 1
+                    continue
                 rows.append({"caption": r["text"], "spec": spec_dict(spec), "classes": r.get("classes") or [],
                              "id": r["id"], "source": "natural"})
     return rows, {"batches": {str(k): v for k, v in used.items()}, "dropped": dict(dropped)}
+
+
+def _merge_info(infos: list[dict]) -> dict:
+    """One tranche's info as it was; two tranches as {"batches": {"1": ..., "2": ...}, "dropped": summed}."""
+    if len(infos) == 1:
+        return infos[0]
+    dropped: Counter = Counter()
+    for i in infos:
+        dropped.update(i["dropped"])
+    return {"batches": {f"tranche{k + 1}": i["batches"] for k, i in enumerate(infos)},
+            "dropped": dict(dropped), "dropped_by_tranche": [i["dropped"] for i in infos]}
 
 
 def shuffle_concat(paths: list[str], out: Path, seed: int, skip: set[str] = frozenset()) -> tuple[int, int]:
@@ -261,6 +290,10 @@ def main() -> int:
     ap.add_argument("--natural-dir", default=None)
     ap.add_argument("--natural-train", default="1-30")
     ap.add_argument("--natural-dev", default="31-34")
+    ap.add_argument("--natural2-dir", default=None, help="a second tranche, read like --natural-dir")
+    ap.add_argument("--natural2-train", default="1-11")
+    ap.add_argument("--natural2-dev", default="12")
+    ap.add_argument("--rule4", action="store_true", help="leave out v11 natural rows whose intent fails rule 4")
     ap.add_argument("--need-readback", action="store_true", help="natural rows only from agreed_NNNN.jsonl")
     ap.add_argument("--max-len", type=int, default=None, help="default: the tokenizer's context, else 1024")
     ap.add_argument("--seed", type=int, default=11)
@@ -285,10 +318,20 @@ def main() -> int:
     nat_info = None
     tok = st.SpecTokenizer()
     if a.natural_dir:
-        nd = Path(a.natural_dir).expanduser()
-        dev_rows, dev_info = natural_rows(nd, _batches(a.natural_dev), a.need_readback, banned_eval)
+        tranches = [(Path(a.natural_dir).expanduser(), a.natural_train, a.natural_dev)]
+        if a.natural2_dir:
+            tranches.append((Path(a.natural2_dir).expanduser(), a.natural2_train, a.natural2_dev))
+        devs = [natural_rows(nd, _batches(dv), a.need_readback, banned_eval, rule4=a.rule4) for nd, _, dv in tranches]
+        dev_rows = [r for rows, _ in devs for r in rows]
         dev_norms = frozenset(nat.norm(r["caption"]) for r in dev_rows)
-        nat_rows, nat_info = natural_rows(nd, _batches(a.natural_train), a.need_readback, banned_eval, dev_norms)
+        trs = [natural_rows(nd, _batches(tr), a.need_readback, banned_eval, dev_norms, a.rule4)
+               for nd, tr, _ in tranches]
+        if len(tranches) > 1:  # the two tranches number their ids alike
+            for rows, _ in devs[1:] + trs[1:]:
+                for r in rows:
+                    r["id"] = f"t2:{r['id']}"
+        nat_rows = [r for rows, _ in trs for r in rows]
+        dev_info, nat_info = _merge_info([i for _, i in devs]), _merge_info([i for _, i in trs])
         for src, rows in (("natural_dev", dev_rows), ("natural", nat_rows)):
             try:
                 lens = [_fit(tok, r["caption"], spec_from_row(r), max_len, lim["max_caption_bytes"],

@@ -40,7 +40,13 @@ from .grammar import MOODS, NO_BED, Spec
 # The legacy tables (`freetext.TEXTURE_PLACES`, `BED_GLOSS`) hold the 13 v10 beds; the v11 beds come in with their own tables.
 from .score import LEGACY_TEXTURES as TEXTURES
 from .phrase_stems import may_say, roles_named
-from .spacewords import FAR, NEAR, VERY_FAR, _role_words, read_space
+from .spacewords import FAR, NEAR, VERY_FAR, V2_RULES, _role_words
+from .spacewords import read_space as _read_space
+
+
+def read_space(text: str):
+    """The place reader of the natural-prompt checks: the prompt path's rules (V2_RULES)."""
+    return _read_space(text, rules=V2_RULES)
 from .unknowns import find_unknowns
 
 # -- glosses: one plain line per thing, for the writer and the reader ----------

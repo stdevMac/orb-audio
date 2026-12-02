@@ -328,11 +328,11 @@ def test_space_places_read_back_as_their_space():
 
 def test_space_labels_agree_with_the_rules():
     from orb.grammar import SPACES
-    from orb.spacewords import read_space
+    from orb.spacewords import LEGACY_RULES, read_space
 
     seen, dists = set(), 0
     for row in gen_freetext.generate(3000, 7):
-        _, hint = read_space(row["caption"])
+        _, hint = read_space(row["caption"], rules=LEGACY_RULES)  # the v10 generator labels with the legacy reading
         spec = dict_to_spec(row["spec"])
         assert spec.space == hint.space, row["caption"]
         if not hint:

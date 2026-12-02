@@ -12,7 +12,7 @@ from orb.api import dict_to_spec, render_spec, spec_to_dict
 from orb.grammar import caption, parse_caption, score_from_spec
 from orb.render import dsp
 from orb.render import space as S
-from orb.spacewords import apply_space, metres, read_space
+from orb.spacewords import V2_RULES, apply_space, metres, read_space
 from orb.tools import validate_spec
 
 SR = S.SR
@@ -159,6 +159,49 @@ def test_prompt_reader():
     assert metres("hall", 20.0) == 20.0
     spec = apply_space(dict_to_spec(_spec()), read_space("a knock 20 m away in a tunnel")[1])
     assert spec.space == "tunnel" and spec.events[0].distance == 20.0
+
+
+def test_prompt_reader_inventory_places():
+    """The place inventory of docs/internal/read-space-results.md (invented prompts only)."""
+    spaces = {
+        # the article may be left out before an unambiguous noun
+        "a knock in old warehouse": "hall", "two claps inside empty cathedral": "cathedral",
+        # new nouns, each mapped to its nearest space (LABELLING 15.6)
+        "a wrench drops in a garage": "hall", "a drill whirs in the workshop": "hall",
+        "a cup set down in a busy cafe": "living_room", "a beaker clinks in the lab": "living_room",
+        "chains rattle in a dungeon": "cave", "a stone lid slides in the crypt": "cave",
+        "a seatbelt clicks in an airplane cabin": "car", "a switch flicks in the cockpit": "car",
+        "a horn honks at a busy intersection": "street", "a bus pulls in at the bus stop": "street",
+        "a frog croaks in the swamp": "forest", "gulls cry by the harbor": "field",
+        "a flag flaps on the rooftop": "field", "pebbles splash by the river": "field",
+        # an article and any word before a table noun
+        "a hum in a reactor room": "living_room", "a door shuts in an old stone church": "cathedral",
+        # the floor names the room
+        "a ball bounces on the gym floor": "hall", "a towel drops on the bathroom tiles": "bathroom",
+        # relative places
+        "a phone rings two rooms away": "next_room", "music from another room": "next_room",
+        "rain heard through a closed window": "next_room", "scratching inside the walls": "next_room",
+        # a bare indoor noun
+        "empty warehouse, a door slams": "hall", "hospital corridor, footsteps": "corridor",
+    }
+    for prompt, space in spaces.items():
+        assert read_space(prompt, V2_RULES)[1].space == space, prompt
+        # the legacy rules (the generator's labels) never read the new places
+        old = read_space(prompt)[1].space
+        assert old in (space, "none"), prompt
+    # LABELLING 16 C7: a place noun on a thing is not a place; a toy is a thing.
+    for prompt in ("a kitchen timer rings", "the garage door rolls up", "a church bell", "a toy kitchen clatters",
+                   "an office chair creaks", "a cafe sign swings", "carved in wood", "room tone", "house music",
+                   "a shower running", "sounds like a cave"):
+        assert not read_space(prompt, V2_RULES)[1], prompt
+    # The new nouns stay in the planner's text (most carry a bed of their own).
+    assert read_space("a wrench drops in a garage", V2_RULES)[0] == "a wrench drops in a garage"
+    # Every place the legacy rules read, the v2 rules read the same (the table only grows),
+    # except where the C7 guard now refuses a place noun on a thing.
+    for prompt in ("a door slam in a cathedral", "footsteps down the hall", "coin drop in the bathroom",
+                   "a knock 20 m away in a tunnel", "glass breaking in the next room, then a distant knock"):
+        assert read_space(prompt, V2_RULES) == read_space(prompt), prompt
+    assert read_space("a knock in the kitchen sink")[1] and not read_space("a knock in the kitchen sink", V2_RULES)[1]
 
 
 # -- the formulas, against published values ------------------------------------

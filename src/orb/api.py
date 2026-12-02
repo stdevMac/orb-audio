@@ -33,7 +33,7 @@ from .eval.audit import audit_waveform, passes
 from .grammar import NO_BED, NO_SPACE, Spec, SpecEvent, parse_caption, score_from_spec
 from .render.mix import render as _render_score
 from .semantics import SEMANTIC_FIELDS
-from .spacewords import SpaceHint, apply_space, carry, read_space, strip_caption
+from .spacewords import V2_RULES, SpaceHint, apply_space, carry, read_space, strip_caption
 from .render.resolve import resolve_spec_report
 from .unknowns import Unknown, UnsupportedPrompt, find_unknowns, merge_unknowns  # noqa: F401 (Unknown: re-export)
 
@@ -483,7 +483,7 @@ def generate(
             raise UnsupportedPrompt(unknown)
         # The place and the distances are read by rule (`orb.spacewords`): the
         # planner has no words for them yet.
-        caption, hint = read_space(caption)
+        caption, hint = read_space(caption, V2_RULES)  # the inventory rules (read-space-results.md)
     if detail is None and detail_path is not None:
         detail = load_detail(detail_path, device)
     if planned:

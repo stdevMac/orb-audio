@@ -76,6 +76,7 @@ An **instance** (one fitted event; also accepted wherever a preset is):
 | `resid` | per band: `lv` (dB power at the onset), `t1`, `xb`, `t2` (two-stage decay: `P0 [(1-c) 10^(-6t/t1) + c 10^(-6t/t2)]`, `c = 10^(-xb/10)`; `xb = 60` means single stage); `atk` (s, rise of the noise); optional `coh` (inter-channel coherence per band; a default curve is used when absent) |
 | `resid.pk`, `resid.tp` | optional onset burst of the residual: `pk` dB over `lv`, falling with time constant `tp` (s). This is what puts the noise part of the attack on the contact |
 | `lead`, `hits` | optional second contact on the same object: the main contact starts `lead` s into the event, and each entry of `hits` is another hit at `dt` s: `[dt, instance]`, a contact fitted on its own (the usual case), or `[dt, gain_db]`, a softer strike of the same instance |
+| `gain` | calibrated level of the prototype (`orb.fit.library.calibrate_level`): the factor at which the loudest of 120 draws of it (all spreads on) peaks at 0.8. Fitted events are normalised to a modal peak of 1, and modes, residual and transient add up to several times that on some draws; the level is stored, nothing is limited |
 | `vel_exp`, `resid_exp`, `nl`, `x_ref` | optional physical exponents an engine may set: level vs effort (default 1), extra residual growth with effort (0.3), tension-modulation glide (0), strike position of the recording (0.31) |
 
 `var` (all fitted with robust SDs, see `src/orb/fit/variation.py`):
@@ -131,6 +132,9 @@ A **texture** (one fitted clip; also accepted wherever a preset is):
  "cf":  [40][2],     # ... and two above
  "ev":  {...},       # optional micro-event layer
  "har": {...},       # optional periodic layer
+ "sw":  {...},       # optional swell: a slow level cycle (shore waves)
+ "sp":  [160],       # long-term spectrum inside the bands, dB (see "Noise from
+                     # the recordings"); absent = flat
  "coh": [40],        # optional inter-channel coherence (stereo sources only)
  "crest": 12.3,      # peak / RMS of the recording (informative; the proof compares)
  "rms": 0.05}        # output RMS at level=1, see "Level" below
@@ -145,9 +149,12 @@ model (level and tilt move together because the loadings differ across bands).
 `ev`: `rate` (1/s), `c` and `fb` (onset process: `c` <= 1 is a renewal process
 with that interval CV, 1 = Poisson; `c` > 1 is a Poisson process whose rate
 wanders log-normally with spread `c - 1` below `fb` Hz: bursts), `amp` =
-`[law, mu, sd, lo, hi]` (event energy in dB: law 0 normal, law 1 exponential
-above `lo`, a power law; always cut at `lo` / `hi`, the recording's own 1 % and
-99.5 %), `f` (median Hz, SD in octaves), `t60` (median s, SD log10, slope
+`[2, nine levels]` (law 2: the event energy in dB at the probabilities
+`core.EV_PROBS`, 1 % .. 99.9 %, drawn by inverse CDF: the recording's own
+level distribution, top tail included. A normal or exponential law cut at
+99.5 % put the loudest 1 % of the events 6 to 10 dB under the recording's,
+which is where a sparse sound's crest factor lives. Laws 0 and 1,
+`[law, mu, sd, lo, hi]`, still render), `f` (median Hz, SD in octaves), `t60` (median s, SD log10, slope
 against log frequency), `chirp` (median, SD in octaves / s; upward for bubbles),
 `ton` (share of damped sinusoids; the rest are noise bursts with the band
 profile `prof`), `eq` (per-band correction from the joint fit).
@@ -155,6 +162,16 @@ profile `prof`), `eq` (per-band correction from the joint fit).
 `har`: `f0`, `h` (harmonic levels, dB), `ph`, `jit` (% cycle-to-cycle),
 `shim` (dB), `drift` (cents, rate), `cyd` / `cyp` (per band: depth and phase
 of the noise pulsing with the cycle, i.e. noise modulated at the firing rate).
+
+`sw` (`orb.fit.swell`): `p` (period s, from the autocorrelation of the
+broadband level between 1.5 and 16 s), `j` (spread of the log cycle length),
+`d` (spread of the cycle depth), `ac` (the autocorrelation at the period) and
+`sh` `[8][16]`: the mean course in dB of each band group through one cycle,
+crest at phase 0 (the wash coming in, the break, the hiss running out, each
+with its own spectrum). Rendered as a level cycle on the noise bands with
+jittered cycle lengths and depths (`core.swell_cycles`, `core.swell_db`); a
+loop holds a whole number of cycles. `depth` scales it. Octave-band modulation
+weights alone give the right amount of slow movement but no repeating cycle.
 
 **Level.** A texture is fitted at an RMS of 0.1 and stored with `rms`, the
 level at which it renders at `level=1`: 0.1, or lower when the recording's
@@ -188,29 +205,66 @@ texture and the draw's offsets when an engine needs to hold one place.
    statistics, move `q`, `ms`, `cs`, `cf` towards the target, repeat. `lv` is
    not iterated: it is the target band power minus what the event and harmonic
    layers put into the band, so the three layers together carry the
-   recording's long-term spectrum by construction.
+   recording's long-term spectrum by construction. The renders of this loop
+   are made with `even=True`: in a modulation octave with 16 spectral bins or
+   fewer (the slowest two or three of a render of some seconds) the noise's
+   power is set to its expected value. Otherwise the loop fits the weights to
+   the chance draw of one or two bins of its two seeds, and since the seeds
+   are the same for every clip, every fit came out 6 to 9 dB too strong
+   there on any other seed (waves: slow-modulation error 5.2 against 2.5
+   between two halves of a recording).
 3. **Micro-events** (`orb.fit.microevents`): onsets are peaks over a running
    background in six bands at 2 kHz frame rate, with per-band thresholds set
    on phase-randomised noise of the same spectrum (0.3 false events / s), the
    rate corrected for the detector's dead time. With an event layer the noise
    keeps a symmetric level distribution (`background_q`: the bursts belong to
-   the events) and rate, level law, interval CV and decay are calibrated until
-   a render shows the recording's detected statistics (counting only render
-   events at least as strong as the recording's weakest).
+   the events). The rate is the recording's and stays. The level law is
+   calibrated on events per second above a level (`exceedance_steps`): each
+   stored level moves by the difference between the recording's level at that
+   probability and the level above which a render shows the same number of
+   events per second, and stays within 10 dB of what was measured. Matching
+   the quantiles of the two sets of detections instead does not converge: a
+   render's detections are its events and the ripples of its noise, its weak
+   events go undetected in any number, so the weak levels ran down to
+   -110 dB and the rate up to 1600 / s with a third of the audible events.
+   The interval CV is calibrated on the detected CV, the decay on how sharp
+   the loud events are (`sharpness`: waveform peak over detected level,
+   loudest tenth), since the detected decay of a render does not follow its
+   kernel below some 10 ms. When the loud levels end at the lower bound the
+   noise makes the detected events by itself and there is no event layer.
 4. **Harmonic layer**: f0 from the autocorrelation, tracked per frame (jitter,
    drift), harmonic amplitudes, cycle-locked noise per band. Mains hum
-   (50 / 60 Hz and doubles with no jitter) is not a source.
-5. **Model selection**: with 8 s or more, the candidates `noise`, `noise+ev`,
-   `noise+har`, `noise+ev+har` are fitted on the first half and scored on the
-   second (statistics distance + event statistics + harmonicity + crest
-   factor error in dB / 3); a layer stays only when it lowers the held-out
-   score by 5 %. The chosen structure is then fitted on the whole clip.
-   `diag["select"]` has the scores.
-6. **Family** (`orb.fit.library.build_texture`): clips are fitted one by one,
+   (50 / 60 Hz and doubles with no jitter) is not a source. With a harmonic
+   layer the noise's fine spectrum `sp` is smoothed over ± f0
+   (`texstats.decomb`): the comb of the recorded harmonics belongs to the
+   layer that moves with `rpm`, not to the noise.
+5. **Swell** (`orb.fit.swell.fit`): period, cycle shape per band group and
+   jitter, when the level repeats (autocorrelation 0.3 or more at the period,
+   level spread 0.7 dB or more, two whole cycles).
+6. **Model selection**: with 8 s or more, `noise` and every combination of
+   the layers found (`ev`, `har`, `sw`) are fitted on the first half and
+   scored on the second (statistics distance + event statistics + harmonicity
+   + crest factor error in dB / 3 + 4 x the difference in the level's
+   autocorrelation at the held-out half's swell period); a layer stays only
+   when it lowers the held-out score by 5 %. The chosen structure is then
+   fitted on the whole clip. `diag["select"]` has the scores.
+   `fit_texture(..., layers=(...))` forces a structure.
+7. **Family** (`orb.fit.library.build_texture`): clips are fitted one by one,
    outliers (feature distance beyond median + 3 robust SD) and clips labelled
    with a class of another family are dropped (a family lists under `also`
    the classes it may share: every hail clip of the corpus is also labelled
-   rain), the medoids become `protos`,
+   rain), and so are clips the reference corpus's label check did not hear as
+   the class (`heard_as`: the purity-filtered class lists of
+   `~/orb-work/refs/cache/index.json`; without that cache nothing is dropped).
+   Which layers the family has is decided on held-out audio, like a clip's
+   (`family_layers`: over the clips long enough to be split, a layer stays
+   when the best candidate with it scores 5 % under the best without it in the
+   median). A clip whose own fit chose other layers is fitted again with the
+   family's (`library.build`, cache `texture_<layers>`): what wins held-out
+   over the class is what ships, also from a clip too short to be split or
+   one where the layer lost by a hair. Prototypes are clips whose own held-out score
+   is in the better half and which are not in the least typical quarter of the
+   class by `orb.eval.refdist` (`typicality`), in medoid order,
    and `var` is the robust spread between clips of tilt, band shape,
    modulation depth, rate and f0. The modulation bands a short prototype
    could not measure are filled from the family's long clips (`pool_slow`).
@@ -238,11 +292,26 @@ Recording noise must not reach a preset.
   `build_event` takes no prototype that fails it, and `scripts/eval_fit.py`
   reports it for every held-out fit and every shipped prototype.
 - Textures: `scripts/eval_fit.py` requires that no band 40 dB under the
-  loudest one carries over 3 dB more than the source does. Bands next to one
-  that is 20 dB louder are reported apart (`cliff`): where the source's
-  spectrum ends in a low-pass, the last band is measured through its
-  half-overlapping neighbour, which is the resolution of 40 bands and not a
-  floor.
+  loudest one carries over 3 dB more than the source does, bands beside a
+  spectral cliff included (mean power of three draws against the recording,
+  which counts down to 90 dB under its loudest band). The same measure
+  between the two halves of the recording is printed next to it
+  (`floor_real`): where the recording itself moves by more than 3 dB in a
+  quiet band, the target is not known to 3 dB there.
+- Where the floor came from, and why `sp` exists. Replaying a recording's own
+  band envelopes through the bank reproduces its quiet bands to 2-3 dB, so
+  the statistics fit was not the cause. Stationary noise at the recording's 40
+  band levels already stood 10 to 36 dB over the source beside a cliff: a
+  cos² band half-overlaps its neighbours, so a band whose level ends inside it
+  (a low-pass at 6 kHz, a notch, the rumble filter) is filled across its whole
+  width by its own level. `sp` is the long-term spectrum inside the bands
+  (`core.N_FINE` = 160 points, dB re the band shape, -60 .. +12), applied to
+  the noise spectrum and as a zero-phase filter to the event layer. It starts
+  as the measured fine shape (`texstats.fine_shape`) and is then refined by
+  analysis by synthesis with the rest (`refine`), which also takes out what
+  amplitude modulation spreads over the cliff (a band modulated at rate r is
+  ±r wider): only the part of the error that 40 band levels cannot carry goes
+  into `sp`, and outside 30 Hz .. `F_TOP` it can only cut.
 
 ## Adding a preset by fitting
 

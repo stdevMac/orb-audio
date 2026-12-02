@@ -16,12 +16,15 @@ without these templates.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from . import lexicon_v11 as lx
 from .grammar import EVENT_STYLE, LEGACY_MAX_EVENTS as MAX_EVENTS, NO_BED, Spec, SpecEvent, pan_value, quantize_gain, quantize_time
-from .spacewords import _FAR, _NEAR, _VERY_FAR, apply_space, read_space
+from .grammar import MAX_EVENTS as V11_MAX_EVENTS, event_style
+from .semantics import ACT_ROLE, UNKNOWN_ROLE, event_semantic_errors, role_kind
+from .spacewords import _FAR, _NEAR, _VERY_FAR, LEGACY_RULES, V2_RULES, apply_space, read_space
 
 # -- the lexicon ---------------------------------------------------------------
 # role -> phrases for one occurrence. "|" separates a plural form used for counts
@@ -287,6 +290,12 @@ COUNTABLE = {
     "match_strike", "lighter_flick", "velcro_rip", "paper_tear",
     "basketball_bounce", "tennis_hit", "whistle_blow", "bowling_strike",
 }
+# LABELLING 17.64: legacy roles the law counts as hits though COUNTABLE (the legacy generator's
+# set, kept as it is for the legacy digest) leaves them out; counted in v11 (fields) mode only.
+from .lawtables import stay_hit as _stay_hit  # noqa: E402
+from .semantics import NEW_ROLES as _NEW_ROLES  # noqa: E402
+
+STAY_HIT = _stay_hit(COUNTABLE, _NEW_ROLES)
 # Gap from one event's start to the next of the same role in a counted run.
 SPACING = {
     "whoosh": 0.6, "impact": 1.2, "ui_pop": 0.25, "click": 0.3, "bell": 0.8, "sub_drop": 1.5, "glitch": 0.35,
@@ -736,6 +745,11 @@ ROLE_PHRASES.update(_FURNITURE_PHRASES)
 HOLD.update({"door_open_creak": 1.8, "chair_scrape": 0.8, "sliding_door": 1.5, "bed_creak": 1.2})
 HOME.update({r: "room_cold" for r in _FURNITURE_PHRASES})
 ROLE_MOOD.update({"door_open_creak": "eerie", "bed_creak": "playful"})
+# The unsaid bed of the v11 roles (LABELLING section 10): the new roles and `act` get their
+# home bed, hiss is dry, and `unknown` contributes nothing (dry, so a prompt of unknown sounds
+# only has no bed). Legacy intents never hold these roles, so the v10 data is unchanged.
+HOME.update(lx.NEW_HOME)
+DRY |= set(lx.NEW_DRY) | {UNKNOWN_ROLE}
 
 # -- the intent and the composer -------------------------------------------------
 
@@ -751,6 +765,18 @@ class Item:
     dist_word: str | None = None  # "far away", "10 metres away" ... (said after the sound)
     at: str | None = None  # "start" / "middle" / "end": a place in the clip, outside the order of the steps
     after: str | None = None  # "pause" / "right_after": the gap before this item's step; "with": same time as the hit before
+    # v11 fields (`GenMode.fields`; LABELLING sections 4 to 8). The legacy mode ignores them.
+    action: str | None = None  # act: the action (`semantics.ACTIONS`)
+    obj: str | None = None  # act: the object (`semantics.OBJECTS`)
+    material: str | None = None  # a said material (`semantics.MATERIALS`)
+    on: str | None = None  # the surface (`semantics.MATERIALS`)
+    kind: str | None = None  # unknown: its kind (`semantics.UNKNOWN_KINDS`)
+    size: str | None = None  # the level fields (`semantics.LEVELS`)
+    force: str | None = None
+    rate: str | None = None
+    pitch: str | None = None
+    tone: str | None = None
+    motion: str | None = None  # `semantics.MOTIONS`
 
 
 @dataclass
@@ -760,6 +786,7 @@ class Intent:
     mood: str
     duration: float | None = None
     words: dict = field(default_factory=dict)  # bookkeeping for the phrasing
+    bed_level: str | None = None  # v11: BEDLVL (`semantics.LEVELS`), only with a bed
 
 
 # How loud each level sets a sound, in dB on its default gain. MODS holds the
@@ -782,30 +809,116 @@ class GenMode:
     `with_first_repeat`: in one step, a hit said together with a counted run
     ("four bounces together with a doorbell") starts with the run's first hit.
     Off (legacy) it queues after the run's last hit, as v10 data has it.
+    `fields`: the v11 label (LABELLING.md): soft / loud set FORCE, the act, unknown
+    and new roles take their kind and style from `orb.semantics`, legacy-exact act
+    addresses are written as the legacy role, a counted run's RATE scales its spacing,
+    a length word on one hit scales its duration, the event fields and the bed level
+    are written, and an unsupported sound said in the prompt is an `unknown` event.
+    `max_events`: the most events a label may hold; more is an error, never a cut.
     """
 
     name: str = "legacy"
     intensity_gain: bool = True
     with_first_repeat: bool = False
+    fields: bool = False
+    max_events: int = MAX_EVENTS
 
 
 LEGACY = GenMode()  # exactly the v10 template rules: the v10 data reproduces bit for bit
-V11 = GenMode("v11", intensity_gain=False, with_first_repeat=True)
+V11 = GenMode("v11", intensity_gain=False, with_first_repeat=True, fields=True, max_events=V11_MAX_EVENTS)
 
 
-def unsupported_events(mentions: list[dict]) -> list[SpecEvent]:
+def unsupported_events(mentions: list[dict], mode: GenMode = LEGACY, t: float = 0.5,
+                       duration: float | None = None) -> list[SpecEvent]:
     """The events a mention of something ORB cannot make adds to the label.
 
     `mentions` are {"text", "label", "negated"} dicts (a dog barking, music, a
-    voice). Today none: the label leaves them out. In Part 2 a mention that is
-    not negated becomes an `unknown` event here, and only here. A negated
-    mention ("no music") never adds anything.
+    voice). Legacy: none, the label leaves them out. With `mode.fields`, each
+    distinct sound that is not negated is one `unknown` event carrying only its
+    kind (LABELLING section 8), at `t`, one after the other. A negated mention
+    ("no music") never adds anything.
     """
-    return []
+    if not mode.fields:
+        return []
+    from .unknowns import kind_of
+    out: list[SpecEvent] = []
+    seen: set[str] = set()
+    _, _, gain, dur = event_style(UNKNOWN_ROLE)
+    for m in mentions:
+        if m.get("negated") or m.get("label") in seen:
+            continue
+        seen.add(m["label"])
+        tt = t + 0.6 * len(out)
+        if duration is not None:
+            tt = min(tt, max(0.0, duration - 0.3))
+        d = dur if duration is None else max(0.05, min(dur, duration - tt))
+        out.append(SpecEvent(UNKNOWN_ROLE, quantize_time(tt), quantize_time(d), quantize_gain(gain), 0.0, 0,
+                             kind=m.get("kind") or kind_of(m["label"])))
+    return out
 
 
 def _cont(role: str) -> bool:
     return role in CONTINUOUS
+
+
+def _is_v11_role(it: Item) -> bool:
+    return it.role in (ACT_ROLE, UNKNOWN_ROLE) or role_kind(it.role) is not None
+
+
+def _is_cont(it: Item, mode: GenMode) -> bool:
+    """Continuous or not: the legacy tables for legacy roles, `semantics.role_kind` for the rest."""
+    if mode.fields and _is_v11_role(it):
+        return role_kind(it.role, it.action) == "continuous"
+    return it.role in CONTINUOUS
+
+
+def _n(it: Item, mode: GenMode = LEGACY) -> int:
+    """How many events an item lays out: its count when countable, else one."""
+    if mode.fields and _is_v11_role(it):
+        return it.count if it.role != UNKNOWN_ROLE and role_kind(it.role, it.action) == "hit" else 1
+    if mode.fields and it.role in STAY_HIT:  # LABELLING 17.64: counted by B as written
+        return it.count
+    return it.count if it.role in COUNTABLE else 1
+
+
+def v11_item(it: Item) -> Item:
+    """An item as the v11 label writes it (LABELLING sections 4 and 6).
+
+    act at a legacy-exact address -> the legacy role (no action, obj, material); a named
+    role keeps a said material unless it is its own; soft / loud -> FORCE (an explicit
+    FORCE wins); a speed or length word on a counted run -> RATE (quick high, long low)
+    with no length change. RATE on a single hit is an error (a length word is said there)."""
+    role, action, obj, material = lx.canonical(it.role, it.action, it.obj, it.material)
+    if role not in (ACT_ROLE, UNKNOWN_ROLE):
+        material = lx.named_material(role, material)
+    out = replace(it, role=role, action=action, obj=obj, material=material,
+                  force=it.force or lx.INTENSITY_FORCE.get(it.level or ""))
+    run = _n(out, V11) > 1
+    if run and out.length and not _is_cont(out, V11):
+        out = replace(out, rate=out.rate or ("high" if out.length == "quick" else "low"), length=None)
+    if out.rate and not run and not _is_cont(out, V11):
+        raise ValueError(f"RATE on a single hit ({out.role}): say a length word instead")
+    return out
+
+
+def _fields(it: Item) -> dict:
+    """The semantic fields of a v11 item's events."""
+    if it.role == UNKNOWN_ROLE:
+        return {"kind": it.kind}
+    return {k: getattr(it, k) for k in ("action", "obj", "material", "on", "size", "force", "rate", "pitch",
+                                         "tone", "motion")}
+
+
+def _spacing(it: Item, mode: GenMode) -> float:
+    if not mode.fields:
+        return SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
+    if it.role == ACT_ROLE:
+        base = lx.ACT_SPACING.get(it.action, 1.0)
+    elif it.role in STAY_HIT:  # 17.64: one whole sound after another (a flush is 4 s long)
+        base = max(1.0, round(EVENT_STYLE[it.role][3] * 1.1, 1))
+    else:
+        base = lx.NEW_SPACING.get(it.role, SPACING.get(it.role, 1.0))
+    return base * (lx.RATE_SPACING[it.rate] if it.rate else 1.0)
 
 
 def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
@@ -823,10 +936,12 @@ def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
     MAX_EVENTS is an error, never cut: a label must hold every sound asked for.
     `mode` holds the switches that differ between v10 and v11 labels (`GenMode`).
     """
-    if n_events(intent) > MAX_EVENTS:
-        raise ValueError(f"intent has {n_events(intent)} events, more than MAX_EVENTS={MAX_EVENTS}")
+    if mode.fields:
+        intent = replace(intent, steps=[[v11_item(it) for it in step] for step in intent.steps])
+    if n_events(intent, mode) > mode.max_events:
+        raise ValueError(f"intent has {n_events(intent, mode)} events, more than {mode.max_events} ({mode.name})")
     start0 = 0.5 if intent.texture != NO_BED else 0.1
-    placed: list[tuple[str, float, float, float, float, str | None]] = []  # role, t, dur, gain, pan, at
+    placed: list[tuple] = []  # role, t, dur, gain, pan, at, item
     items = [it for step in intent.steps for it in step]
     starts = [it for it in items if it.at == "start"]
     ends = [it for it in items if it.at == "end"]
@@ -841,15 +956,15 @@ def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
             cursor += GAPS["pause"]
         elif gap == "right_after":
             cursor = max(start0, cursor - 0.2 - (0.25 if prev_hits else 0.0))
-        conts = [it for it in step if _cont(it.role)]
-        hits = [it for it in step if not _cont(it.role)]
+        conts = [it for it in step if _is_cont(it, mode)]
+        hits = [it for it in step if not _is_cont(it, mode)]
         step_end = cursor
         for j, it in enumerate(conts):
-            dur = _dur(it)
+            dur = _dur(it, mode)
             t = cursor + 0.3 * j
-            for k in range(it.count if it.role in COUNTABLE else 1):
-                pan = _pan(it, k, it.count if it.role in COUNTABLE else 1)
-                placed.append((it.role, t, dur, _gain(it, k, mode), pan, it.at))
+            for k in range(_n(it, mode)):
+                pan = _pan(it, k, _n(it, mode))
+                placed.append((it.role, t, dur, _gain(it, k, mode), pan, it.at, it))
             step_end = max(step_end, t + min(dur, 2.5 if hits else dur))
         hit_t = cursor + (0.5 if conts else 0.0)
         last_start = None
@@ -865,21 +980,21 @@ def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
                 last_run = False
                 continue
             last_start = hit_t
-            last_run = it.role in COUNTABLE and it.count > 1
+            last_run = _n(it, mode) > 1
             hit_t = _lay_hits(it, hit_t, placed, mode)
             step_end = max(step_end, hit_t)
         prev_hits = bool(hits)
         cursor = step_end + 0.2
-    flow_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
+    flow_end = max([p[1] + p[2] for p in placed], default=start0 + 2.0)
     if middles:
         mid = 0.5 * (float(intent.duration) if intent.duration is not None else flow_end)
         for it in middles:
-            if _cont(it.role):
-                for k in range(it.count if it.role in COUNTABLE else 1):
-                    placed.append((it.role, mid, _dur(it), _gain(it, k, mode), _pan(it, k, 1), "middle"))
+            if _is_cont(it, mode):
+                for k in range(_n(it, mode)):
+                    placed.append((it.role, mid, _dur(it, mode), _gain(it, k, mode), _pan(it, k, 1), "middle", it))
             else:
                 _lay_hits(it, mid, placed, mode)
-    natural_end = max([t + d for _, t, d, _, _, _ in placed], default=start0 + 2.0)
+    natural_end = max([p[1] + p[2] for p in placed], default=start0 + 2.0)
     if intent.duration is not None:
         duration = float(intent.duration)
     else:
@@ -887,49 +1002,66 @@ def compose(intent: Intent, mode: GenMode = LEGACY) -> Spec:
     if ends and intent.duration is not None and natural_end <= duration - 0.2:
         # "at the end" of a stated length: the closing items finish just before it ends
         tail = [p for p in placed if p[5] == "end"]
-        shift = (duration - 0.3) - max(t + d for _, t, d, _, _, _ in tail)
+        shift = (duration - 0.3) - max(p[1] + p[2] for p in tail)
         if shift > 0:
-            placed = [(r, t + shift, d, g, p, a) if a == "end" else (r, t, d, g, p, a) for r, t, d, g, p, a in placed]
-        natural_end = max(t + d for _, t, d, _, _, _ in placed)
+            placed = [(r, t + shift, d, g, p, a, i) if a == "end" else (r, t, d, g, p, a, i)
+                      for r, t, d, g, p, a, i in placed]
+        natural_end = max(p[1] + p[2] for p in placed)
     scale = 1.0
     if intent.duration is not None and natural_end > duration - 0.2:
         scale = max(0.05, (duration - 0.2) / max(natural_end, 1e-6))
     events: list[SpecEvent] = []
-    for role, t, dur, gain, pan, _ in placed:
+    for role, t, dur, gain, pan, _, it in placed:
         t = quantize_time(min(t * scale, duration - 0.1))
         d = dur * scale if scale < 1.0 else dur
-        if intent.duration is not None and _cont(role) and scale == 1.0:
+        if intent.duration is not None and _is_cont(it, mode) and scale == 1.0:
             d = max(d, duration - t - 0.5)  # a stated length: continuous sources fill it
         d = quantize_time(float(np.clip(d, 0.05, min(9.99, duration - t))))
         if d < 0.05:
+            if mode.fields:  # never cut silently
+                raise ValueError(f"{role} at {t}s has no room in a {duration}s clip")
             continue
-        events.append(SpecEvent(role, t, d, quantize_gain(gain), pan, 0))
+        if mode.fields:
+            fields = _fields(it)
+            errs = event_semantic_errors(role, fields)
+            if errs:
+                raise ValueError(f"{role}: {errs}")
+            events.append(SpecEvent(role, t, d, quantize_gain(gain), pan, 0, **fields))
+        else:
+            events.append(SpecEvent(role, t, d, quantize_gain(gain), pan, 0))
     events.sort(key=lambda e: (e.t, e.role))
     texture = intent.texture
     if texture == NO_BED and not events:
         texture = "room_cold"
+    if mode.fields and intent.bed_level is not None and texture != NO_BED:
+        return Spec(float(duration), texture, intent.mood, events, bed_level=intent.bed_level)
+    if mode.fields and intent.bed_level is not None:
+        raise ValueError("a bed level needs a bed")
     return Spec(float(duration), texture, intent.mood, events)
 
 
-def n_events(intent: Intent) -> int:
+def n_events(intent: Intent, mode: GenMode = LEGACY) -> int:
     """How many events `compose` lays out for `intent`: a counted run is one event per hit."""
-    return sum(it.count if it.role in COUNTABLE else 1 for step in intent.steps for it in step)
+    return sum(_n(it, mode) for step in intent.steps for it in step)
 
 
 def _lay_hits(it: Item, hit_t: float, placed: list, mode: GenMode = LEGACY) -> float:
     """Place an impulsive item's run from `hit_t`; return when the next one may start."""
-    dur = _dur(it)
-    n = it.count if it.role in COUNTABLE else 1
+    dur = _dur(it, mode)
+    n = _n(it, mode)
     for k in range(n):
-        placed.append((it.role, hit_t, dur, _gain(it, k, mode), _pan(it, k, n), it.at))
+        placed.append((it.role, hit_t, dur, _gain(it, k, mode), _pan(it, k, n), it.at, it))
         if k < n - 1:
-            hit_t += SPACING.get(it.role, 1.0) * (0.7 if it.length == "quick" else 1.0)
+            hit_t += _spacing(it, mode)
     hold = HOLD.get(it.role, min(dur, 0.6))
     hit_t += dur if hold is None else min(hold, dur)
     return hit_t + 0.25
 
 
-def _dur(it: Item) -> float:
+def _dur(it: Item, mode: GenMode = LEGACY) -> float:
+    if mode.fields:  # LABELLING section 6: a length word scales the duration only (x0.6 / x1.6)
+        d = event_style(it.role, it.action)[3]
+        return d * lx.LENGTH_SCALE[it.length] if it.length else d
     d = EVENT_STYLE[it.role][3]
     if it.length:
         d *= LENGTH_MODS[it.length][1]
@@ -938,7 +1070,7 @@ def _dur(it: Item) -> float:
 
 def _gain(it: Item, k: int, mode: GenMode = LEGACY) -> float:
     lv = it.level if it.level and (mode.intensity_gain or it.level not in INTENSITY_LEVELS) else None
-    g = EVENT_STYLE[it.role][2] + (LEVEL_DB[lv] if lv else 0.0)
+    g = (event_style(it.role, it.action) if mode.fields else EVENT_STYLE[it.role])[2] + (LEVEL_DB[lv] if lv else 0.0)
     if it.role == "bird_chirp" and k % 2 == 1:
         g -= 4.0
     return float(np.clip(g, -30.0, 0.0))
@@ -1350,19 +1482,27 @@ def label(text: str, intent: Intent, mode: GenMode = LEGACY) -> Spec:
     words out of the planner's text, so a "distant" sound keeps its gain and gets
     a distance instead. Mentions of things ORB cannot make go through
     `unsupported_events` (none today)."""
-    _, hint = read_space(text)
+    _, hint = read_space(text, rules=V2_RULES if mode.fields else LEGACY_RULES)
     if not hint:
         spec = compose(intent, mode)
     else:
-        steps = [[Item(it.role, it.count, None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
-                       else it.level, it.length, it.side, at=it.at, after=it.after) for it in step]
+        steps = [[replace(it, level=None if it.said and any(rx.search(it.said) for rx in (_FAR, _VERY_FAR, _NEAR))
+                          else it.level) for it in step]
                  for step in intent.steps]
-        plain = Intent(steps, intent.texture, intent.mood, intent.duration, intent.words)
+        plain = replace(intent, steps=steps)
         spec = apply_space(compose(plain, mode), hint)
-    extra = unsupported_events(intent.words.get("unsupported") or [])
+    mentions = intent.words.get("unsupported") or []
+    if mode.fields and mentions:
+        t0 = max([e.t + 0.3 for e in spec.events], default=0.5)
+        extra = unsupported_events(mentions, mode, t=min(t0, max(0.1, spec.duration - 1.0)), duration=spec.duration)
+    else:
+        extra = unsupported_events(mentions)
     if extra:
-        spec = Spec(spec.duration, spec.texture, spec.mood, sorted(spec.events + extra, key=lambda e: (e.t, e.role)),
-                    spec.bed_db, space=spec.space)
+        if len(spec.events) + len(extra) > mode.max_events:
+            raise ValueError(f"{len(spec.events)} events + {len(extra)} unknown > {mode.max_events}")
+        # only unknown sounds and no bed said: bed none (LABELLING section 8), not compose's room tone
+        texture = NO_BED if (not spec.events and intent.texture == NO_BED) else spec.texture
+        spec = replace(spec, texture=texture, events=sorted(spec.events + extra, key=lambda e: (e.t, e.role)))
     return spec
 
 
