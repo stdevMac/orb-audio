@@ -209,3 +209,94 @@ def texture_features(x: np.ndarray, sr: int) -> np.ndarray:
     spec = np.maximum(10 * np.log10(p / max(p.sum(), 1e-20) + 1e-12), -50.0) / 3.0
     ms = np.maximum(modspec(x, sr), -40.0).ravel() / 4.0
     return np.concatenate([spec / np.sqrt(len(spec)), ms / np.sqrt(len(ms))])
+
+
+LOW_HZ = 130.0  # the low band of the prototype check: the ERB bands centred under it (50, 82 and 118 Hz)
+
+
+def low_db(x: np.ndarray, sr: int) -> float:
+    """Level of the low band (the ERB bands centred under LOW_HZ) re the whole sound, dB."""
+    p = core.band_power(np.asarray(x, dtype=float), sr)
+    lo = core.band_centers(len(p)) <= LOW_HZ
+    return float(10 * np.log10((p[lo].sum() + 1e-20) / max(p.sum(), 1e-20)))
+
+
+def low_db_feat(feat) -> float:
+    """`low_db` from a `features` / `texture_features` vector (its bands floored at -50 dB re the whole)."""
+    spec = np.asarray(feat, dtype=float)[: core.N_BANDS] * 3.0 * np.sqrt(core.N_BANDS)
+    lo = core.band_centers(core.N_BANDS) <= LOW_HZ
+    return float(10 * np.log10(np.sum(10.0 ** (spec[lo] / 10.0))))
+
+
+MOD_BANDS = ((0.0, 500.0), (500.0, 4000.0), (4000.0, None))  # Hz: low, middle (a fan's flutter), high
+
+
+def mod_depth(x: np.ndarray, sr: int) -> list[float]:
+    """How much the level wobbles from 2 to 20 Hz in each of MOD_BANDS: the
+    SD (dB) of the 5 ms frame level, band-passed 2-20 Hz. It is what is heard
+    as the flutter of a fan, or as a motor that is too steady or wobbles.
+    (`features` has the slow modulation as a spectrum normalised per group of
+    bands, floored, and weighed with everything else: a prototype twice as
+    unsteady as its family is still near the family's median there.)"""
+    x = np.asarray(x, dtype=float)
+    x = x - x.mean()
+    x = x / max(float(np.sqrt(np.mean(x**2))), 1e-12)
+    hop = int(0.005 * sr)
+    X = np.fft.rfft(x)
+    f = np.fft.rfftfreq(len(x), 1.0 / sr)
+    out = []
+    for lo, hi in MOD_BANDS:
+        y = np.fft.irfft(np.where((f >= lo) & (f < (hi or sr / 2.0)), X, 0.0), len(x))
+        n = len(y) // hop
+        L = 10.0 * np.log10((y[: n * hop] ** 2).reshape(n, hop).mean(axis=1) + 1e-14)
+        S = np.fft.rfft(L - L.mean())
+        fm = np.fft.rfftfreq(n, hop / sr)
+        S[(fm < 2.0) | (fm > 20.0)] = 0.0
+        out.append(float(np.fft.irfft(S, n).std()))
+    return out
+
+
+EV_MEASURES = ("tonal", "t20", "onsets", "centroid")
+EV_SCALE = (0.05, 0.5, 1.0, 0.25)  # the least inner half each is measured against (ratio, octaves, count, octaves)
+
+
+def event_measures(x: np.ndarray, sr: int) -> list[float]:
+    """What the event measures of the real check (`scripts/eval_fit_real.py`)
+    hear of one event, for the prototype check (`library.ev_outside`):
+    - tonal     the reference distance's `tonal_ratio` (the energy share of
+                the spectral peaks; median over its items), nan without one
+    - t20       log2 of the ms from the loudest 5 ms frame to 20 dB under it
+    - onsets    the later rises: the 5 ms level up 6 dB within 15 ms, within
+                35 dB of its loudest frame (a bounce, the next grains of a step)
+    - centroid  log2 of the power-weighted mean log frequency, 50 Hz - 20 kHz
+    The spectral-band features that order the prototypes see none of these:
+    a ringing drip and a dull one, one slap and three, sit at the same place."""
+    from ..eval import refdist
+
+    x = np.asarray(x, dtype=float)
+    hop = int(0.005 * sr)
+    n = len(x) // hop
+    if n < 4 or not np.any(x):
+        return [float("nan")] * len(EV_MEASURES)
+    p = (x[: n * hop] ** 2).reshape(n, hop).mean(axis=1) + 1e-20
+    L = 10.0 * np.log10(p)
+    k = int(np.argmax(p))
+    under = np.nonzero(p[k:] < p[k] * 0.01)[0]
+    t20 = 1000.0 * (int(under[0]) if len(under) else n - k) * hop / sr
+    on, i, top = 0, 3, float(L.max())
+    while i < n:
+        if L[i] > top - 35.0 and L[i] - L[i - 3 : i].min() > 6.0:
+            on += 1
+            i += 4
+        else:
+            i += 1
+    P = np.abs(np.fft.rfft(x)) ** 2
+    f = np.fft.rfftfreq(len(x), 1.0 / sr)
+    sel = (f >= 50.0) & (f <= 20000.0)
+    cen = float(np.sum(P[sel] * np.log2(f[sel])) / max(float(np.sum(P[sel])), 1e-30))
+    try:
+        F = refdist.clip_features(x, sr, "impact")
+        tonal = float(np.nanmedian(F[:, refdist.DIMS.index("tonal_ratio")])) if len(F) else float("nan")
+    except (ValueError, IndexError):
+        tonal = float("nan")
+    return [tonal, float(np.log2(max(t20, 5.0))), float(on), cen]

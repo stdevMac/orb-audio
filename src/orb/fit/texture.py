@@ -30,6 +30,7 @@ played level of a sound whose peaks would otherwise clip.
 
 from __future__ import annotations
 
+from itertools import combinations
 from math import gcd  # noqa: F401  (kept for callers that imported it from here)
 
 import numpy as np
@@ -37,11 +38,33 @@ from scipy.signal import find_peaks, resample_poly
 
 from ..render.engines import core
 from ..render.engines.core import TAU
-from . import microevents, texstats
+from . import evstats, microevents, swell, texstats
 
 REF_RMS = core.REF_RMS
 GROUPS = 20  # the level distributions and modulation spectra are stored per pair of ERB bands
 MARGIN = 0.05  # a layer must lower the held-out score by this share to be kept
+LAYERS = ("ev", "har", "sw")  # what a texture can have besides its noise bands
+EV_CAP_DB = 1.0  # the event layer alone stays this far under a band's power (1 dB: 80 % of it)
+# How a band's power is split between the event layer and the noise:
+#   "bed"  the noise holds the recording's bed, the power that the lower half of the band's level
+#          distribution implies (`bed_share`), and the events all the rest, band by band: a fire's
+#          bed lies 25 to 35 dB under the power of its bands over 3 kHz, the crackles carry the rest
+#   "cap"  (phase 3) the events as calibrated on the detector, held EV_CAP_DB under the band's
+#          power, and the noise the rest, at least 5 % of it: in the bands where the events must
+#          carry 99 % of the power the noise kept 70 to 95 % of it, a bed 7 dB too high and steady
+EV_FILL = "bed"
+EV_EQ_MAX = 30.0  # dB, how far the bed split may raise the events in a band over their fitted spectrum
+# The events the layer models: the loudest detected ones, this many times as many as the onsets a
+# listener hears in the waveform (`evstats.onsets`, at least 12); the weaker detections are the
+# ripples of the bed (fire: 200 detected in 11 s against 43 heard onsets). None: every detection.
+HEARD = 2.0
+# With the bed split, the band levels (`eq`) set how loud the events are; a render's detections are
+# then those louder events, merged where they bunch, and fewer ripples of the bed, not a sample of
+# the recording's. Calibrated on them, the level law lost its loud tail (fire: the top three levels
+# 3 dB apart against 8 measured) and the bunching went to its limit (c 4: the events in a few
+# bursts, 1.4 heard onsets a second against 3.9). True: the level law and the onset process stay
+# as measured on the modelled events, only the decay follows the recording's sharpness.
+EV_KEEP = True
 MAINS = (50.0, 60.0, 100.0, 120.0)
 
 
@@ -162,7 +185,8 @@ def harmonic_layer(x: np.ndarray, sr: int, f0: float, max_h: int = 48, block: in
     jit = float(np.std((fq - smooth) / smooth) * 100.0)
     har = {"_strong": int(np.sum(A[:last] > 1.73 * nfloor[:last])),
            "f0": float(np.median(fq)), "h": (20 * np.log10(np.maximum(A[:last], 1e-7))).tolist(),
-           "ph": ph[:last].tolist(), "jit": jit, "shim": float(np.std(lev)), "drift": (drift_c, drift_r)}
+           "ph": ph[:last].tolist(), "jit": jit, "shim": float(min(np.std(lev), core.SHIM_MAX)),
+           "drift": (drift_c, drift_r)}
     return har, xh, ph_s
 
 
@@ -247,8 +271,8 @@ def fit_harmonic(x: np.ndarray, sr: int, bands: int = core.N_BANDS, min_periodic
 # -- the noise layer: analysis by synthesis ---------------------------------------------
 
 
-def _render(preset: dict, n: int, sr: int, seed: int) -> np.ndarray:
-    return core.render_texture(preset, n, sr, np.random.default_rng(seed), channels=1, vary=0.0)
+def _render(preset: dict, n: int, sr: int, seed: int, even: bool = False) -> np.ndarray:
+    return core.render_texture(preset, n, sr, np.random.default_rng(seed), channels=1, vary=0.0, even=even)
 
 
 def _fill(row: np.ndarray) -> np.ndarray:
@@ -280,11 +304,40 @@ def background_q(q) -> np.ndarray:
     bursts of its own that no event is tied to, and the events are calibrated
     away; which of the two descriptions is the better one is decided on
     held-out audio (`fit_texture`)."""
+    return _mirror_lower(q)
+
+
+def _mirror_lower(q) -> np.ndarray:
     q = np.asarray(q, dtype=float)
     q = q - q[:, 3:4]
     up = np.stack([-q[:, 2], -q[:, 1], -q[:, 0], -q[:, 0] * (core.Q_Z[7] / core.Q_Z[6])], axis=1)
     q[:, 4:] = np.minimum(q[:, 4:], up)
     return np.sort(q, axis=1)
+
+
+def bed_share(T: dict) -> np.ndarray:
+    """Per band, the share of the recording's power that is its bed: the
+    mean power of the level distribution that has the band's own median and
+    its lower half mirrored upwards (`background_q`), over the band's mean
+    power. Near 1 for a steady noise, 0.001 for a band of sparse clicks."""
+    q = np.asarray(T["q"], dtype=float)
+    m = np.array([core.level_curve(r)[1] for r in _mirror_lower(q)])
+    return np.clip(10.0 ** (q[:, 3] / 10.0) * m, 1e-4, 1.0)
+
+
+def heard(det: dict, x: np.ndarray, sr: int, mult: float | None = 2.0) -> dict:
+    """The detected events `det` of `x` that the event layer models: the
+    loudest, `mult` times as many as the onsets a listener hears (at least
+    12), in time order."""
+    if mult is None:
+        return det
+    k = int(max(12, round(mult * len(evstats.onsets(x, sr)))))
+    a = np.asarray(det["a"])
+    if len(a) <= k:
+        return det
+    keep = np.sort(np.argsort(a)[::-1][:k])
+    return {**det, **{f: np.asarray(det[f])[keep] for f in ("t", "a", "band", "t60", "prof", "dur")
+                      if f in det and np.ndim(det[f]) and len(det[f]) == len(a)}}
 
 
 def refine(preset: dict, T: dict, sr: int, n: int, iters: int = 6, seeds=(0, 1)):
@@ -306,26 +359,51 @@ def refine(preset: dict, T: dict, sr: int, n: int, iters: int = 6, seeds=(0, 1))
             core.render_texture(p, n, sr, np.random.default_rng(99), channels=1, vary=0.0, layers=("harm",))
             * (REF_RMS / p.get("rms", REF_RMS)), sr) / 10.0)
     p["lv"] = np.where(live, 10.0 * np.log10(np.maximum(t_pow - h_pow, 0.05 * t_pow)), -140.0)
+    bed = bed_share(T) if p.get("ev") and EV_FILL == "bed" else None
     for it in range(iters + 1):
         if p.get("ev"):
-            # the event layer alone may hold at most 80 % of a band's power: the rest is the noise's
             ev = dict(p["ev"])
             eq = np.asarray(ev.get("eq", np.zeros(len(live))), dtype=float)
             e_lv = np.mean([texstats.band_lv(
                 core.render_texture(p, n, sr, np.random.default_rng(100 + s), channels=1, vary=0.0, layers=("events",))
                 * (REF_RMS / p.get("rms", REF_RMS)), sr) for s in range(3)], axis=0)
-            over = np.where(live, e_lv - (T["lv"] - 1.0), e_lv - (T["lv"].max() - 80.0))
-            ev["eq"] = np.clip(np.minimum(eq, eq - np.maximum(over, 0.0)), -60.0, 0.0)
+            if bed is not None:
+                # the events carry what the band has over its bed (less the harmonics' part), band by band
+                goal = np.where(live, 10.0 * np.log10(np.maximum(t_pow * (1.0 - bed) - h_pow, 1e-4 * t_pow)),
+                                T["lv"].max() - 80.0)
+                ev["eq"] = np.clip(eq + (goal - e_lv), -60.0, EV_EQ_MAX)
+                floor = np.minimum(bed, 0.05)
+            else:
+                # the event layer alone may hold at most EV_CAP_DB under a band's power: the rest is the noise's
+                over = np.where(live, e_lv - (T["lv"] - EV_CAP_DB), e_lv - (T["lv"].max() - 80.0))
+                ev["eq"] = np.clip(np.minimum(eq, eq - np.maximum(over, 0.0)), -60.0, 0.0)
+                floor = 0.05
             p["ev"] = ev
             e_pow = 10.0 ** ((e_lv + ev["eq"] - eq) / 10.0)
-            p["lv"] = np.where(live, 10.0 * np.log10(np.maximum(t_pow - e_pow - h_pow, 0.05 * t_pow)), -140.0)
-        G = texstats.average([texstats.measure(_render(p, n, sr, s), sr) for s in seeds])
+            p["lv"] = np.where(live, 10.0 * np.log10(np.maximum(t_pow - e_pow - h_pow, floor * t_pow)), -140.0)
+        # (the slowest modulation octaves at their expected power: with the one or two bins a clip
+        # has there, the same two seeds drew low for every clip and every fit raised its slow
+        # weights to make up for it, 6 to 9 dB too much slow movement in any other render)
+        G = texstats.average([texstats.measure(_render(p, n, sr, s, even=True), sr) for s in seeds])
         d = texstats.distance(T, G)
         d["crest"] = G["crest"]
         if best_d is None or d["total"] < best_d["total"]:
             best, best_d = dict(p), d
         if it == iters:
             break
+        if p.get("sp") is not None and "fine" in T:
+            # the long-term spectrum of the whole render against the recording's, a quarter of a
+            # band apart: the shape inside the bands follows the recording both ways; a whole band
+            # is only ever taken down (its level is `lv`'s, and a render 2 dB over is a draw), which
+            # is what removes the sidebands that fast level changes throw into a quiet neighbour
+            df_ = np.clip(T["fine"] - G["fine"], -30.0, 30.0)
+            ff = core.fine_freqs(len(df_))
+            df_ = np.where((ff < 30.0) | (ff > core.F_TOP), np.minimum(df_, 0.0), df_)  # (no bands out there)
+            if p.get("har"):  # (the lines are the harmonic layer's, at whatever speed it is played)
+                df_ = texstats.decomb(df_, float(p["har"]["f0"]))
+            bp = texstats.band_part(df_)
+            p["sp"] = np.clip(np.asarray(p["sp"], dtype=float) + 0.7 * (df_ - bp) + 0.7 * np.minimum(bp + 2.0, 0.0),
+                              texstats.SP_MIN, texstats.SP_MAX)
         q = np.asarray(p["q"], dtype=float) + 0.6 * texstats.pool(tq - (G["q"] - G["q"][:, 3:4]), GROUPS)
         q = np.sort(np.clip(q, -45.0, 30.0), axis=1)
         p["q"] = q - q[:, 3:4]
@@ -340,7 +418,7 @@ def refine(preset: dict, T: dict, sr: int, n: int, iters: int = 6, seeds=(0, 1))
 
 
 def _fit_layers(x: np.ndarray, sr: int, use_ev: bool, use_har: bool, iters: int = 6, start: dict | None = None,
-                T: dict | None = None, det: dict | None = None, tested: bool = False):
+                T: dict | None = None, det: dict | None = None, tested: bool = False, use_sw: bool = False):
     """Fit `x` (at REF_RMS) with the given layers. Returns (preset with the
     working keys `_ds` / `_df`, diagnostics); a layer that cannot be fitted
     is left out (see `diag['layers']`)."""
@@ -357,9 +435,18 @@ def _fit_layers(x: np.ndarray, sr: int, use_ev: bool, use_har: bool, iters: int 
         dg.update(hd)
         if har is not None:
             p["har"] = har
+    # where in each band the power sits (the harmonics' lines are their own layer's)
+    p["sp"] = texstats.fine_shape(x, sr, robust="har" in p)
+    if "har" in p:
+        p["sp"] = texstats.decomb(p["sp"], float(p["har"]["f0"]))
+    if use_sw:
+        # (a cycle the clip shows only twice counts where unseen audio then decides: `tested`)
+        sw = swell.fit(x, sr) if tested else swell.fit(x, sr, min_ac=0.5, min_cycles=4)
+        if sw is not None:
+            p["sw"] = sw
     ev = None
     if use_ev:
-        det = det if det is not None else microevents.detect(x, sr)
+        det = heard(det if det is not None else microevents.detect(x, sr), x, sr, HEARD)
         target = microevents.summary(det)
         ev = microevents.describe(x, sr, det)
         dg["ev_target"] = target
@@ -372,17 +459,33 @@ def _fit_layers(x: np.ndarray, sr: int, use_ev: bool, use_har: bool, iters: int 
                 p["ev"] = ev
             p["q"] = background_q(p["q"])
         m = min(n, 16 * sr)
-        mu0 = float(ev["amp"][1])
+        mu0 = microevents.amp_mid(ev["amp"])
+        amp0 = np.asarray(ev["amp"], dtype=float)
         floor = microevents.level_floor(det)
+        sharp0 = microevents.sharpness(x, sr, det)
         for _ in range(4):
             p, d = refine(p, T, sr, n, 3, seeds=(0,))
-            got = microevents.summary(microevents.detect(_render(p, m, sr, 7), sr, det["thr"]), floor)
-            p["ev"] = microevents.calibrate(p["ev"], target, got)
-            a = list(p["ev"]["amp"])  # (the level law stays within 10 dB of what was measured)
-            sh = float(np.clip(a[1], mu0 - 10.0, mu0 + 10.0)) - a[1]
-            p["ev"]["amp"] = [a[0], a[1] + sh, a[2], a[3] + sh, a[4] + sh]
-        if p["ev"]["rate"] < max(1.0, 0.2 * target["lam"]):
-            # the noise makes (nearly) all of the detected events by itself: there is no event layer
+            y7 = _render(p, m, sr, 7)
+            dgot = microevents.detect(y7, sr, det["thr"])
+            got = microevents.summary(dgot, floor)
+            p["ev"] = microevents.calibrate(p["ev"], target, got, levels=(det["a"], det["dur"], dgot["a"], dgot["dur"]),
+                                            sharp=(sharp0, microevents.sharpness(y7, sr, dgot)))
+            # the level law stays within 10 dB of what was measured: every level of the measured
+            # distribution (where the noise's own ripples make the weak detections of a render, the
+            # weak levels would otherwise be calibrated down without end, and the rate up with them)
+            if EV_FILL == "bed" and EV_KEEP:
+                p["ev"] = {**p["ev"], "amp": list(ev["amp"]), "c": ev["c"], "fb": ev["fb"], "rate": ev["rate"]}
+            elif int(p["ev"]["amp"][0]) == 2 and len(p["ev"]["amp"]) == len(amp0):
+                v = np.sort(np.clip(np.asarray(p["ev"]["amp"][1:], dtype=float), amp0[1:] - 10.0, amp0[1:] + 10.0))
+                p["ev"]["amp"] = [2.0] + [float(a) for a in v]
+            else:
+                mid = microevents.amp_mid(p["ev"]["amp"])
+                p["ev"]["amp"] = microevents.shift_amp(p["ev"]["amp"], float(np.clip(mid, mu0 - 10.0, mu0 + 10.0)) - mid)
+        low = int(p["ev"]["amp"][0]) == 2 and len(p["ev"]["amp"]) == len(amp0) and bool(
+            np.all(np.asarray(p["ev"]["amp"][6:]) <= amp0[6:] - 9.5))
+        if low or p["ev"]["rate"] < max(1.0, 0.2 * target["lam"]):
+            # the noise makes (nearly) all of the detected events by itself (the loud levels were
+            # calibrated down as far as they may go, or the rate was): there is no event layer
             dg["ev_dropped"] = float(p["ev"]["rate"])
             p.pop("ev")
             ev = None
@@ -394,7 +497,7 @@ def _fit_layers(x: np.ndarray, sr: int, use_ev: bool, use_har: bool, iters: int 
     if ev is None:
         p, d = refine(p, T, sr, n, iters)
     dg["dist"] = d
-    dg["layers"] = [k for k in ("ev", "har") if k in p]
+    dg["layers"] = [k for k in ("ev", "har", "sw") if k in p]
     return p, dg
 
 
@@ -423,24 +526,74 @@ def score(preset: dict, x: np.ndarray, sr: int, T: dict | None = None, det: dict
     hp = float(np.mean([abs(per - g[1]) for g in pers]))
     # f0 error (octaves) counts only where the recording is periodic
     hf = float(np.mean([min(abs(np.log2(max(g[0], 1.0) / f0)), 1.0) for g in pers])) if per >= 0.35 and f0 > 0 else 0.0
-    return {"stats": d, "events": ev, "harm": hp, "f0_oct": hf, "crest_db": cr,
-            "total": d["total"] + 2.0 * ev["total"] + 10.0 * hp + 2.0 * hf + cr / 3.0}
+    # the cycle of a swell: where the recording's level repeats (autocorrelation at its period),
+    # how much less the renders' level repeats at that lag
+    sw_t = swell.measure(x, sr)
+    sw = 0.0
+    if sw_t["ac"] >= swell.MIN_AC and sw_t["sd"] >= swell.MIN_SD:
+        got = [swell.measure(y, sr, at=sw_t["p"])["ac_at"] for y in ys]
+        sw = float(np.mean([abs(sw_t["ac"] - (g if np.isfinite(g) else 0.0)) for g in got]))
+    # what the event layer is for, on the waveform (onsets, crest and level tail per band, 2-50 Hz
+    # modulation, the events' share against the bed): reported, compared by the family (`library`)
+    evm = evstats.average([evstats.measure(y, sr) for y in ys])
+    return {"stats": d, "events": ev, "harm": hp, "f0_oct": hf, "crest_db": cr, "swell": sw, "evm": evm,
+            "total": d["total"] + 2.0 * ev["total"] + 10.0 * hp + 2.0 * hf + cr / 3.0 + 4.0 * sw}
 
 
-def _clean(p: dict, crest_t: float, crest_g: float) -> dict:
+CREST_DRAWS = (21, 22, 23, 24)  # the extra renders whose crest sets the playback level
+LOUDEST_RATE = 2.0  # events per second of the render with every event at the top of its level law
+
+
+def loudest_events(p: dict) -> dict:
+    """`p` with every micro-event at the top of its level law, and few enough
+    (LOUDEST_RATE) not to pile up: what the loudest event the law can draw
+    peaks at, over the bed and the harmonics as they are."""
+    ev = dict(p["ev"])
+    a = [float(v) for v in ev.get("amp", (0, -40.0, 6.0, -60.0, -20.0))]
+    if int(a[0]) == 2:
+        top = max(a[1:])
+    else:
+        law, mu, sd, lo, hi = (a + [0.0, 6.0, -1e9, 1e9])[:5] if len(a) < 5 else a[:5]
+        top = hi if hi < 1e8 else mu + 4.0 * sd
+    ev["amp"] = [0, top, 0.0, top, top]
+    ev["rate"] = min(float(ev.get("rate", 0.0)), LOUDEST_RATE)
+    return {**p, "ev": ev}
+
+
+def _clean(p: dict, crest_t: float, crest_g: float, n: int = 0, sr: int = 0) -> dict:
     out = {k: v for k, v in p.items() if not k.startswith("_")}
     crest = max(crest_t, crest_g)
     out["crest"] = float(crest_t)
+    if n > 0 and sr > 0:
+        # the crest of one or two renders is one draw of it: the playback level is set by the worst
+        # of a few more, both channels, as played (the noise, the event times and the shimmer differ)
+        m = int(min(n, 10 * sr))
+        rs = []
+        for s in CREST_DRAWS:
+            y = core.render_texture(out, m, sr, np.random.default_rng(s), channels=2)
+            r = float(np.sqrt(np.mean(y**2)))
+            if r > 0:
+                crest = max(crest, float(np.abs(y).max()) / r)
+                rs.append(r)
+        if out.get("ev") and float(out["ev"].get("rate", 0.0)) > 0.0 and rs:
+            # ... and by the loudest event the level law can draw: a sparse sound's loudest crackle
+            # may come once a minute, and a few renders of ten seconds catch it or not (one fit
+            # peaked at 0.12 of full scale in half its draws and at 1.8 in one)
+            y = core.render_texture(loudest_events(out), m, sr, np.random.default_rng(CREST_DRAWS[0]), channels=2)
+            crest = max(crest, float(np.abs(y).max()) / float(np.mean(rs)))
     # played so that its peaks stay near 0.6 of full scale at most (two channels, panned events)
     out["rms"] = float(min(REF_RMS, 0.6 / max(crest, 1.0)))
     return out
 
 
 def fit_texture(x: np.ndarray, sr: int, bands: int = core.N_BANDS, events: bool = True, harmonic: bool = True,
-                select: bool = True, iters: int = 6):
+                select: bool = True, iters: int = 6, layers=None, swells: bool = True):
     """Fit a sustained sound. Returns (texture preset, diagnostics).
 
-    events / harmonic  allow those layers at all.
+    events / harmonic / swells  allow those layers at all.
+    layers             the layers to fit (a set of "ev", "har", "sw") whatever
+                       this clip's own selection says: the held-out scores
+                       are still measured and reported.
     select             choose the layers by fitting the first half and
                        scoring the second (needs 8 s); otherwise every
                        allowed layer that can be fitted is kept.
@@ -453,44 +606,131 @@ def fit_texture(x: np.ndarray, sr: int, bands: int = core.N_BANDS, events: bool 
     x = x * (REF_RMS / rms)
     n = len(x)
     diag: dict = {"rms": rms, "dur": n / sr}
-    use_ev, use_har = events, harmonic
+    use_ev, use_har, use_sw = events, harmonic, swells
     start = None
-    if select and n >= 8 * sr and (events or harmonic):
+    if select and n >= 8 * sr and (events or harmonic or swells):
         A, B = x[: n // 2], x[n // 2 :]
         ta, da = texstats.measure(A, sr), microevents.detect(A, sr)
         tb, db = texstats.measure(B, sr), microevents.detect(B, sr)
         base, bd = _fit_layers(A, sr, False, False, iters, T=ta)
         cands = {"noise": base}
-        full, fd = _fit_layers(A, sr, events, harmonic, iters, start=base, T=ta, det=da, tested=True)
-        has = set(fd["layers"])
+        full, fd = _fit_layers(A, sr, events, harmonic, iters, start=base, T=ta, det=da, tested=True, use_sw=swells)
+        has = sorted(fd["layers"])
         diag.update({k: fd[k] for k in ("f0", "periodicity", "persistence", "harm_db", "strong", "hum") if k in fd})
         if has:
-            cands["+".join(["noise"] + sorted(has))] = full
-        if has == {"ev", "har"}:
-            for one in ("ev", "har"):
-                cands["noise+" + one] = {k: v for k, v in full.items() if k not in ("ev", "har") or k == one}
-                if one == "har":  # without the events the bursts are the noise's again
-                    cands["noise+har"]["q"] = np.asarray(base["q"], dtype=float).copy()
-                cands["noise+" + one], _ = refine(cands["noise+" + one], ta, sr, len(A), 3)
+            cands["+".join(["noise"] + has)] = full
+        for r in range(1, len(has)):  # every smaller set of the layers that could be fitted
+            for keep in combinations(has, r):
+                c = {k: v for k, v in full.items() if k not in LAYERS or k in keep}
+                if "ev" in has and "ev" not in keep:  # without the events the bursts are the noise's again
+                    c["q"] = np.asarray(base["q"], dtype=float).copy()
+                cands["+".join(("noise",) + keep)], _ = refine(c, ta, sr, len(A), 3)
         full_sc = {k: score(v, B, sr, tb, db) for k, v in cands.items()}
         sc = {k: v["total"] for k, v in full_sc.items()}
         diag["select"] = sc
         diag["parts"] = {k: {"spectrum": v["stats"]["spectrum"], "quant": v["stats"]["quant"], "mod": v["stats"]["mod"],
                              "corr": v["stats"]["corr"], "asym": v["stats"]["asym"], "ev_rate": v["events"]["rate"],
-                             "ev_amp": v["events"]["amp"], "ev_cv": v["events"]["cv"], "harm": v["harm"], "crest_db": v["crest_db"]}
+                             "ev_amp": v["events"]["amp"], "ev_cv": v["events"]["cv"], "harm": v["harm"], "crest_db": v["crest_db"],
+                             "swell": v["swell"], "over": v["stats"]["over"], "events": v["events"]["total"]}
                          for k, v in full_sc.items()}
+        diag["evm"] = {k: v["evm"] for k, v in full_sc.items()}
+        diag["evm_real"] = evstats.measure(B, sr)
         pick = "noise"
-        for k in sorted(sc, key=lambda k_: len(k_)):  # fewer layers first
+        for k in sorted(sc, key=lambda k_: k_.count("+")):  # fewer layers first
             if k != pick and sc[k] < sc[pick] * (1.0 - MARGIN):
                 pick = k
         diag["picked"] = pick
-        use_ev, use_har = "ev" in pick.split("+"), "har" in pick.split("+")
+        use_ev, use_har, use_sw = (k in pick.split("+") for k in LAYERS)
         start = cands[pick]
+    if layers is not None:  # the layers are decided (by the family, on held-out audio over the class)
+        use_ev, use_har, use_sw = (k in layers for k in LAYERS)
+        if start is not None:
+            key = "+".join(["noise"] + sorted(layers))
+            start = cands.get(key)  # (None: this clip's first half could not be fitted with them)
+            diag["picked"] = key if key in cands else ""
     tx = texstats.measure(x, sr)
     p, dg = _fit_layers(x, sr, use_ev, use_har, iters if start is None else max(3, iters - 2), start=start, T=tx,
-                        tested=start is not None)
+                        tested=start is not None or layers is not None, use_sw=use_sw)
     diag.update(dg)
-    return _clean(p, tx["crest"], dg["dist"]["crest"]), diag
+    return _clean(p, tx["crest"], dg["dist"]["crest"], n, sr), diag
+
+
+# -- the bed under the bursts (a family option: `library.FAMILIES[...]["bedburst"]`) ----------
+# The refinement matches every band's own level distribution, and what the bands share. It has no
+# full-band statistic: when the shared fast modulators come out weaker than the recording's, the
+# troughs and peaks of forty bands average out in the sum. Fire's renders: the quiet frames' level
+# 6 dB over the recordings' (-5 against -11 dB under the RMS) and the bursts 13 against 20 dB over
+# them (orb2 fitcore/user7_fire.txt, 157 clips). The step below searches two numbers the renderer
+# already reads, per prototype against its own recording: how much of each band's fast movement is
+# shared (`cf` row norms, from the fit's towards 0.98) and the depth of the level curves (`q` about
+# their medians). Nothing changes in the renderer.
+BB_HOP = 0.005  # s, the frames the levels are read on
+BB_SHARE = (0.0, 0.25, 0.5, 0.75, 1.0)  # of the way from the fitted row norm of `cf` to 0.98
+BB_DEPTH = (1.0, 1.2, 1.4, 1.6, 1.8, 2.0)  # level curves scaled about their medians
+BB_GAIN = 1.0  # dB the summed error must drop by for the prototype to change
+
+
+def bed_burst(x: np.ndarray, sr: int) -> tuple[float, float]:
+    """(bed, bursts over the bed), dB: the 25th percentile of the 5 ms frame
+    power against the RMS, and the 99th over the 25th."""
+    x = np.asarray(x, dtype=float)
+    x = x - x.mean()
+    r = float(np.sqrt(np.mean(x**2)))
+    h = int(BB_HOP * sr)
+    m = len(x) // h
+    if r <= 0 or m < 8:
+        raise ValueError("too short or silent")
+    p = ((x[: m * h] / r) ** 2).reshape(m, h).mean(axis=1) + 1e-14
+    p25, p99 = np.percentile(p, 25.0), np.percentile(p, 99.0)
+    return float(10.0 * np.log10(p25)), float(10.0 * np.log10(p99 / p25))
+
+
+def with_bed_burst(p: dict, share: float, depth: float) -> dict:
+    """`p` with its fast shared loadings moved `share` of the way to a row
+    norm of 0.98 and its level curves scaled by `depth` about their medians
+    (held in -45..30 dB, as the fit holds them)."""
+    out = dict(p)
+    if p.get("q") is not None and depth != 1.0:
+        q = np.asarray(p["q"], dtype=float)
+        q = np.sort(np.clip(q[:, 3:4] + float(depth) * (q - q[:, 3:4]), -45.0, 30.0), axis=1)
+        out["q"] = q - q[:, 3:4]
+    if p.get("cf") is not None and share > 0.0:
+        cf = np.asarray(p["cf"], dtype=float)
+        nr = np.sqrt(np.sum(cf**2, axis=1))
+        goal = nr + float(share) * (0.98 - nr)
+        out["cf"] = cf * np.where(nr > 1e-6, goal / np.maximum(nr, 1e-6), 1.0)[:, None]
+    return out
+
+
+def match_bed_burst(p: dict, x: np.ndarray, sr: int, n_s: float = 12.0, seeds=(0, 1),
+                    shares=BB_SHARE, depths=BB_DEPTH) -> tuple[dict, dict]:
+    """The prototype `p` with the (share, depth) of `with_bed_burst` whose
+    renders' bed and bursts (`bed_burst`, mean of `seeds`) are nearest the
+    recording `x`'s (summed absolute dB). `p` is returned as it is unless
+    the error drops by BB_GAIN; the playback level (`rms`) is set again from
+    the new crest. Returns (prototype, report)."""
+    tb, tu = bed_burst(x, sr)
+    n = int(n_s * sr)
+
+    def meas(c):
+        v = np.array([bed_burst(_render(c, n, sr, s), sr) for s in seeds])
+        return float(v[:, 0].mean()), float(v[:, 1].mean())
+
+    rows = []
+    for sh in shares:
+        for d in depths:
+            b, u = meas(with_bed_burst(p, sh, d))
+            rows.append({"share": sh, "depth": d, "bed": b, "burst": u, "err": abs(b - tb) + abs(u - tu)})
+    base = next(r for r in rows if r["share"] == 0.0 and r["depth"] == 1.0)
+    best = min(rows, key=lambda r: r["err"])
+    rep = {"target": {"bed": tb, "burst": tu}, "before": {k: base[k] for k in ("bed", "burst", "err")},
+           "after": {k: best[k] for k in ("bed", "burst", "err")}, "share": best["share"], "depth": best["depth"]}
+    if best["err"] > base["err"] - BB_GAIN:
+        rep.update(share=0.0, depth=1.0, after=rep["before"], kept=True)
+        return p, rep
+    out = with_bed_burst(p, best["share"], best["depth"])
+    out = _clean(out, float(p.get("crest", 1.0)), 0.0, n, sr)
+    return out, rep
 
 
 def coherence(left: np.ndarray, right: np.ndarray, sr: int, bands: int = core.N_BANDS) -> np.ndarray:

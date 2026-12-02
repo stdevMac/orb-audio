@@ -375,6 +375,77 @@ _add("microwave_beep", kind="event", fsd=["Microwave_oven"], tags=(_w("beep beep
 _add("crossing_beep", kind="bed", tags=(_w("crossing pedestrian crosswalk"), _w("beep beeps beeping signal")),
      ast=["Beep, bleep"])
 
+# -- places: the v2 background beds (P12) -------------------------------------
+# Recordings of a place, cut by place words in the Freesound tags / title. A
+# clip whose words say people, voices, animals or music is never taken (the
+# vocal labels are excluded as everywhere); the AST purity check then drops
+# clips it hears as speech. These clips are for measurement only.
+PLACE_NO = _w("""voice voices vocal talk talking talks speak speaking speech spoken people person man woman men women
+    conversation chatter chat crowd crowds walla babble murmur laugh laughing laughter kid kids child children baby
+    music musical song songs singing sing radio tv television announcement announcements announcer pa
+    bird birds birdsong gull gulls seagull seagulls dog dogs cat cricket crickets insect insects frog frogs""")
+# words that say a recording is of the place as a whole, not one object in it
+AMBIENCE_WORDS = _w("""ambience ambiance ambient ambiences atmosphere atmos atmo roomtone background soundscape
+    fieldrecording environment interior hum""")
+_add("hvac", kind="bed",
+     tags=(_w("hvac ventilation ventilator vent vents aircon airconditioner airconditioning conditioning conditioner duct ductwork"),),
+     no_tags=PLACE_NO + _w("car vehicle tape"), ast=["Air conditioning", "Mechanical fan", "Hum"])
+_add("room_tone", kind="bed", tags=(_w("roomtone room rooms"), _w("tone roomtone ambience ambient atmosphere atmos quiet")),
+     no_tags=PLACE_NO, ast=["Inside, small room", "Hum", "Air conditioning", "Silence"])
+_add("office_room", kind="bed", tags=(_w("office offices cubicle workplace"), AMBIENCE_WORDS), no_tags=PLACE_NO,
+     ast=["Inside, small room", "Air conditioning", "Mechanical fan", "Hum", "Computer keyboard", "Typing"])
+_add("fridge", kind="bed", tags=(_w("fridge refrigerator freezer"), _w("hum humming buzz drone compressor motor")),
+     no_tags=PLACE_NO, ast=["Hum", "Mechanisms", "Buzz"])
+_add("server_room", kind="bed", tags=(_w("server servers datacenter datacentre serverroom mainframe"),), no_tags=PLACE_NO,
+     ast=["Mechanical fan", "Air conditioning", "Hum", "Computer"])
+_add("airplane_cabin", kind="bed", fsd=["Fixed-wing_aircraft_and_airplane", "Aircraft", "Aircraft_engine", "Jet_engine"],
+     tags=(_w("cabin inside interior onboard aboard inflight seat passenger cockpit"),), no_tags=PLACE_NO,
+     ast=["Fixed-wing aircraft, airplane", "Aircraft", "Jet engine", "Aircraft engine", "Inside, public space"])
+_add("car_interior", kind="bed", fsd=["Car"], tags=(_w("interior inside incar onboard cabin driving dashboard"),),
+     no_tags=PLACE_NO + _w("horn door doors train tram siren start starting starts"),
+     ast=["Car", "Vehicle", "Engine", "Motor vehicle (road)", "Idling"])
+_add("underwater", kind="bed", tags=(_w("underwater hydrophone hydrophones submerged subaquatic"),), no_tags=PLACE_NO,
+     ast=["Water", "Bubble", "Liquid", "Gurgling", "Ocean"])
+_add("spacecraft", kind="bed", tags=(_w("spaceship spacecraft starship spacestation"),), no_tags=PLACE_NO,
+     ast=["Hum", "Mechanisms", "Air conditioning", "Engine"])
+_add("desert_wind", kind="bed", fsd=["Wind"], tags=(_w("desert dune dunes sand sandstorm"),), no_tags=PLACE_NO,
+     ast=["Wind", "Wind noise (microphone)", "Howl"])
+_add("blizzard", kind="bed", fsd=["Wind"], tags=(_w("blizzard snowstorm snow winter howling gale storm"),), no_tags=PLACE_NO,
+     ast=["Wind", "Howl", "Wind noise (microphone)"])
+_CAFE = _w("cafe café coffee coffeeshop restaurant diner bar pub canteen cafeteria bistro")
+_add("cafe", kind="bed", tags=(_CAFE, AMBIENCE_WORDS),
+     no_tags=PLACE_NO, ast=["Dishes, pots, and pans", "Cutlery, silverware", "Chink, clink", "Inside, public space"])
+_add("cafe_objects", kind="bed", fsd=["Cutlery_and_silverware", "Dishes_and_pots_and_pans", "Chink_and_clink", "Glass"],
+     tags=(_CAFE + _w("cup cups mug saucer teacup espresso"),),
+     no_tags=PLACE_NO, ast=["Dishes, pots, and pans", "Cutlery, silverware", "Chink, clink"])
+_KITCHEN_AST = ["Dishes, pots, and pans", "Cutlery, silverware", "Frying (food)", "Microwave oven", "Chopping (food)",
+                "Water tap, faucet", "Chink, clink"]
+_add("kitchen", kind="bed", tags=(_w("kitchen"), AMBIENCE_WORDS), no_tags=PLACE_NO, ast=_KITCHEN_AST)
+_add("kitchen_objects", kind="bed", tags=(_w("kitchen"),), no_tags=PLACE_NO, ast=_KITCHEN_AST)
+_SHOP = _w("workshop garage factory workbench carpentry woodshop woodworking machineshop")
+_SHOP_AST = ["Power tool", "Drill", "Hammer", "Sawing", "Tools", "Mechanisms"]
+_add("workshop", kind="bed", tags=(_SHOP, AMBIENCE_WORDS), no_tags=PLACE_NO, ast=_SHOP_AST)
+_add("workshop_tools", kind="bed", fsd=["Power_tool", "Drill", "Sawing", "Hammer", "Tools", "Mechanisms"], tags=(_SHOP,),
+     no_tags=PLACE_NO, ast=_SHOP_AST)
+_add("subway", kind="bed", fsd=["Subway_and_metro_and_underground"], no_tags=PLACE_NO,
+     ast=["Subway, metro, underground", "Train", "Rail transport", "Railroad car, train wagon"])
+_add("train_interior", kind="bed", fsd=["Train", "Rail_transport", "Railroad_car_and_train_wagon"],
+     tags=(_w("inside interior onboard aboard carriage cabin compartment passenger wagon coach seat"),), no_tags=PLACE_NO,
+     ast=["Train", "Rail transport", "Railroad car, train wagon", "Clickety-clack"])
+_add("harbor", kind="bed", tags=(_w("harbor harbour port dock docks marina pier quay moored mooring jetty"),),
+     no_tags=PLACE_NO, ast=["Boat, Water vehicle", "Waves, surf", "Water", "Ocean", "Ship", "Creak"])
+_add("thunderstorm", kind="bed", esc=["thunderstorm"], fsd=["Thunderstorm"], no_tags=PLACE_NO,
+     ast=["Thunderstorm", "Thunder", "Rain", "Rain on surface"])
+_add("cave", kind="bed", tags=(_w("cave caves cavern caverns grotto"),), no_tags=PLACE_NO,
+     ast=["Drip", "Water", "Echo", "Reverberation", "Wind"])
+_add("city_night", kind="bed", tags=(_w("night nighttime midnight"), _w("city street urban town traffic road")),
+     no_tags=PLACE_NO, ast=["Traffic noise, roadway noise", "Vehicle", "Outside, urban or manmade", "Car"])
+_add("campfire", kind="bed", fsd=["Fire", "Crackle"], tags=(_w("campfire bonfire camp camping firepit"),),
+     no_tags=PLACE_NO, ast=["Fire", "Crackle"])
+PLACE_CLASSES = ("hvac", "room_tone", "office_room", "fridge", "server_room", "airplane_cabin", "car_interior", "underwater",
+                 "spacecraft", "desert_wind", "blizzard", "cafe", "cafe_objects", "kitchen", "kitchen_objects", "workshop",
+                 "workshop_tools", "subway", "train_interior", "harbor", "thunderstorm", "cave", "city_night", "campfire")
+
 # -- thin object cells the solids engine asked for ----------------------------
 # Small classes cut by object (and action) words. Most of them stay below
 # MIN_CLIPS and are then no reference class; they are listed so that the
@@ -686,11 +757,9 @@ ROLES_NOT_MEASURED: dict[str, str] = _not_measured()
 def _textures_not_measured() -> dict[str, str]:
     from ..semantics import NEW_TEXTURES
 
-    return {t: "not measured: no reference class yet" for t in NEW_TEXTURES}
+    # every v11 bed has a reference class now (P12 beds); the set is kept so a new bed lands here first
+    return {t: "not measured: no reference class yet" for t in NEW_TEXTURES if t not in TEXTURE_REFS}
 
-
-# The same for the v11 beds: every texture is in TEXTURE_REFS or here.
-TEXTURES_NOT_MEASURED: dict[str, str] = _textures_not_measured()
 
 TEXTURE_REFS: dict[str, list[tuple[str, str]]] = {
     "room_cold": [],
@@ -706,6 +775,26 @@ TEXTURE_REFS: dict[str, list[tuple[str, str]]] = {
     "forest": [],
     "night": [("crickets", N)],
     "traffic": [("traffic", E)],
+    # the v11 beds (P12): the place class where the private beds cache holds one (>= MIN_CLIPS), else
+    # the nearest class the shared cache holds
+    "office_hvac": [("hvac", E), ("fan", N)],
+    "server_room": [("hvac", N), ("fan", N)],
+    "airplane_cabin": [("airplane_cabin", E), ("airplane", N)],
+    "car_interior": [("car_interior", E), ("engine_idle", N)],
+    "underwater": [("underwater", E), ("bubbles", N)],
+    "spaceship": [],
+    "desert_wind": [("wind", N)],
+    "blizzard": [("blizzard", E), ("wind", N)],
+    "cafe": [("cafe_objects", N), ("cutlery", N)],
+    "kitchen": [("kitchen_objects", N), ("frying", N)],
+    "workshop": [("workshop_tools", N), ("sawing", N)],
+    "subway": [("train_interior", N), ("train", N)],
+    "train_interior": [("train_interior", E), ("train", N)],
+    "harbor": [("waves", N)],
+    "storm": [("thunderstorm", E), ("rain", N)],
+    "cave": [("cave", E), ("drip", N)],
+    "city_night": [("traffic", N)],
+    "campfire": [("fire", N), ("crackle", N)],
 }
 NO_REFERENT_TEXTURE: dict[str, str] = {
     "room_cold": "room tone: no labelled open recordings",
@@ -713,7 +802,12 @@ NO_REFERENT_TEXTURE: dict[str, str] = {
     "drone": "designed tone",
     "sci_fi": "designed",
     "forest": "birdsong-dominated: vocal classes are excluded",
+    "spaceship": "designed: no real recordings of the place",
 }
+
+
+# The same for the v11 beds: every texture is in TEXTURE_REFS or here.
+TEXTURES_NOT_MEASURED: dict[str, str] = _textures_not_measured()
 
 # -- engine families ----------------------------------------------------------
 # family -> reference class. The solids cells are every action x material pair;

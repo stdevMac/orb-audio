@@ -70,7 +70,8 @@ test("the level plays end to end: surfaces, door, coins, zones", async () => {
   const canvas = mockCanvas();
   const origUpdate = game.update;
   let frames = 0;
-  game.update = (d, i) => { origUpdate(d, i); if (++frames % 7 === 0) game.render(canvas, 1280, 720); };
+  // the audio clock follows game time (a zone left and re-entered within a fade revives the fading loop)
+  game.update = (d, i) => { ctx.currentTime += d; origUpdate(d, i); if (++frames % 7 === 0) game.render(canvas, 1280, 720); };
   walk(game, ROUTE);
 
   assert.deepEqual(events.filter((e) => e.error), []);
@@ -150,6 +151,77 @@ test("index.html's script runs in a fake browser and starts the game", async () 
   el("v-sfx").value = "0.2";
   el("v-sfx").handlers.input[0]();
   el("v-sfx").handlers.change[0]();
+});
+
+// index.html in a vm with a fake DOM; `opts.AudioContext` and `opts.dpr` vary the browser
+async function startIndex(opts = {}) {
+  const html = fs.readFileSync(path.join(DEMO, "index.html"), "utf8");
+  const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const els = {};
+  const sizes = [];
+  const el = (id) => els[id] || (els[id] = {
+    id, value: "1", textContent: "", disabled: false, clientWidth: 853, clientHeight: 507, handlers: {}, removed: false,
+    _w: 0, _h: 0,
+    get width() { return this._w; }, set width(v) { this._w = Math.floor(v); sizes.push(["w", v]); },
+    get height() { return this._h; }, set height(v) { this._h = Math.floor(v); sizes.push(["h", v]); },
+    addEventListener(k, f) { (this.handlers[k] = this.handlers[k] || []).push(f); },
+    remove() { this.removed = true; }, getContext: () => mockCanvas(),
+  });
+  const rafs = [], winHandlers = {};
+  const win = {
+    document: { getElementById: el }, AudioContext: opts.AudioContext || MockAudioContext, fetch: mockFetch(manifestFor()),
+    requestAnimationFrame: (f) => rafs.push(f), devicePixelRatio: opts.dpr || 1,
+    addEventListener: (k, f) => { (winHandlers[k] = winHandlers[k] || []).push(f); },
+  };
+  win.self = win;
+  const context = vm.createContext(win);
+  vm.runInContext(fs.readFileSync(path.join(DEMO, "../../runtime/orb-audio.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(DEMO, "game.js"), "utf8"), context);
+  vm.runInContext(inline, context);
+  const done = Promise.all(el("go").handlers.click.map((f) => f()));
+  const r = await Promise.race([done.then(() => "done"), new Promise((ok) => setTimeout(() => ok("hung"), 500))]);
+  return { r, el, rafs, sizes, winHandlers };
+}
+
+// Browser check: in headless Firefox (no audio device) AudioContext.resume() never settles; index.html
+// awaited it before loading, so the page stayed on "Loading sounds..." for ever.
+test("index.html starts even when AudioContext.resume() never settles, and says sound is paused", async () => {
+  class Stuck extends MockAudioContext {
+    constructor() { super(); this.state = "suspended"; }
+    resume() { this.resumed = (this.resumed || 0) + 1; return new Promise(() => {}); }
+  }
+  const { r, el, winHandlers } = await startIndex({ AudioContext: Stuck });
+  assert.equal(r, "done", "the Start handler hung");
+  assert.ok(el("start").removed);
+  assert.match(el("err").textContent, /paused/);
+  assert.ok(winHandlers.pointerdown && winHandlers.keydown, "resumes on the next gesture");
+});
+
+// Browser check: at devicePixelRatio 1.5 the canvas was resized (and cleared) on every frame, because
+// clientWidth * dpr is fractional and canvas.width is an integer.
+test("index.html sizes the canvas once at a fractional devicePixelRatio", async () => {
+  const { r, rafs, sizes } = await startIndex({ dpr: 1.5 });
+  assert.equal(r, "done");
+  for (let i = 0; i < 30 && rafs.length; i++) rafs.shift()(i * 16.7);
+  assert.deepEqual(sizes, [["w", Math.round(853 * 1.5)], ["h", Math.round(507 * 1.5)]]);
+});
+
+// Browser check: overlapping one-shots (coin + footstep + UI) over the hearth peaked at +0.2 dBFS on the
+// master: the demo now leaves 3 dB of headroom on the master bus.
+test("index.html leaves headroom on the master bus", async () => {
+  const gains = [];
+  class Spy extends MockAudioContext { createGain() { const g = super.createGain(); gains.push(g); return g; } }
+  const { r } = await startIndex({ AudioContext: Spy });
+  assert.equal(r, "done");
+  const master = gains.find((g) => g.outputs.some((n) => n.kind === "destination"));
+  assert.ok(master, "a master gain feeds the destination");
+  assert.ok(Math.abs(master.gain.valueAt(1) - 0.7) < 1e-9, String(master.gain.valueAt(1)));
+});
+
+// Browser check: the page asked for /favicon.ico, a failed request (404) on every load.
+test("index.html declares its icon (no favicon.ico request)", () => {
+  const html = fs.readFileSync(path.join(DEMO, "index.html"), "utf8");
+  assert.match(html, /<link rel="icon" href="data:,">/);
 });
 
 test("index.html reports a missing pack instead of throwing", async () => {

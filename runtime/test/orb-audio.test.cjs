@@ -14,6 +14,7 @@ async function loaded(opts = {}) {
   const m = fixtureManifest();
   const ctx = new MockAudioContext();
   if (opts.noOgg) ctx.noOgg = true;
+  if (opts.firefox) { ctx.keepActiveCurves = true; ctx.maxStopTime = 5e6; } // Firefox's timeline and stop() range
   const fetch = mockFetch(m);
   const audio = new OrbAudio({ context: ctx, fetch, random: seeded(opts.seed || 1), codec: opts.codec });
   await audio.load("pack/manifest.json");
@@ -171,12 +172,82 @@ test("loops are gapless (native loop, manifest loop points) and crossfade betwee
   ctx.currentTime = 10;
   const b = audio.play("amb_hearth", { fade: 3 });
   assert.equal(audio.currentAmbience(), "amb_hearth");
+  // the fades end at 10 + 3 s: the brook at 0, the hearth at 1
   assert.deepEqual(a.gain.gain.events.at(-1), ["ramp", 0, 13]);
   assert.deepEqual(b.gain.gain.events.at(-1), ["ramp", 1, 13]);
+  assert.equal(a.gain.gain.valueAt(11.5).toFixed(3), Math.cos(Math.PI / 4).toFixed(3));
   assert.ok(ctx.stopped.some((s) => s.node === a.source && s.when > 13));
   audio.stopAmbience("ambience", 1);
   assert.equal(audio.currentAmbience(), null);
   assert.throws(() => audio.ambience("bump"), /not a loop/);
+});
+
+// Browser check (scripts/check_game_browser.py): straight-line gain ramps made the zone crossfade dip
+// 3.3-3.8 dB half-way in Chromium (two unrelated beds at -6 dB each sum to -3 dB of power).
+test("the zone crossfade is equal power: no dip half-way", async () => {
+  const { audio, ctx } = await loaded();
+  const a = audio.ambience("amb_brook", { fade: 0 });
+  assert.equal(a.gain.gain.valueAt(0.5), 1);
+  ctx.currentTime = 10;
+  const b = audio.ambience("amb_hearth", { fade: 2 });
+  let worst = 0;
+  for (let t = 9.5; t <= 12.5; t += 0.01) {
+    const p = a.gain.gain.valueAt(t) ** 2 + b.gain.gain.valueAt(t) ** 2; // uncorrelated beds: powers add
+    worst = Math.max(worst, Math.abs(10 * Math.log10(p)));
+  }
+  assert.ok(worst < 0.05, `power off by ${worst.toFixed(3)} dB during the fade`);
+  assert.equal(a.gain.gain.valueAt(12.01), 0);
+  assert.equal(b.gain.gain.valueAt(12.01), 1);
+});
+
+test("a fade interrupted half-way restarts from the gain the voice has (no jump)", async () => {
+  const { audio, ctx } = await loaded();
+  audio.ambience("amb_brook", { fade: 0 });
+  ctx.currentTime = 10;
+  const h = audio.ambience("amb_hearth", { fade: 2 });
+  ctx.currentTime = 10.7;
+  const before = h.gain.gain.valueAt(10.7);
+  h.gain.gain.value = 1; // what a browser may report from AudioParam.value mid-automation: not to be trusted
+  const b2 = audio.ambience("amb_brook", { fade: 2 });
+  const after = h.gain.gain.valueAt(10.7 + 1e-6);
+  assert.ok(before > 0.4 && before < 0.9, String(before));
+  assert.ok(Math.abs(after - before) < 1e-3, `hearth gain jumps ${before} -> ${after}`);
+  assert.ok(h.gain.gain.valueAt(12.71) === 0 && Math.abs(b2.gain.gain.valueAt(12.71) - 1) < 1e-9);
+  // and once more the other way, inside the brook's own fade-in
+  ctx.currentTime = 11.2;
+  const vb = b2.gain.gain.valueAt(11.2);
+  audio.ambience("amb_hearth", { fade: 2 });
+  assert.ok(Math.abs(b2.gain.gain.valueAt(11.2 + 1e-6) - vb) < 1e-3);
+});
+
+// Browser check: brook -> hearth -> brook 0.7 s later started a second brook voice from 0 while the first
+// kept fading out: the beds' summed power fell ~2.6 dB. Turning back now revives the fading voice.
+test("turning back at a zone edge brings the fading loop back (no dip, no second voice)", async () => {
+  const { audio, ctx } = await loaded();
+  const b = audio.ambience("amb_brook", { fade: 0 });
+  ctx.currentTime = 10;
+  const h = audio.ambience("amb_hearth", { fade: 2 });
+  ctx.currentTime = 10.7;
+  const started = ctx.started.length;
+  const b2 = audio.ambience("amb_brook", { fade: 2 });
+  assert.equal(b2, b, "the same voice comes back");
+  assert.equal(ctx.started.length, started, "no new source");
+  assert.equal(audio.currentAmbience(), "amb_brook");
+  let lo = 0;
+  for (let t = 10.7; t <= 13; t += 0.01) {
+    const p = b.gain.gain.valueAt(t) ** 2 + h.gain.gain.valueAt(t) ** 2;
+    lo = Math.min(lo, 10 * Math.log10(p));
+  }
+  assert.ok(lo > -0.05, `power dips ${lo.toFixed(2)} dB`);
+  // the stop the fade-out scheduled is replaced by a far one; the hearth still stops after its fade
+  const stops = ctx.stopped.filter((s) => s.node === b.source).map((s) => s.when);
+  assert.ok(stops.at(-1) > 1e5, String(stops));
+  assert.ok(ctx.stopped.some((s) => s.node === h.source && s.when > 12.7 && s.when < 12.8));
+  // once a fade-out has finished the voice is gone: coming back later starts a new one
+  ctx.currentTime = 20;
+  audio.ambience("amb_hearth", { fade: 1 });
+  ctx.currentTime = 30;
+  assert.notEqual(audio.ambience("amb_brook", { fade: 1 }), b);
 });
 
 test("per-bus volume", async () => {
@@ -189,4 +260,38 @@ test("per-bus volume", async () => {
   audio.setBusVolume("ambience", -1);
   assert.equal(audio.getBusVolume("ambience"), 0);
   assert.throws(() => audio.setBusVolume("nope", 1), /unknown bus/);
+});
+
+// Browser check, Firefox (offline render): "AudioParam.setValueAtTime: Can't add events during a curve
+// event". Firefox keeps a value curve that is still running on the timeline after cancelScheduledValues
+// and refuses any event inside it, so turning back inside a fade threw. Fades are straight-ramp segments
+// now; this mock keeps active curves as Firefox does.
+test("fades can be interrupted under Firefox's timeline rules (no throw, no jump, equal power)", async () => {
+  const { audio, ctx } = await loaded({ firefox: true });
+  const b = audio.ambience("amb_brook", { fade: 0 });
+  ctx.currentTime = 10;
+  const h = audio.ambience("amb_hearth", { fade: 2 });
+  ctx.currentTime = 10.7;
+  const vb = b.gain.gain.valueAt(10.7), vh = h.gain.gain.valueAt(10.7);
+  assert.equal(audio.ambience("amb_brook", { fade: 2 }), b);
+  assert.ok(Math.abs(b.gain.gain.valueAt(10.7 + 1e-6) - vb) < 1e-3 && Math.abs(h.gain.gain.valueAt(10.7 + 1e-6) - vh) < 1e-3);
+  ctx.currentTime = 11.3;
+  audio.ambience("amb_hearth", { fade: 2 });
+  ctx.currentTime = 11.9;
+  audio.ambience("amb_brook", { fade: 2 });
+  audio.setBusVolume("ambience", 0.4);
+  let lo = 0, hi = -99, jump = 0, pb = b.gain.gain.valueAt(9.99);
+  for (let t = 10; t <= 14.5; t += 0.001) {
+    const gb = b.gain.gain.valueAt(t), p = gb ** 2 + h.gain.gain.valueAt(t) ** 2;
+    lo = Math.min(lo, 10 * Math.log10(p)); hi = Math.max(hi, 10 * Math.log10(p));
+    jump = Math.max(jump, Math.abs(gb - pb)); pb = gb;
+  }
+  assert.ok(lo > -0.05 && hi < 0.05, `power ${lo.toFixed(3)} .. ${hi.toFixed(3)} dB`);
+  assert.ok(jump < 0.01, `largest step between 1 ms points ${jump}`);
+  assert.equal(b.gain.gain.valueAt(14), 1);
+  assert.equal(h.gain.gain.valueAt(14), 0);
+  // Browser check, Firefox (quick turn back, dip 20 dB): stop(t + 1e7) threw a RangeError (Firefox refuses
+  // stop times past ~5e6 s), the try/catch hid it, and the fade-out's stop silenced the brook that came back.
+  const stops = ctx.stopped.filter((s) => s.node === b.source).map((s) => s.when);
+  assert.ok(stops.at(-1) > 1e5, `the brook that came back stops at ${stops.at(-1)}`);
 });

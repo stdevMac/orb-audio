@@ -80,6 +80,12 @@ ROLE_DUR = {
     "explosion": 3.0,
 }
 TEXTURE_NAMES = ("room_cold", "wind", "city_hum", "vinyl", "drone", "rain", "fire", "sci_fi")
+# The v2 beds (P12, `orb.render.beds`), spelled out like the spaces. Each is measured alone, and with a
+# sound on it at the default bed level (what the planner writes): the bed under it is held to the
+# default-bed target.
+NEW_BED_NAMES = ("office_hvac", "server_room", "airplane_cabin", "car_interior", "underwater", "spaceship",
+                 "desert_wind", "blizzard", "cafe", "kitchen", "workshop", "subway", "train_interior", "harbor",
+                 "storm", "cave", "city_night", "campfire")
 # `orb.grammar.SPACES` (spelled out: an older renderer under --baseline-src has no such list).
 SPACE_NAMES = ("closet", "bathroom", "kitchen", "living_room", "corridor", "stairwell", "hall", "cathedral", "tunnel",
                "cave", "car", "next_room", "street", "forest", "field")
@@ -107,6 +113,10 @@ def suite() -> list[tuple[str, dict]]:
     # default level.
     cues.append(("ui/pop_room_default", {"duration": 2.0, "texture": "room_cold", "mood": "neutral", "events": pop}))
     cues.append(("ui/pop_none", {"duration": 4.0, "texture": "none", "mood": "playful", "events": pop}))
+    for tex in NEW_BED_NAMES:
+        cues.append((f"bed/{tex}", {"duration": 12.0, "texture": tex, "mood": "calm", "events": []}))
+        cues.append((f"bed/{tex}_default", {"duration": 4.0, "texture": tex, "mood": "neutral",
+                                            "events": [_ev("door_slam", 1.5, 0.9, -6.0, 0.0, 0x01)]}))
     pack = [
         _ev("ui_pop", 0.40, 0.16, -12.0, -0.5, 0x11),
         _ev("click", 1.20, 0.10, -16.0, 0.5, 0x22),

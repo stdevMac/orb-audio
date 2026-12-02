@@ -158,6 +158,7 @@ ALLOWED: dict[str, set[str]] = {
     "door_open_creak": {"wood_creak"}, "bed_creak": {"wood_creak"},
     "dripping_tap": {"water_drop"}, "coins_jingle": {"coin_drop"},
     "mouse_click": {"click"}, "camera_shutter": {"click"}, "lighter_flick": {"click"}, "keyboard_typing": {"click"},
+    "light_switch": {"click"},  # "a light switch clicks", "toggle the switch": the switch's own sound
     "doorbell": {"bell"}, "bicycle_bell": {"bell"}, "church_bell": {"bell"}, "microwave_beep": {"bell"},
     "arrow_hit": {"impact"}, "gun_reload": {"gunshot"}, "fireworks": {"explosion"}, "drill": {"hammer_nail"},
     "ping_pong": {"tennis_hit", "bouncing_ball"}, "basketball_bounce": {"bouncing_ball"},

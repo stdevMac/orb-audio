@@ -332,7 +332,7 @@ def test_space_labels_agree_with_the_rules():
 
     seen, dists = set(), 0
     for row in gen_freetext.generate(3000, 7):
-        _, hint = read_space(row["caption"])
+        _, hint = read_space(row["caption"], legacy=True)  # the v10 generator labels with the legacy reading
         spec = dict_to_spec(row["spec"])
         assert spec.space == hint.space, row["caption"]
         if not hint:

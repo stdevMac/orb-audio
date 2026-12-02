@@ -179,9 +179,10 @@ def summary(det: dict, floor: float | None = None) -> dict:
     n = len(t)
     rate = n / dur
     out = {"n": n, "rate": rate, "lam": rate / max(1.0 - rate * DEAD, 0.1), "aq": [np.nan] * 3, "cv": np.nan,
-           "fano": np.nan, "t60": np.nan}
+           "fano": np.nan, "t60": np.nan, "lq": [np.nan] * len(core.EV_PROBS)}
     if n >= 8:
         out["aq"] = [float(v) for v in np.percentile(det["a"], [10, 50, 90])]
+        out["lq"] = [float(v) for v in np.percentile(det["a"], 100.0 * core.EV_PROBS)]  # ... and the whole of it
         ioi = np.diff(t)
         out["cv"] = float(np.std(ioi) / max(float(np.mean(ioi)), 1e-9))
         cnt = np.histogram(t, bins=max(2, int(dur / FANO_W)), range=(0.0, dur))[0]
@@ -200,14 +201,17 @@ def distance(a: dict, b: dict) -> dict:
     lo = 0.2  # events / s below which a sound has none
     ra, rb = a["rate"], b["rate"]
     if ra < lo and rb < lo:
-        return {"rate": 0.0, "amp": 0.0, "cv": 0.0, "total": 0.0}
+        return {"rate": 0.0, "amp": 0.0, "cv": 0.0, "top": 0.0, "total": 0.0}
     if ra < lo or rb < lo or a["n"] < 8 or b["n"] < 8:
         r = float(min(4.0, abs(np.log2(max(ra, lo / 4) / max(rb, lo / 4)))))
-        return {"rate": r, "amp": float("nan"), "cv": float("nan"), "total": r + 2.0}
+        return {"rate": r, "amp": float("nan"), "cv": float("nan"), "top": float("nan"), "total": r + 2.0}
     r = float(abs(np.log2(ra / rb)))
     amp = float(np.mean(np.abs(np.asarray(a["aq"]) - np.asarray(b["aq"]))))
     cv = float(abs(a["cv"] - b["cv"]))
-    return {"rate": r, "amp": amp, "cv": cv, "total": r + amp / 6.0 + cv}
+    # the loud tail (the 99 % level, signed: negative = the second one's loudest events are louder);
+    # reported, not part of the total
+    top = float(a["lq"][-2] - b["lq"][-2]) if "lq" in a and "lq" in b else float("nan")
+    return {"rate": r, "amp": amp, "cv": cv, "top": top, "total": r + amp / 6.0 + cv}
 
 
 def _one(x: np.ndarray, sr: int, s: int, t60: float):
@@ -334,33 +338,121 @@ def describe(x: np.ndarray, sr: int, det: dict, max_detail: int = 1200):
     prof = np.mean([np.interp(lfc + np.log2(fe / fmed), lfc, bp / max(float(bp.max()), 1e-30))
                     for fe, bp in zip(fs[use], np.asarray(bps)[use])], axis=0)
     prof = np.maximum(10.0 * np.log10(prof / max(float(prof.max()), 1e-30) + 1e-6), -60.0)
-    law, mu, sd, lo, hi = amplitude_law(det["a"])
     # peak power to energy: an exponential of this T60 smoothed over the detector's window
     e_db = 10.0 * np.log10(max(float(np.exp(np.median(lt) * np.log(2.0))) / 13.8, 0.001))
     c, fb = onset_process(det, sm)
-    return {"rate": float(sm["lam"]), "c": c, "fb": fb, "amp": [law, mu + e_db, sd, lo + e_db, hi + e_db],
+    # the level distribution as it is (law 2): on real clips neither a normal nor an exponential law
+    # in dB has the loud tail, and with the tail cut at 99.5 % the loudest events of a render stood
+    # 5 to 12 dB under the recording's at the same thresholds (that tail is the crest factor)
+    amp = [2.0] + [float(v) + e_db for v in sm["lq"]]
+    return {"rate": float(sm["lam"]), "c": c, "fb": fb, "amp": amp,
             "f": (fmed, f_sd), "t60": (float(2.0 ** np.median(lt - slope * lf)), t_sd, slope), "chirp": chirp,
             "ton": float(np.mean(tons)), "prof": prof.tolist()}
 
 
-def calibrate(ev: dict, target: dict, got: dict, damp: float = 0.8) -> dict:
+def amp_mid(amp) -> float:
+    """The middle level (dB) of a level law of `core.event_levels`."""
+    return float(amp[1 + len(core.EV_PROBS) // 2 - 1]) if int(amp[0]) == 2 else float(amp[1])
+
+
+def shift_amp(amp, d: float) -> list:
+    """The level law `amp`, every level `d` dB up."""
+    a = list(amp)
+    if int(a[0]) == 2:
+        return [a[0]] + [float(v) + d for v in a[1:]]
+    return [a[0], a[1] + d, a[2], a[3] + d, a[4] + d]
+
+
+def sharpness(x: np.ndarray, sr: int, det: dict) -> float:
+    """How sharp the loud events are, dB: the waveform's peak (within 1.5 ms
+    of the detection) over the detected level, median of the loudest tenth.
+    The detector averages over a millisecond or more: two events of the same
+    detected level differ here when one of them is shorter than that, which
+    its detected decay cannot tell (nan with fewer than 20 events)."""
+    a = np.asarray(det["a"], dtype=float)
+    if len(a) < 20:
+        return float("nan")
+    w = int(0.0015 * sr)
+    top = np.nonzero(a >= np.percentile(a, 90.0))[0]
+    pk = np.array([np.abs(x[max(0, int(det["t"][i] * sr) - w) : int(det["t"][i] * sr) + w + 1]).max() for i in top])
+    return float(np.median(20.0 * np.log10(np.maximum(pk, 1e-9)) - a[top]))
+
+
+def exceedance_steps(a_t: np.ndarray, dur_t: float, a_g: np.ndarray, dur_g: float) -> np.ndarray:
+    """dB by which each level of a law-2 distribution has to move for a
+    render (detections `a_g` over `dur_g` s) to show as many events per
+    second above each of the recording's level quantiles as the recording
+    does (`a_t`, `dur_t`). Not the difference of the two sets of quantiles: a
+    render's detections are the events and the ripples of its noise, any
+    number of the weak events may go undetected, and the quantiles of such a
+    sample say nothing about one level (weak levels then went down without
+    end and the rate up with them, with the audible events too few)."""
+    pr = core.EV_PROBS
+    at = np.sort(np.asarray(a_t, dtype=float))
+    ag = np.sort(np.asarray(a_g, dtype=float))[::-1]  # loudest first
+    lq = np.percentile(at, 100.0 * pr)
+    step = np.zeros(len(pr))
+    for k, p in enumerate(pr):
+        cnt = len(at) * (1.0 - p) / max(dur_t, 1e-6) * dur_g  # events the render should show above lq[k]
+        if not len(ag):
+            step[k] = 9.0
+        elif cnt >= len(ag):  # it shows fewer than that at any level
+            step[k] = lq[k] - (ag[-1] - 9.0)
+        else:  # the level above which it shows that many
+            step[k] = lq[k] - float(np.interp(cnt, np.arange(len(ag)), ag))
+    return np.clip(step, -9.0, 9.0)
+
+
+def calibrate(ev: dict, target: dict, got: dict, damp: float = 0.8, levels=None, sharp=None) -> dict:
     """One step of the event layer towards the target's detected statistics
-    (`summary` of the recording and of a render of the preset)."""
+    (`summary` of the recording and of a render of the preset). With `levels`
+    = (recording's detected levels, its duration, the render's, its
+    duration) a law-2 level distribution is moved by `exceedance_steps` and
+    the rate stays the recording's (the two are one curve: events per second
+    above a level). With `sharp` = (`sharpness` of the recording, of the
+    render) the decay follows that instead of the detected decay."""
     ev = dict(ev)
-    if got["n"] < 8:  # the render shows (almost) none: more of them, louder
+    if levels is not None and int(ev["amp"][0]) == 2:
+        step = exceedance_steps(*levels)
+        step[-1] = 0.5 * (step[-1] + step[-2])  # (99.9 %: a handful of detections)
+        v = np.sort(np.asarray(ev["amp"][1:], dtype=float) + damp * step)
+        ev["amp"] = [2.0] + [float(x) for x in v]
+    elif got["n"] < 8:  # the render shows (almost) none: more of them, louder
         ev["rate"] = float(ev["rate"]) * 1.5
-        a = list(ev["amp"])
-        ev["amp"] = [a[0], a[1] + 3.0, a[2], a[3] + 3.0, a[4] + 3.0]
+        ev["amp"] = shift_amp(ev["amp"], 3.0)
         return ev
-    ev["rate"] = float(np.clip(ev["rate"] * np.clip(target["lam"] / max(got["lam"], 1e-6), 0.25, 4.0) ** damp,
-                               0.2, 6000.0))
-    law, mu, sd, lo, hi = ev["amp"]
-    d = damp * (target["aq"][1] - got["aq"][1])
-    w = np.clip((target["aq"][2] - target["aq"][0]) / max(got["aq"][2] - got["aq"][0], 0.5), 0.5, 2.0) ** 0.7
-    ev["amp"] = [law, mu + d, float(np.clip(sd * w, 0.3, 20.0)), lo + d, hi + d]
+    else:
+        ev["rate"] = float(np.clip(ev["rate"] * np.clip(target["lam"] / max(got["lam"], 1e-6), 0.25, 4.0) ** damp,
+                                   0.2, 6000.0))
+    if got["n"] < 8:
+        return ev
+    if levels is not None and int(ev["amp"][0]) == 2:
+        pass
+    elif int(ev["amp"][0]) == 2:
+        # every stored level moves by what the detector sees missing at its probability; the two
+        # ends (1 % and 99.9 %: a handful of detections) follow their neighbours, half-way
+        step = np.clip(np.asarray(target["lq"], dtype=float) - np.asarray(got["lq"], dtype=float), -9.0, 9.0)
+        step[0] = step[1]
+        step[-1] = 0.5 * (step[-1] + step[-2])
+        v = np.sort(np.asarray(ev["amp"][1:], dtype=float) + damp * step)
+        ev["amp"] = [2.0] + [float(x) for x in v]
+    else:
+        law, mu, sd, lo, hi = ev["amp"]
+        d = damp * (target["aq"][1] - got["aq"][1])
+        w = np.clip((target["aq"][2] - target["aq"][0]) / max(got["aq"][2] - got["aq"][0], 0.5), 0.5, 2.0) ** 0.7
+        ev["amp"] = [law, mu + d, float(np.clip(sd * w, 0.3, 20.0)), lo + d, hi + d]
     if np.isfinite(target["cv"]) and np.isfinite(got["cv"]):
         ev["c"] = float(np.clip(ev.get("c", 1.0) + 0.6 * (target["cv"] - got["cv"]), 0.2, 4.0))
-    if np.isfinite(target["t60"]) and np.isfinite(got["t60"]):
+    if sharp is not None:
+        # the decay from how sharp the loud events are: with the energy held, a kernel of half the
+        # length peaks 3 dB higher over a detected level that hardly moves. (The detected decay of
+        # a render does not follow its kernel below some 10 ms: fitted to it, kernels came out at 4
+        # to 6 ms and renders with the recording's detected levels at twice its crest factor.)
+        if np.isfinite(sharp[0]) and np.isfinite(sharp[1]):
+            t = list(ev["t60"])
+            t[0] = float(np.clip(t[0] * 10.0 ** (damp * float(np.clip(sharp[1] - sharp[0], -4.0, 4.0)) / 10.0), 0.001, 2.0))
+            ev["t60"] = tuple(t)
+    elif np.isfinite(target["t60"]) and np.isfinite(got["t60"]):
         t = list(ev["t60"])
         t[0] = float(np.clip(t[0] * np.clip(target["t60"] / got["t60"], 0.5, 2.0) ** 0.7, 0.001, 2.0))
         ev["t60"] = tuple(t)

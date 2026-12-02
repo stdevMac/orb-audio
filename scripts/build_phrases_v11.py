@@ -19,8 +19,11 @@ from pathlib import Path
 
 from orb import freetext as ft
 from orb.phrase_check import bed_problem, norm, role_problem
+from orb.semantics import NEW_ROLES, NEW_TEXTURES
 
 MIN_PER_TABLE = 40
+ROLES = list(ft.ROLE_PHRASES) + [r for r in NEW_ROLES if r not in ft.ROLE_PHRASES]
+BEDS = list(ft.TEXTURE_PLACES) + [t for t in NEW_TEXTURES if t not in ft.TEXTURE_PLACES]
 
 
 def main() -> int:
@@ -56,7 +59,7 @@ def main() -> int:
             examples[key].append(f"{where}: {p}")
 
     for r in sorted(cand):
-        if r not in ft.ROLE_PHRASES:
+        if r not in ROLES:
             for p in cand[r]:
                 drop("unknown role", r, p)
             continue
@@ -88,7 +91,7 @@ def main() -> int:
     bf = inp / "out_beds.json"
     beds = json.loads(bf.read_text()) if bf.exists() else {}
     for t in sorted(beds):
-        if t not in ft.TEXTURE_PLACES:
+        if t not in BEDS:
             drop("unknown bed", t, str(beds[t])[:40])
             continue
         for kind, dest in (("places", places), ("bare", bare)):
@@ -107,11 +110,16 @@ def main() -> int:
             dest[t] = out
 
     sizes = {}
-    for r, ps in ft.ROLE_PHRASES.items():
-        sizes[f"role:{r}"] = [len(ps), len(ps) + len(kept_r.get(r, []))]
-    for t in ft.TEXTURE_PLACES:
-        b = len(ft.TEXTURE_PLACES[t]) + len(ft.TEXTURE_BARE[t])
+    for r in ROLES:
+        n = len(ft.ROLE_PHRASES.get(r, []))
+        sizes[f"role:{r}"] = [n, n + len(kept_r.get(r, []))]
+    for t in BEDS:
+        b = len(ft.TEXTURE_PLACES.get(t, [])) + len(ft.TEXTURE_BARE.get(t, []))
         sizes[f"bed:{t}"] = [b, b + len(places.get(t, [])) + len(bare.get(t, []))]
+    # a new bed needs both kinds: places for "in a cafe ..." and bare for "... over cafe ambience"
+    for t in NEW_TEXTURES:
+        if t not in ft.TEXTURE_PLACES and (len(places.get(t, [])) < 15 or len(bare.get(t, [])) < 15):
+            sizes[f"bed:{t}"][1] = min(sizes[f"bed:{t}"][1], MIN_PER_TABLE - 1)
     short = {k: v for k, v in sizes.items() if v[1] < MIN_PER_TABLE}
 
     head = ('"""Extra phrase tables for the v11 template source (P14 1c). Written by\n'

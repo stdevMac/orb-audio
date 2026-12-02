@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Brook Cabin: ORB game pack demo</title>
+<link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #1c1b20; color: #f4f1ea; font: 14px system-ui, sans-serif; }
@@ -51,10 +52,11 @@
   function frame(t) {
     const dt = Math.min(0.05, (t - last) / 1000 || 0);
     last = t;
+    // canvas sizes are integers: compare rounded sizes, or a fractional devicePixelRatio (1.25, 1.5)
+    // resizes (and clears) the canvas on every frame
     const dpr = devicePixelRatio || 1;
-    if (canvas.width !== canvas.clientWidth * dpr || canvas.height !== canvas.clientHeight * dpr) {
-      canvas.width = canvas.clientWidth * dpr; canvas.height = canvas.clientHeight * dpr;
-    }
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     game.update(dt, keys);
     game.render(ctx, canvas.width, canvas.height);
     requestAnimationFrame(frame);
@@ -64,7 +66,9 @@
     const btn = document.getElementById("go");
     btn.disabled = true; btn.textContent = "Loading sounds...";
     try {
-      await audio.resume();
+      // resume inside the click (the user gesture), but do not wait for it: a browser that keeps the
+      // context suspended (no audio device, a muted tab) would otherwise hang here for ever
+      audio.resume().catch(() => {});
       await audio.load("pack/manifest.json");
     } catch (e) {
       btn.textContent = "Could not load pack/manifest.json";
@@ -77,7 +81,17 @@
       el.addEventListener("input", () => audio.setBusVolume(b, +el.value));
       el.addEventListener("change", () => audio.play("ui_click"));
     }
+    // headroom: every pack file peaks near -3 dBTP, and a coin on top of a footstep, a UI blip and the hearth
+    // summed above full scale in the browser check (+0.2 dBFS); the master bus at 0.7 (-3 dB) keeps the mix clean
+    audio.setBusVolume("master", 0.7);
     audio.play("ui_click");
+    if (audio.context.state && audio.context.state !== "running") {
+      // still suspended (some mobile browsers want a second touch): say so, and resume on the next one
+      err.textContent = "Sound is paused by the browser: tap or press a key to turn it on.";
+      const again = () => audio.resume().then(() => { if (audio.context.state === "running") err.textContent = ""; }, () => {});
+      addEventListener("pointerdown", again, { once: true });
+      addEventListener("keydown", again, { once: true });
+    }
     document.getElementById("start").remove();
     game = BrookCabin.createGame({ audio, onEvent: (e) => { if (e.error) err.textContent = e.error; } });
     requestAnimationFrame((t) => { last = t; frame(t); });

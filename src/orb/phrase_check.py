@@ -65,7 +65,91 @@ MAX_WORDS = 7
 
 
 def _legacy_text(role: str) -> str:
-    return " ".join(ft.ROLE_PHRASES.get(role, [])).lower()
+    """The words a role already owns: its v10 phrases, or for a new role its plain gloss."""
+    if role in ft.ROLE_PHRASES:
+        return " ".join(ft.ROLE_PHRASES[role]).lower()
+    from .natural_v11 import ROLE_GLOSS_NEW
+    return ROLE_GLOSS_NEW.get(role, "").lower()
+
+
+def all_stems() -> dict:
+    """The legacy stems plus the stems of the 27 new roles (`natural_v11.NEW_STEMS`)."""
+    from .natural_v11 import _NEW_RX
+    return {**STEMS, **_NEW_RX}
+
+
+def countable(role: str) -> bool:
+    """A plural form is allowed for the v10 countable roles and for every new hit role."""
+    from .semantics import role_kind
+    return role in ft.COUNTABLE or role_kind(role) == "hit"
+
+
+# False friends: a legacy role or bed whose own words match a new role's stem without
+# meaning that sound ("soda hiss" is a fizz, "steam train" a train, "a crowd clapping"
+# applause). key -> {new role: a regex the phrase must also match, or None for always}.
+# Every other match of a new stem in a legacy phrase means the new sound and is dropped
+# from the v11 tables ("engine revving" is engine_rev, "howling wind" is wind_howl).
+_CROWD = r"\b(?:crowd|audience|people|guests|folks|everybody|everyone|spectators|fans)\b"
+NEW_FALSE_FRIENDS: dict[str, dict[str, str | None]] = {
+    "applause": {"hand_clap": _CROWD},
+    "boiling_water": {"bubbles": None, "steam": None, "kettle_whistle": r"^(?!.*whistl)"},
+    "bath_filling": {"bubbles": None},
+    "bottle_open_fizz": {"hiss": None},
+    "can_opening": {"hiss": None},
+    "match_strike": {"hiss": None, "electric_spark": None},
+    "lighter_flick": {"electric_spark": None},
+    "fire_crackle": {"electric_spark": None},
+    "noise_sweep": {"hiss": None},
+    "cork_pop": {"bubbles": None},
+    "ui_pop": {"bubbles": None},
+    "train": {"steam": None},
+    "siren": {"wind_howl": None},
+    "whoosh": {"zipper": None},
+    "washing_machine": {"drain": None},
+    "pouring_water": {"kettle_whistle": None},
+    "shower": {"hiss": None, "spray": None, "steam": None},
+    "footsteps_leaves": {"trees_rustle": r"underfoot|\bfeet\b|\bstep"},
+    "chainsaw": {"engine_rev": None},
+    "lawn_mower": {"engine_rev": None},
+    # beds
+    "vinyl": {"hiss": None},
+    "stream": {"bubbles": r"\b(?:brook|stream|creek)\b", "drain": r"\b(?:brook|stream|creek)\b",
+               "trickle": r"\b(?:brook|stream|creek)\b"},
+}
+
+
+def false_friend(key: str, other: str, f: str) -> bool:
+    rx = NEW_FALSE_FRIENDS.get(key, {}).get(other, False)
+    return rx is None or (isinstance(rx, str) and re.search(rx, f) is not None)
+
+
+def names_new_role(key: str, phrase: str) -> str | None:
+    """The new role a legacy phrase of role or bed `key` names (not a false friend), or None."""
+    from .natural_v11 import _NEW_RX
+    for f in phrase.split("|"):
+        own = _NEW_RX.get(key) or STEMS.get(key)
+        spans = [m.span() for m in own.finditer(f)] if own is not None else []
+        for other, rx in _NEW_RX.items():
+            if other == key:
+                continue
+            for m in rx.finditer(f):
+                if not any(a <= m.start() and m.end() <= b for a, b in spans) and not false_friend(key, other, f):
+                    return other
+    return None
+
+
+def _other_role(role: str, f: str, ok: set, stems: dict) -> str | None:
+    """The first other role `f` names. A match that sits inside this role's own stem match
+    is not another role (rain on a roof says "rain"; a kettle whistle says "whistle")."""
+    own = stems.get(role)
+    spans = [m.span() for m in own.finditer(f)] if own is not None else []
+    for other, rx in stems.items():
+        if other == role or other in ok or false_friend(role, other, f):
+            continue
+        for m in rx.finditer(f):
+            if not any(a <= m.start() and m.end() <= b for a, b in spans):
+                return f"names {other} ({m.group(0)!r})"
+    return None
 
 
 def role_problem(role: str, phrase: str) -> str | None:
@@ -77,19 +161,20 @@ def role_problem(role: str, phrase: str) -> str | None:
     forms = phrase.split("|")
     if len(forms) > 2 or not all(forms):
         return "bad singular|plural form"
-    if len(forms) == 2 and role not in ft.COUNTABLE:
+    if len(forms) == 2 and not countable(role):
         return "plural on a role that is not countable"
     ok = may_say({role})
     legacy = _legacy_text(role)
+    stems = all_stems()
     for f in forms:
         toks = f.replace("-", " ").split()
         if not 1 <= len(toks) <= MAX_WORDS:
             return f"{len(toks)} words"
         if re.search(r"[.!?:;\"()]$|[\"()]", f):
             return "punctuation"
-        for other, rx in STEMS.items():
-            if other not in ok and rx.search(f):
-                return f"names {other} ({rx.search(f).group(0)!r})"
+        why = _other_role(role, f, ok, stems)
+        if why:
+            return why
         for kind, w in SAID_WORDS:
             if _whole(w, f):
                 return f"{kind} word {w!r}"
@@ -129,8 +214,8 @@ def bed_problem(bed: str, phrase: str, kind: str) -> str | None:
     toks = phrase.split()
     if not 1 <= len(toks) <= 10:
         return f"{len(toks)} words"
-    for r, rx in STEMS.items():
-        if rx.search(phrase):
+    for r, rx in all_stems().items():
+        if rx.search(phrase) and not false_friend(bed, r, phrase):
             return f"names {r} ({rx.search(phrase).group(0)!r})"
     for k, w in SAID_WORDS:
         if _whole(w, phrase):
@@ -143,7 +228,8 @@ def bed_problem(bed: str, phrase: str, kind: str) -> str | None:
     if re.search(r",|;|\bthen\b|\bwhile\b|\bfollowed\b", phrase):
         return "join or timing word"
     hint = read_space(phrase)[1]
-    if hint and hint.space not in OK_SPACES.get(bed, set()):
+    from .natural_v11 import OK_SPACES as OK_SPACES_V11
+    if hint and hint.space not in OK_SPACES_V11.get(bed, OK_SPACES.get(bed, set())):
         return f"reads as place {hint.space}, not one of this bed's"
     if kind == "bare" and hint:
         return f"a bare bed phrase that reads as a place ({hint.space})"

@@ -57,6 +57,124 @@ def band_lv(x: np.ndarray, sr: int, bands: int = core.N_BANDS) -> np.ndarray:
     return out
 
 
+SP_MIN, SP_MAX = -60.0, 12.0  # limits of the fine shape, dB
+
+
+def fine_spectrum(x: np.ndarray, sr: int, k: int = core.N_FINE) -> np.ndarray:
+    """Long-term power spectrum of `x` on the grid of `core.fine_pos`, dB
+    (power per sample and bin, so two signals of one length compare)."""
+    x = np.asarray(x, dtype=float)
+    n = core.fast_len(len(x))
+    P = np.abs(np.fft.rfft(x, n)) ** 2 / max(len(x), 1)
+    u = core.fine_pos(np.fft.rfftfreq(n, 1.0 / sr), k)
+    i0 = np.clip(np.floor(u).astype(int), 0, k - 2)
+    fr = u - i0
+    den = np.bincount(i0, 1.0 - fr, k) + np.bincount(i0 + 1, fr, k)
+    num = np.bincount(i0, P * (1.0 - fr), k) + np.bincount(i0 + 1, P * fr, k)
+    out = np.where(den > 0, num / np.maximum(den, 1e-30), np.nan)
+    ok = np.isfinite(out)
+    out = np.interp(np.arange(k), np.nonzero(ok)[0], out[ok]) if ok.any() else np.zeros(k)
+    return 10.0 * np.log10(out + 1e-30)
+
+
+def band_part(d: np.ndarray, per: int = core.N_FINE // core.N_BANDS) -> np.ndarray:
+    """The part of a fine-grid curve that a band-resolution model can hold
+    (a triangle one band wide either side)."""
+    w = np.r_[np.arange(1, per + 1), np.arange(per - 1, 0, -1)].astype(float)
+    return np.convolve(np.pad(np.asarray(d, dtype=float), per - 1, mode="edge"), w / w.sum(), mode="valid")
+
+
+def decomb(d: np.ndarray, f0: float) -> np.ndarray:
+    """A fine-grid curve without the comb of a harmonic source of fundamental
+    `f0`: the median over one harmonic spacing either side, wherever the grid
+    is fine enough to tell the lines apart. The lines belong to the harmonic
+    layer (they move with its speed); a comb left in the noise's spectral
+    shape would stay where it was recorded."""
+    d = np.asarray(d, dtype=float)
+    ff = core.fine_freqs(len(d))
+    out = d.copy()
+    for i in range(len(d)):
+        near = np.abs(ff - ff[i]) <= f0
+        if near.sum() >= 3:
+            out[i] = float(np.median(d[near]))
+    return out
+
+
+def fine_shape(x: np.ndarray, sr: int, robust: bool = False, bands: int = core.N_BANDS,
+               k: int = core.N_FINE) -> np.ndarray:
+    """The long-term spectrum of `x` inside the model's bands, dB on the
+    `k`-point grid of `core.fine_pos`: the recording's spectrum over the
+    spectrum that band noise at the recording's own band levels has. It
+    carries no level (each band keeps its power), only where in the band the
+    power sits: at a spectral cliff the band model spreads the loud side's
+    power over half of the quiet neighbour, and this takes it out again.
+
+    robust  the median of the spectrum in each cell and not its mean: narrow
+            lines (the harmonics of a rotary source, which have their own
+            layer) do not count."""
+    x = np.asarray(x, dtype=float)
+    n = core.fast_len(len(x))
+    bk = core.Bank(n, sr, bands)
+    P = np.abs(np.fft.rfft(x, n)) ** 2
+    f = np.fft.rfftfreq(n, 1.0 / sr)
+    pb = np.zeros(bands)
+    W2 = []
+    for b in range(bands):
+        w2 = bk.w[b] ** 2 if bk.k1[b] > bk.k0[b] else np.zeros(0)
+        W2.append(w2)
+        pb[b] = float(np.sum(P[bk.k0[b] : bk.k1[b]] * w2)) if len(w2) else 0.0
+    live = pb > pb.max() * 1e-8
+
+    def model(gain):  # the spectrum of the band noise, and what each band then measures
+        M = np.zeros(len(P))
+        for b in range(bands):
+            if len(W2[b]):
+                M[bk.k0[b] : bk.k1[b]] += pb[b] * W2[b] / max(float(np.sum(W2[b])), 1e-30)
+        M = M * gain
+        got = np.array([float(np.sum(M[bk.k0[b] : bk.k1[b]] * W2[b])) if len(W2[b]) else 0.0 for b in range(bands)])
+        return M, got
+
+    u = core.fine_pos(f, k)
+    i0 = np.clip(np.floor(u).astype(int), 0, k - 2)
+    fr = u - i0
+    den = np.bincount(i0, 1.0 - fr, k) + np.bincount(i0 + 1, fr, k)
+
+    def smooth(A):
+        num = np.bincount(i0, A * (1.0 - fr), k) + np.bincount(i0 + 1, A * fr, k)
+        return np.where(den > 0, num / np.maximum(den, 1e-30), np.nan)
+
+    M, _ = model(1.0)
+    if robust:
+        cell = np.clip(np.round(u).astype(int), 0, k - 1)
+        order = np.argsort(cell, kind="stable")
+        cuts = np.searchsorted(cell[order], np.arange(k + 1))
+        T = np.array([np.median(P[order[cuts[j] : cuts[j + 1]]]) / np.log(2.0) if cuts[j + 1] > cuts[j] else np.nan
+                      for j in range(k)])
+    else:
+        T = smooth(P)
+    S = smooth(M)
+    with np.errstate(all="ignore"):
+        c = np.where((S > 0) & (T > 0) & np.isfinite(S) & np.isfinite(T), 10.0 * np.log10(T / S), np.nan)
+    ok = np.isfinite(c)
+    if not ok.any():
+        return np.zeros(k)
+    c = np.interp(np.arange(k), np.nonzero(ok)[0], c[ok])
+    c = np.clip(c, SP_MIN, SP_MAX)
+    for _ in range(4):  # every band keeps its power
+        _, got = model(core.fine_gain(c, f) ** 2)
+        with np.errstate(all="ignore"):
+            r = np.where(live & (got > 0), 10.0 * np.log10(pb / np.maximum(got, 1e-300)), 0.0)
+        R = np.zeros(len(P))
+        Wn = np.zeros(len(P))
+        for b in range(bands):
+            if len(W2[b]):
+                R[bk.k0[b] : bk.k1[b]] += r[b] * W2[b]
+                Wn[bk.k0[b] : bk.k1[b]] += W2[b]
+        adj = smooth(np.where(Wn > 0, R / np.maximum(Wn, 1e-30), 0.0))
+        c = np.clip(c + np.where(np.isfinite(adj), adj, 0.0), SP_MIN, SP_MAX)
+    return c
+
+
 def _octave_power(S: np.ndarray, f: np.ndarray, fm: np.ndarray, f_min: float) -> np.ndarray:
     out = np.full((S.shape[0], len(fm)), np.nan)
     for j, c in enumerate(fm):
@@ -111,14 +229,16 @@ def measure(x: np.ndarray, sr: int, bands: int = core.N_BANDS) -> dict:
         asym[g] = float(np.mean((d - d.mean()) ** 3)) / sd**3 if sd > 0 else 0.0
     rms = float(np.sqrt(np.mean(x * x)))
     return {"lv": lv, "live": live, "q": q, "ms": ms, "cs": _corr(slow), "cf": _corr(fast), "asym": asym,
-            "crest": float(np.abs(x).max() / max(rms, 1e-12)), "rms": rms, "dur": dur}
+            "crest": float(np.abs(x).max() / max(rms, 1e-12)), "rms": rms, "dur": dur,
+            "fine": fine_spectrum(x, sr)}
 
 
 def average(stats: list[dict]) -> dict:
     """Mean of several measurements (of renders with different seeds)."""
     out = dict(stats[0])
-    for k in ("lv", "q", "cs", "cf", "asym"):
-        out[k] = np.mean([s[k] for s in stats], axis=0)
+    for k in ("lv", "q", "cs", "cf", "asym", "fine"):
+        if k in out:
+            out[k] = np.mean([s[k] for s in stats], axis=0)
     with np.errstate(all="ignore"):
         out["ms"] = np.nanmean([s["ms"] for s in stats], axis=0)
     out["crest"] = float(np.mean([s["crest"] for s in stats]))
@@ -139,7 +259,8 @@ def distance(T: dict, G: dict) -> dict:
     for `asym`; `total` weighs them into one number (dB-like)."""
     live = T["live"]
     if not live.any():
-        return {"spectrum": 0.0, "quant": 0.0, "mod": 0.0, "slow": 0.0, "corr": 0.0, "asym": 0.0, "total": 0.0}
+        return {"spectrum": 0.0, "quant": 0.0, "mod": 0.0, "slow": 0.0, "corr": 0.0, "asym": 0.0, "over": 0.0,
+                "total": 0.0}
     top = T["lv"].max()
     lt, lg = np.maximum(T["lv"], top - 60.0), np.maximum(G["lv"], top - 60.0)
     spectrum = float(np.mean(np.abs(lt - lg)[live]))
@@ -154,9 +275,11 @@ def distance(T: dict, G: dict) -> dict:
     corr = float(0.5 * (np.mean(np.abs(T["cs"] - G["cs"])[pair]) + np.mean(np.abs(T["cf"] - G["cf"])[pair]))) \
         if pair.any() else 0.0
     asym = float(np.mean(np.abs(T["asym"] - G["asym"])))
-    total = spectrum + quant + 0.5 * mod + 10.0 * corr + 2.0 * asym
+    # what stands over the source in any band, the quiet ones included (dB; a floor that was not there)
+    over = float(np.max(G["lv"] - np.maximum(T["lv"], top - 100.0)))
+    total = spectrum + quant + 0.5 * mod + 10.0 * corr + 2.0 * asym + 0.25 * max(over - 2.0, 0.0)
     return {"spectrum": spectrum, "quant": quant, "mod": mod, "slow": slow, "corr": corr, "asym": asym,
-            "total": total}
+            "over": over, "total": total}
 
 
 def pool(a: np.ndarray, groups: int) -> np.ndarray:

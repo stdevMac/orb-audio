@@ -22,6 +22,53 @@ T60_MAX = 5.0  # s, the longest decay a noise band of an event may have
 MODE_T60_MAX = 6.0  # s, the longest ring of a partial (ten seconds on, an event is under -90 dB)
 SNR_PROTO = 35.0  # dB: an event must stand this far over its recording's background to be a prototype
 SNR_STATS = 20.0  # dB: ... and this far to count in a spread
+# a later contact on the same object (a bounce, the next grains of a step, the second slap of a splash)
+LATER_START = 0.03  # s after the main contact: before it, a rise is the main contact's own attack
+LATER_RISE_DB = 6.0  # the 5 ms level rises this much within 15 ms ...
+LATER_ABOVE_DB = 3.0  # ... and this far over the 15 ms before the rise began ...
+LATER_WITHIN_DB = 30.0  # ... to within this of the event's loudest frame ...
+LATER_OVER_DB = 3.0  # ... and above what the fit of the main contact holds there
+LATER_MAX = 4  # at most this many (each is one more render of the contact)
+
+
+def later_contacts(x: np.ndarray, fit: np.ndarray | None, sr: int) -> list[tuple[float, float]]:
+    """The contacts after the main one that the fit of the main one does not
+    hold: [(t s after the main contact, level dB re the main contact)]. A
+    later contact is where the recording's 5 ms level rises LATER_RISE_DB
+    within 15 ms, LATER_ABOVE_DB over the 15 ms before that rise began (a
+    ring of close partials beats: its level climbs out of each null by more
+    than LATER_RISE_DB, but only back to where it was before the null; a new
+    contact climbs over it), to within LATER_WITHIN_DB of its loudest frame
+    and LATER_OVER_DB above the fit's level there; its level is the power the
+    recording has over the fit in the 15 ms from the rise, against the fit's
+    own first 15 ms (a hit rendered at that level re-plays the main contact,
+    softer). Contacts are at least 20 ms apart. With no fit: the recording's
+    own later rises (levels 0)."""
+    hop = max(1, int(0.005 * sr))
+    n = (len(x) if fit is None else min(len(x), len(fit))) // hop
+    if n < 8:
+        return []
+    px = (np.asarray(x[: n * hop], dtype=float) ** 2).reshape(n, hop).mean(axis=1) + 1e-20
+    if fit is None:
+        pf = np.full(n, 1e-20)
+    else:
+        pf = (np.asarray(fit[: n * hop], dtype=float) ** 2).reshape(n, hop).mean(axis=1) + 1e-20
+    L, Lf = 10.0 * np.log10(px), 10.0 * np.log10(pf)
+    top, ref = float(L.max()), float(pf[:3].mean())
+    out = []
+    i = max(3, int(round(LATER_START * sr / hop)))
+    while i < n and len(out) < LATER_MAX:
+        lo = i - 3 + int(np.argmin(L[i - 3 : i]))
+        if (L[i] > top - LATER_WITHIN_DB and L[i] - L[lo] > LATER_RISE_DB and L[i] - Lf[i] > LATER_OVER_DB
+                and L[i] - L[max(0, lo - 3) : lo].max(initial=-400.0) > LATER_ABOVE_DB):
+            j = lo + 1  # the first frame of the rise
+            ex = float(px[j : j + 3].mean() - pf[j : j + 3].mean())
+            if ex > 0.0:
+                out.append((j * hop / sr, float(np.clip(10.0 * np.log10(ex / ref), -40.0, 0.0))))
+            i = j + 4
+        else:
+            i += 1
+    return out
 
 
 def contact_time(x: np.ndarray, sr: int) -> float:
@@ -250,15 +297,12 @@ def main_onset(x: np.ndarray, sr: int, search: float = 0.08, early: float = 0.00
     return int(min(idx[int(low[-1])] + w, idx[pk]))
 
 
-def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes: int = 40, max_trans: int = 8,
-              bands: int = core.N_BANDS, pmax: int = 14, refine: bool = True, min_db: float = -60.0,
-              snr_db: float = 12.0, attack: bool = True, _sub: bool = False):
-    """Fit one event. `x` starts at the onset (sample 0) and runs to the end
-    of the event; `noise` is the recording's background band power
-    (`segment.noise_floor`). Returns (instance, diagnostics).
-
-    The instance is normalised to a peak of 1; `diag["peak"]` is the
-    recording's own peak."""
+def _fit_one(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes: int = 40, max_trans: int = 8,
+             bands: int = core.N_BANDS, pmax: int = 14, refine: bool = True, min_db: float = -60.0,
+             snr_db: float = 12.0, attack: bool = True, _sub: bool = False, _span: int | None = None):
+    """`fit_event` of one contact (and the lighter touch before it). `_span`:
+    the samples the event runs after the main contact when `x` is only its
+    first stretch (the decays are capped by what that long can show)."""
     x = np.asarray(x, dtype=float)
     peak = float(np.abs(x).max())
     if peak <= 0:
@@ -284,6 +328,7 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
     n = len(x)
     if n < int(0.02 * sr):
         raise ValueError("event too short")
+    span = n if _span is None else max(n, int(_span))
     contact = contact_time(x, sr)
     ramp = max(2, int(round(contact * sr)))
 
@@ -337,7 +382,7 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
             md["a"] = md["a"] / (1.0 + 10.0 ** (-xb / 20.0))
         if np.any(gc != 0.0):
             md["gc"], md["gt"] = gc, gt
-    cap_modes(md, noise, n / sr)
+    cap_modes(md, noise, span / sr)
     inst ={"kind": "event", "contact": contact, "dur": n / sr,
             "modes": {k: np.asarray(v, dtype=float).tolist() for k, v in md.items()},
             "trans": {k: np.asarray(v, dtype=float).tolist() for k, v in tr.items()}}
@@ -369,7 +414,7 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
             inst["hits"] = [[0.0, sub]]
         except (ValueError, IndexError, np.linalg.LinAlgError):
             pass
-    inst["dur"] = (n + offset) / sr
+    inst["dur"] = (span + offset) / sr
     snr = float("inf")
     if noise is not None and float(np.sum(noise)) > 0:
         k = min(n, int(0.05 * sr))
@@ -378,6 +423,72 @@ def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes
             "resid_db": 10 * np.log10(max(er, 1e-20) / max(ex, 1e-20)),
             "modal_db": 10 * np.log10(max(float(np.sum(det**2)), 1e-20) / max(ex, 1e-20)),
             "snr": float(min(snr, 120.0))}
+    return inst, diag
+
+
+def _render_at(inst: dict, n: int, offset: int, sr: int) -> np.ndarray:
+    """A fit rendered as `fit_event` was given its clip (n samples, the main contact at `offset`)."""
+    at = 0 if inst.get("lead") else offset
+    y = np.zeros(n)
+    y[at:] = core.render_event(inst, n - at, sr, np.random.default_rng(0), vary=0.0, channels=1)
+    return y
+
+
+def fit_event(x: np.ndarray, sr: int, noise: np.ndarray | None = None, max_modes: int = 40, max_trans: int = 8,
+              bands: int = core.N_BANDS, pmax: int = 14, refine: bool = True, min_db: float = -60.0,
+              snr_db: float = 12.0, attack: bool = True, later_hits: bool = True, _sub: bool = False):
+    """Fit one event. `x` starts at the onset (sample 0) and runs to the end
+    of the event; `noise` is the recording's background band power
+    (`segment.noise_floor`). Returns (instance, diagnostics).
+
+    The instance is normalised to a peak of 1; `diag["peak"]` is the
+    recording's own peak.
+
+    `later_hits`: the contacts after the main one (a coin's bounces, a
+    step's next grains, a splash's second slap) are hits of the main contact
+    again, at their own times and levels (`later_contacts`), kept when the
+    event is nearer the recording with them (log-mel distance). A fit made
+    with them in the clip holds them as a longer or beating ring (phase 3:
+    0 to 1 onsets in the fits of coins, metal hits and splashes, 2 to 3 in
+    their recordings), so the main contact is also fitted on the stretch
+    before the first of the recording's own later rises, and the nearer of
+    the two is kept. `diag["later"]` is how many were added."""
+    kw = dict(noise=noise, max_modes=max_modes, max_trans=max_trans, bands=bands, pmax=pmax, refine=refine,
+              min_db=min_db, snr_db=snr_db, attack=attack)
+    inst, diag = _fit_one(x, sr, _sub=_sub, **kw)
+    if _sub or not later_hits:
+        return inst, diag
+    from . import metrics
+
+    x = np.asarray(x, dtype=float)
+    off = int(diag["offset"])
+    seg = x[off:]
+    tries = [(inst, diag)]
+    rise = later_contacts(seg, None, sr)
+    if rise:
+        k = off + int(round(rise[0][0] * sr))
+        try:
+            s_inst, s_diag = _fit_one(x[:k], sr, _span=len(seg), **kw)
+            if int(s_diag["offset"]) == off:
+                tries.append((s_inst, s_diag))
+        except (ValueError, IndexError, np.linalg.LinAlgError):
+            pass
+    best = None
+    for ti, td in tries:
+        y = _render_at(ti, len(x), off, sr) * td["peak"]
+        d = metrics.logmel_distance(x, y, sr)
+        if best is None or d < best[0]:
+            best = (d, ti, td, [])
+        cand = later_contacts(seg, y[off:], sr)
+        lead = float(ti.get("lead", 0.0))
+        for j in range(1, len(cand) + 1):
+            later = [[lead + float(t), float(db)] for t, db in cand[:j]]
+            tj = dict(ti, hits=list(ti.get("hits", [])) + later)
+            d = metrics.logmel_distance(x, _render_at(tj, len(x), off, sr) * td["peak"], sr)
+            if d < best[0]:
+                best = (d, tj, td, later)
+    _, inst, diag, later = best
+    diag = dict(diag, later=len(later))
     return inst, diag
 
 
@@ -531,3 +642,41 @@ def strip(inst: dict, part: str) -> dict:
     """The instance without one of its parts (for ablations)."""
     out = {k: v for k, v in inst.items() if k != part}
     return out
+
+
+RENV_FLOOR_DB = 3.0  # a stored cell must stand this far over the recording's floor (then the floor is taken out)
+
+
+def renv_power(r: np.ndarray, sr: int, bands: int, hop: float) -> np.ndarray:
+    """(bands, frames) mean band power of `r` over frames of `hop` s (the units
+    of `band_envelopes` and `core.resid_envelope`)."""
+    F = max(1, int(np.ceil(len(r) / (hop * sr))))
+    P = np.zeros((bands, F))
+    for b, (t, e) in enumerate(band_envelopes(r, sr, bands)):
+        k = np.minimum((t / hop).astype(int), F - 1)
+        cnt = np.bincount(k, minlength=F)
+        P[b] = np.bincount(k, weights=e, minlength=F) / np.maximum(cnt, 1)
+        if (cnt == 0).any():  # a band slower than the frames: hold its last value
+            idx = np.maximum.accumulate(np.where(cnt > 0, np.arange(F), 0))
+            P[b] = P[b][idx]
+    return P
+
+
+def fit_renv(x: np.ndarray, inst: dict, peak: float, at: int, sr: int, floor: np.ndarray, bands: int = 80,
+             hop: float = 0.008) -> dict:
+    """The stored residual envelope (`core` "renv") of a fitted event: the
+    band power of the recording `x` less the event's modes and transient
+    wavelets (rendered at `at`, the instance at peak `peak`), from `at` to the
+    end, normalised to the instance's peak of 1. `floor` is the recording's
+    stationary background per band at `bands` bands (`segment.noise_floor`,
+    the quietest fifth of its frames): it is subtracted, and a cell that does
+    not stand RENV_FLOOR_DB over it is stored silent, so that the floor of the
+    recording is never rendered."""
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    det = core.render_event(inst, n, sr, np.random.default_rng(0), vary=0.0, at=at, channels=1,
+                            parts=("modes", "trans")) * peak
+    P = renv_power((x - det)[at:], sr, bands, hop) / peak**2
+    fl = np.asarray(floor, dtype=float)[:, None] / peak**2
+    P = np.where(P > fl * 10.0 ** (RENV_FLOOR_DB / 10.0), P - fl, 0.0)
+    return core.renv_encode(P, hop)

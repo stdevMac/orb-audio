@@ -60,6 +60,27 @@ def band_centers(bands: int = N_BANDS) -> np.ndarray:
     return erb_to_hz(np.linspace(hz_to_erb(F_LO), hz_to_erb(F_HI), bands))
 
 
+N_FINE = 4 * N_BANDS  # points of a texture's fine spectral shape `sp`
+
+
+def fine_pos(f, k: int = N_FINE):
+    """Position of frequency `f` (Hz) on the `k`-point ERB grid of `sp`
+    (20 Hz .. F_TOP + 1 kHz, about a quarter of a band apart)."""
+    e0, e1 = hz_to_erb(20.0), hz_to_erb(F_TOP + 1000.0)
+    return np.clip((hz_to_erb(np.maximum(f, 0.0)) - e0) / (e1 - e0), 0.0, 1.0) * (k - 1)
+
+
+def fine_freqs(k: int = N_FINE) -> np.ndarray:
+    """The frequencies (Hz) of the `k` points of `sp`."""
+    return erb_to_hz(np.linspace(hz_to_erb(20.0), hz_to_erb(F_TOP + 1000.0), k))
+
+
+def fine_gain(sp, f) -> np.ndarray:
+    """Linear zero-phase gain at the frequencies `f` for the fine shape `sp` (dB)."""
+    sp = np.asarray(sp, dtype=float)
+    return 10.0 ** (np.interp(fine_pos(f, len(sp)), np.arange(len(sp)), sp) / 20.0)
+
+
 def fast_len(n: int) -> int:
     """The next length >= n whose only prime factors are 2, 3 and 5."""
     n = max(int(n), 16)
@@ -286,6 +307,8 @@ def instance(preset: dict, crng: np.random.Generator | None = None, hit_rng: np.
         var = inst.get("var", var)
     if vary <= 0.0 or not var:
         return inst
+    if is_family(preset):
+        inst["_proto"] = i  # (which prototype was drawn: a drawn hit peaks as it does, see drawn_peak)
     md = inst.get("modes", {})
     k = len(md.get("f", ()))
     if crng is not None and is_family(preset):
@@ -314,11 +337,62 @@ def instance(preset: dict, crng: np.random.Generator | None = None, hit_rng: np.
             md["t60"] = (np.asarray(md["t60"], dtype=float)
                          * 10.0 ** (vary * float(var.get("t60_jit", 0.0)) * r.standard_normal(k))).tolist()
             inst["_tilt"] = tilt
-        inst["_resid_db"] = vary * float(var.get("resid", 0.0)) * float(r.standard_normal())
-        inst["_trans_db"] = vary * float(var.get("trans", 0.0)) * float(r.standard_normal())
+        # (every hit draw is held within two standard deviations, as the level and the tilt always were)
+        inst["_resid_db"] = vary * float(var.get("resid", 0.0)) * float(np.clip(r.standard_normal(), -2, 2))
+        inst["_trans_db"] = vary * float(var.get("trans", 0.0)) * float(np.clip(r.standard_normal(), -2, 2))
         inst["_level_db"] = vary * float(var.get("level", 0.0)) * float(np.clip(r.standard_normal(), -2, 2))
-        inst["_contact"] = 10.0 ** (vary * float(var.get("contact", 0.0)) * float(r.standard_normal()))
+        inst["_contact"] = 10.0 ** (vary * float(var.get("contact", 0.0)) * float(np.clip(r.standard_normal(), -2, 2)))
     return inst
+
+
+NOMINAL_SEED = 0  # the noise stream a prototype's own peak is taken on (the one the fitter renders its fits on)
+
+
+def drawn_peak(preset: dict, inst: dict, n: int, sr: int, **controls) -> float:
+    """Where a drawn hit `inst` of `preset` peaks: at its prototype's peak (no
+    variation, noise stream NOMINAL_SEED, the same controls and placement),
+    moved by its level draw `_level_db` alone.
+
+    The spreads of a family are measured on fits that are each normalised to
+    their recording's peak: the level spread `var.level` is the spread of the
+    peaks of real hits of one object (variation.spreads), and the other
+    spreads are changes of colour, balance and object between fits of equal
+    peak. Drawn on their own they also moved the peak, and by more than the
+    level spread itself: a contact 2.5 times shorter lifts a residual above
+    its corner frequency by up to 20 dB (`excite`), and a residual drawn 8 dB
+    up adds 8 dB to a hit whose peak is the residual's (a glass draw at 3.3
+    times full scale with its level drawn +1 dB, a door at 9.6). With those
+    held, a new noise stream still moved the peak of one wood knock from -4
+    to +4 dB and a smaller drawn object up to 4 dB more (a wood draw at 1.03
+    of full scale where 400 calibration draws had found 0.8): the peak of a
+    recording already holds the crest of its own noise, so the model's draw
+    of it was a second, unfitted level spread. `render_event` renders the
+    drawn hit with every drawn colour, balance and object and sets it to
+    this peak; the controls (effort, size, hardness, position, damping,
+    parts and their gains) act on the prototype's peak as on any render.
+    The prototype itself (vary 0) on another noise stream is set to its own
+    peak the same way (a gravel step's prototype peaked at up to twice that,
+    1.41 of full scale, on 64 other streams)."""
+    one = instance(preset, None, None, 0.0, inst.get("_proto"))  # (the prototype, as vary 0 renders it)
+    return nominal_peak(one, n, sr, controls) * 10.0 ** (float(inst.get("_level_db", 0.0)) / 20.0)
+
+
+_PEAK_CACHE: dict = {}
+
+
+def nominal_peak(one: dict, n: int, sr: int, controls: dict) -> float:
+    """The peak of instance `one` rendered with no variation on NOMINAL_SEED.
+    It depends on nothing else, so it is kept (keyed on the instance's
+    parameters and the controls): every drawn hit used to render its
+    prototype a second time for it, half the time of an event."""
+    key = (repr(one), int(n), int(sr), repr(sorted(controls.items())))
+    pk = _PEAK_CACHE.get(key)
+    if pk is None:
+        pk = float(np.abs(render_event(one, n, sr, np.random.default_rng(NOMINAL_SEED), vary=0.0, **controls)).max())
+        if len(_PEAK_CACHE) > 512:
+            _PEAK_CACHE.pop(next(iter(_PEAK_CACHE)))
+        _PEAK_CACHE[key] = pk
+    return pk
 
 
 def morph(p: dict, q: dict, x: float) -> dict:
@@ -438,6 +512,172 @@ def resid_envelope(rs: dict, b: int, t: np.ndarray, stretch: float = 1.0) -> np.
     return p0 * ((1.0 - c) * np.exp(-2.0 * LN1000 * tt / t1) + c * np.exp(-2.0 * LN1000 * tt / t2))
 
 
+# -- stored residual envelope (phase 5) -----------------------------------------------
+#
+# An event instance may carry `renv`: the measured power envelope of its whole residual, every
+# ERB band frame by frame, from the start of the render (sample `at`) to the end of the event. It
+# holds what the two-stage decays of `resid` cannot: the noise of each contact after the first
+# (the next grains of a step, a coin's bounces) and the sound's own content between the contacts.
+# The recording's stationary floor is taken out before it is stored (`orb.fit.event.fit_renv`):
+# a cell that does not stand clear of the floor is stored silent. When an instance has one, it
+# replaces the residual of every contact of the instance (`resid` of the main contact and of
+# each `hits` entry is then not rendered); modes and transients are unchanged.
+#
+#     "renv": {"bands": B, "hop": h, "frames": F, "lo": dB, "step": dB, "data": "<base64>"}
+#
+# B ERB bands (`Bank(.., B)`, centres `band_centers(B)`), F frames of h seconds; frame k is the
+# mean band power (the units of `resid_envelope`, at the instance's peak-1 scale) over
+# [k h, (k + 1) h). `data` is base64 of zlib of F x B bytes, frame-major: byte (k, b) is code
+# c[k, b] - c[k - 1, b] mod 256 (c[-1] = 0); code 0 is silence, code c >= 1 is lo + (c - 1) step
+# dB. Rendering: each band's power is interpolated linearly between frame centres (held before
+# the first, falling to zero at F h), its square root shapes the band's noise carrier, under the
+# attack ramp `resid.atk`; size, damping, effort, hardness, tilt and the residual's level draw act
+# on it as on the parametric residual.
+
+RENV_STEP = 0.5  # dB per code
+RENV_RANGE = 120.0  # dB under the loudest cell that are kept (255 codes of 0.5 dB hold 127)
+_RENV_CACHE: dict = {}
+
+
+def renv_encode(power: np.ndarray, hop: float, step: float = RENV_STEP) -> dict:
+    """Store a (bands, frames) band power envelope (0 = silent) as `renv`."""
+    import base64
+    import zlib
+
+    P = np.asarray(power, dtype=float)
+    B, F = P.shape
+    live = P > 0.0
+    top = 10.0 * np.log10(P[live].max()) if live.any() else 0.0
+    live &= P >= 10.0 ** ((top - RENV_RANGE) / 10.0)
+    lo = float(np.floor(top - RENV_RANGE))
+    db = 10.0 * np.log10(np.where(live, P, 1.0))
+    c = np.where(live, np.clip(np.round((db - lo) / step) + 1.0, 1, 255), 0).astype(np.int16).T  # frames x bands
+    d = (np.diff(c, axis=0, prepend=np.zeros((1, B), dtype=np.int16)) % 256).astype(np.uint8)
+    data = base64.b64encode(zlib.compress(d.tobytes(), 9)).decode("ascii")
+    return {"bands": int(B), "hop": float(hop), "frames": int(F), "lo": lo, "step": float(step), "data": data}
+
+
+def renv_decode(renv: dict) -> np.ndarray:
+    """The (bands, frames) band power of a stored `renv` (0 = silent)."""
+    key = renv["data"]
+    hit = _RENV_CACHE.get(key)
+    if hit is not None:
+        return hit
+    import base64
+    import zlib
+
+    B, F = int(renv["bands"]), int(renv["frames"])
+    d = np.frombuffer(zlib.decompress(base64.b64decode(key)), dtype=np.uint8).reshape(F, B)
+    c = (np.cumsum(d.astype(np.int64), axis=0) % 256).T
+    P = np.where(c > 0, 10.0 ** ((float(renv["lo"]) + (c - 1) * float(renv["step"])) / 10.0), 0.0)
+    if len(_RENV_CACHE) > 256:
+        _RENV_CACHE.pop(next(iter(_RENV_CACHE)))
+    _RENV_CACHE[key] = P
+    return P
+
+
+def renv_band_env(P_b: np.ndarray, hop: float, t: np.ndarray) -> np.ndarray:
+    """Power of one stored band at times `t` (s): linear between the frame
+    centres, held before the first, down to zero at the end of the last frame."""
+    F = len(P_b)
+    tc = np.r_[(np.arange(F) + 0.5) * hop, F * hop]
+    return np.interp(t, tc, np.r_[P_b, 0.0], left=float(P_b[0]) if F else 0.0, right=0.0)
+
+
+def render_renv(renv: dict, room: int, sr: int, rng: np.random.Generator, *, amp_db=None, stretch: float = 1.0,
+                octaves: float = 0.0, atk: float = 0.0005, coh=None, channels: int = 2):
+    """The noise of a stored residual envelope, `room` samples from its start:
+    (left, right) or (mono, None). `amp_db(fc)` is the gain (dB) per band
+    centre, `stretch` scales its time axis, `octaves` moves it along the
+    bands, `coh` (per band of the envelope) is the coherence of the two
+    channels."""
+    P = renv_decode(renv)
+    B = P.shape[0]
+    hop = float(renv["hop"]) * max(float(stretch), 1e-3)
+    N = fast_len(room + int(0.02 * sr))
+    bk = Bank(N, sr, B)
+    fc = bk.fc
+    if octaves != 0.0:  # moved in dB; a cell that lands under the stored range is silent
+        lo = float(renv["lo"])
+        db = 10.0 * np.log10(np.where(P > 0.0, P, 10.0 ** ((lo - 60.0) / 10.0)))
+        db = np.stack([_shift_bands(db[:, k], octaves, fc) for k in range(db.shape[1])], axis=1)
+        P = np.where(db >= lo, 10.0 ** (db / 10.0), 0.0)
+    amp = 10.0 ** (np.asarray(amp_db(fc) if amp_db is not None else np.zeros(B), dtype=float) / 20.0)
+    coh = _default_coh(fc) if coh is None else np.asarray(coh, dtype=float)
+    atk = max(float(atk), 1.0 / sr)
+    Y = np.zeros(N // 2 + 1, dtype=complex)
+    Y2 = np.zeros(N // 2 + 1, dtype=complex) if channels == 2 else None
+    for b in range(B):
+        if bk.k1[b] <= bk.k0[b] or not P[b].any():
+            if bk.k1[b] > bk.k0[b]:  # keep the random stream independent of the levels
+                rng.standard_normal((2 if channels == 1 else 4) * int(bk.k1[b] - bk.k0[b]))
+            continue
+        t = bk.times(b)
+        env = np.sqrt(renv_band_env(P[b], hop, t)) * amp[b]
+        env *= np.sin(0.5 * np.pi * np.clip(t / atk, 0.0, 1.0)) ** 2
+        env[t > room / sr] = 0.0
+        z1 = bk.carrier(rng, b)
+        bk.add(Y, z1 * env, b, taper=True)
+        if Y2 is not None:
+            z2 = bk.carrier(rng, b)
+            bk.add(Y2, (coh[b] * z1 + np.sqrt(max(1.0 - coh[b] ** 2, 0.0)) * z2) * env, b, taper=True)
+    e = min(room, max(8, int(0.0003 * sr)))
+    r1 = bk.synth(Y)[:room]
+    r1[:e] *= _ramp(e)
+    r2 = None
+    if Y2 is not None:
+        r2 = bk.synth(Y2)[:room]
+        r2[:e] *= _ramp(e)
+    return r1, r2
+
+
+def _event_renv(inst: dict, renv: dict, n: int, sr: int, rng: np.random.Generator, *, effort: float, size: float,
+                hardness: float, damping: float, at: int, gains: dict | None, channels: int) -> np.ndarray:
+    """The stored residual of `inst` placed at `at`, at the level and under the
+    controls the main contact of `inst` is rendered with."""
+    gains = gains or {}
+    size = float(size) * float(inst.get("size", 1.0))
+    effort = max(float(effort), 1e-3)
+    c_fit = float(inst.get("contact", 0.001))
+    c_new = float(np.clip(c_fit * 2.5 ** (1.0 - 2.0 * float(np.clip(hardness, 0.0, 1.0))) * effort ** -0.2 * size
+                          * float(inst.get("_contact", 1.0)), 5e-5, 0.03))
+    level = (effort ** float(inst.get("vel_exp", 1.0)) * 10.0 ** (float(inst.get("_level_db", 0.0)) / 20.0)
+             * float(inst.get("gain", 1.0)))
+    rs = inst.get("resid") or {}
+
+    def amp_db(fc):
+        g = contact_gain(fc, c_new) / contact_gain(np.asarray(fc, dtype=float) * size, c_fit)
+        return (float(gains.get("resid", 0.0)) + float(inst.get("_resid_db", 0.0))
+                + 20.0 * float(inst.get("resid_exp", 0.3)) * np.log10(effort)
+                + float(inst.get("_tilt", 0.0)) * np.log2(fc / float(inst.get("_pivot", 1000.0)))
+                + 20.0 * np.log10(np.clip(g, 1e-6, 16.0)))
+
+    fcB = band_centers(int(renv["bands"]))
+    if rs.get("coh") is not None:
+        c40 = np.asarray(rs["coh"], dtype=float)
+        coh = np.interp(np.log2(fcB), np.log2(band_centers(len(c40))), c40)
+    else:
+        coh = None
+    room = n - at
+    out = np.zeros((n, 2)) if channels == 2 else np.zeros(n)
+    if room <= 0:
+        return out
+    atk = max(float(rs.get("atk", 0.0005)) * size * c_new / max(c_fit * size, 1e-6), 1.0 / sr)
+    r1, r2 = render_renv(renv, room, sr, rng, amp_db=amp_db, stretch=size / max(damping, 1e-3) ** 0.5,
+                         octaves=-np.log2(size), atk=atk, coh=coh, channels=channels)
+    e = min(n, max(2, int(0.008 * sr)))
+    fade = _ramp(e)[::-1]
+    if channels == 2:
+        out[at:, 0], out[at:, 1] = r1, r2
+        out *= level
+        out[-e:] *= fade[:, None]
+    else:
+        out[at:] = r1
+        out *= level
+        out[-e:] *= fade
+    return out
+
+
 def render_event(preset: dict, n: int, sr: int, rng: np.random.Generator, *, crng: np.random.Generator | None = None,
                  effort: float = 1.0, size: float = 1.0, hardness: float = 0.5, position: float | None = None,
                  damping: float = 1.0, vary: float = 1.0, proto: int | None = None, at: int = 0,
@@ -469,10 +709,33 @@ def render_event(preset: dict, n: int, sr: int, rng: np.random.Generator, *, crn
         # the hit's own stream, taken from the noise stream so that it stays deterministic
         hit_rng = np.random.default_rng(int(rng.integers(1 << 31)))
     inst = instance(preset, crng, hit_rng, vary, proto)
+    if (vary > 0.0 and "_contact" in inst) or (vary <= 0.0 and is_family(preset) and preset.get("var")):
+        # a drawn hit: rendered as drawn (on the same noise), then set to where its level draw puts it; the
+        # prototype of a family with spreads (vary 0) likewise to its own peak, whatever the noise stream
+        # (on NOMINAL_SEED the factor is exactly 1: that render is unchanged)
+        kw = dict(effort=effort, size=size, hardness=hardness, position=position, damping=damping, at=at, parts=parts,
+                  gains=gains, channels=channels)
+        y = render_event(inst, n, sr, rng, vary=0.0, **kw)
+        if vary > 0.0:
+            want = drawn_peak(preset, inst, n, sr, **kw)
+        else:  # (the prototype as instance() picked it: its peak on its own stream)
+            want = nominal_peak(inst, n, sr, kw)
+        pk = float(np.abs(y).max())
+        return y * (want / pk) if pk > 0.0 and want > 0.0 else y
+    renv = inst.get("renv")
+    if renv and "resid" in parts:
+        # a stored residual envelope: the contacts without their residuals, then the envelope's noise once
+        rest = {k: v for k, v in inst.items() if k != "renv"}
+        kw = dict(effort=effort, size=size, hardness=hardness, damping=damping, at=at, gains=gains, channels=channels)
+        others = tuple(p for p in parts if p != "resid")
+        y = (render_event(rest, n, sr, rng, position=position, vary=0.0, parts=others, **kw) if others
+             else (np.zeros((n, 2)) if channels == 2 else np.zeros(n)))
+        return y + _event_renv(inst, renv, n, sr, rng, **kw)
     if inst.get("hits") or inst.get("lead"):
         # more than one contact on the same object: the main one `lead` s after the event starts,
         # the others at their own time and level, each a hit of its own (a softer one is duller)
-        one = {k: v for k, v in inst.items() if k not in ("hits", "lead")}
+        one = {k: v for k, v in inst.items() if k not in ("hits", "lead", "gain")}
+        cal = float(inst.get("gain", 1.0))  # (the calibrated level is the whole event's)
         kw = dict(size=size, hardness=hardness, position=position, damping=damping, vary=0.0, parts=parts,
                   gains=gains, channels=channels)
         out = render_event(one, n, sr, rng, effort=effort, at=at + int(round(float(inst.get("lead", 0.0)) * sr)), **kw)
@@ -482,7 +745,7 @@ def render_event(preset: dict, n: int, sr: int, rng: np.random.Generator, *, crn
             else:  # a level in dB: the main contact again, softer
                 out = out + render_event(one, n, sr, rng, effort=effort * 10.0 ** (float(sub) / 20.0),
                                          at=at + int(round(float(dt) * sr)), **kw)
-        return out
+        return out * cal
     gains = gains or {}
     size = float(size) * float(inst.get("size", 1.0))
     effort = max(float(effort), 1e-3)
@@ -495,7 +758,9 @@ def render_event(preset: dict, n: int, sr: int, rng: np.random.Generator, *, crn
         g = contact_gain(f, c_new) / contact_gain(np.asarray(f, dtype=float) * size, c_fit)
         return np.clip(g, 0.0, 16.0)
 
-    level = effort ** float(inst.get("vel_exp", 1.0)) * 10.0 ** (float(inst.get("_level_db", 0.0)) / 20.0)
+    # `gain`: the prototype's calibrated level (its loudest fitted draw peaks under full scale)
+    level = (effort ** float(inst.get("vel_exp", 1.0)) * 10.0 ** (float(inst.get("_level_db", 0.0)) / 20.0)
+             * float(inst.get("gain", 1.0)))
     room = n - at
     mono = np.zeros(n)
     if room <= 0:
@@ -607,7 +872,28 @@ MOD_LO = 0.0625  # first modulation band of the texture model, Hz (octave bands)
 N_MODS = 12  # 0.0625 .. 128 Hz
 MOD_SPLIT = 4.0  # shared modulators: one set below this rate (gusts, swells), one above (bursts)
 Q_PROBS = (0.01, 0.1, 0.3, 0.5, 0.7, 0.9, 0.99, 0.999)  # where a band's level distribution is stored
+# The largest shimmer (std of the harmonic's level, dB) a texture renders with. The shimmer is a
+# lognormal gain: its power over M independent values varies from render to render by
+# sqrt(exp(s^2) - 1) / sqrt(M), s = shim ln10 / 10, so that at M ~ 3000 (a few seconds at 100 to
+# 300 Hz) 9.4 dB holds the level of a render within +-0.8 dB, 12 dB within +-2.6 dB, and from about
+# 14 dB a few values carry all the power: the level and the peak of a render are then down to luck
+# (one fit, 21 dB, came out of one render at 42 dB crest and of another above full scale).
+# 9.4 dB is also the 90th percentile over the 93 clean harmonic clips of the texture corpus
+# (periodicity >= 0.35, persistence >= 0.4, at least two harmonics clear of the noise, not mains
+# hum): median 3.1, p95 13.7, max 31.7, the top ones all drill and engine clips where the level
+# swings are the tool's load, not shimmer. Every preset fitted before shipped 4 dB or less.
+SHIM_MAX = 9.4
+# How far the harmonic's level rises above its mean at most, dB. The shimmer is drawn symmetric in
+# dB, a recording's is not: over the same 93 clean clips the largest rise of the 8-cycle block level
+# above its mean is 1.5 SD in the median (p90 2.5, max 4.1), the largest fall 3.0 SD (p90 5.0): a
+# harmonic dips deep and rises little. A Gaussian of a few thousand values reaches 3.5 to 4 SD, and
+# at SHIM_MAX that one rise sets the peak (from 0.7 to 1.9 of full scale over 48 draws of one fit).
+# 14.2 dB is the 90th percentile of the largest rise over the clean clips (median 3.9, p95 19.2):
+# a preset with 4 dB of shimmer or less reaches it only at 3.5 SD.
+SWING_MAX = 14.2
 Q_Z = np.array([-2.3263, -1.2816, -0.5244, 0.0, 0.5244, 1.2816, 2.3263, 3.0902])  # their normal scores
+# where the level distribution of a texture's micro-events is stored (law 2 of `ev.amp`)
+EV_PROBS = np.array([0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.97, 0.99, 0.999])
 _GZ = np.linspace(-4.5, 4.5, 91)
 _GW = np.exp(-0.5 * _GZ**2)
 _GW /= _GW.sum()
@@ -642,6 +928,55 @@ def _mod_density(ms_db: np.ndarray, fm: np.ndarray, nbin: int, df: float):
 def _gauss_spec(rng: np.random.Generator, nbin: int) -> np.ndarray:
     g = rng.standard_normal(2 * nbin)
     return g[:nbin] + 1j * g[nbin:]
+
+
+def _even_spec(S: np.ndarray, f: np.ndarray, fm: np.ndarray, few: int = 16) -> np.ndarray:
+    """`S` (a draw of `_gauss_spec`, bins at `f`) with the power of every
+    modulation octave that has at most `few` bins set to its expectation. A
+    render of some tens of seconds has one or two bins in the slowest
+    octaves, so what it shows there is a draw (a chi-square of 2 to 4 degrees
+    of freedom: +-5 dB); a fit that compares renders with a recording must
+    not fit its weights to those draws."""
+    j = np.clip(np.round(np.log2(np.maximum(f, 1e-9) / fm[0])).astype(int), 0, len(fm) - 1)
+    cnt = np.bincount(j, minlength=len(fm))
+    pw = np.bincount(j, np.abs(S) ** 2, minlength=len(fm))
+    gain = np.where((cnt > 0) & (cnt <= few) & (pw > 0), np.sqrt(2.0 * cnt / np.maximum(pw, 1e-30)), 1.0)
+    return S * gain[j]
+
+
+N_PHASE = 16  # points of a swell's cycle shape `sw.sh`
+
+
+def swell_cycles(sw: dict, dur: float, rng: np.random.Generator, loop: bool = False):
+    """The cycles of a swell `sw` over `dur` seconds: (their bounds in s, one
+    more than the cycles; the depth of each, 1 = the fitted mean cycle).
+    Cycle lengths are log-normal about the period; a loop holds a whole
+    number of them."""
+    p, j, d = float(sw["p"]), float(sw.get("j", 0.0)), float(sw.get("d", 0.0))
+    if loop:
+        k = max(1, int(round(dur / p)))
+        ln = np.exp(j * rng.standard_normal(k))
+        bounds = np.r_[0.0, np.cumsum(ln)] * (dur / float(ln.sum()))
+    else:
+        k = int(np.ceil(dur / p * 1.6)) + 3
+        ln = p * np.exp(j * rng.standard_normal(k) - 0.5 * j * j)
+        bounds = np.cumsum(np.r_[-float(rng.uniform(0.0, 1.0)) * ln[0], ln])
+        k = int(np.searchsorted(bounds, dur)) + 1
+        bounds = bounds[: k + 1]
+    return bounds, np.clip(1.0 + d * rng.standard_normal(len(bounds) - 1), 0.2, 2.5)
+
+
+def swell_db(row, bounds: np.ndarray, deep: np.ndarray, t: np.ndarray, loop_dur: float = 0.0) -> np.ndarray:
+    """Level (dB) at the times `t` of a band group whose course through a
+    cycle is `row` (crest at phase 0): the depth moves smoothly from one
+    cycle's to the next between their middles."""
+    row = np.asarray(row, dtype=float)
+    k = len(row)
+    c = np.clip(np.searchsorted(bounds, t, side="right") - 1, 0, len(bounds) - 2)
+    ph = np.clip((t - bounds[c]) / np.maximum(bounds[c + 1] - bounds[c], 1e-6), 0.0, 1.0)
+    mid = 0.5 * (bounds[:-1] + bounds[1:])
+    a = np.interp(t, mid, deep, period=loop_dur) if loop_dur > 0 else np.interp(t, mid, deep)
+    return a * np.interp(ph * k, np.arange(k + 1), np.r_[row, row[0]])
 
 
 def _from_spec(S: np.ndarray, m: int) -> np.ndarray:
@@ -753,7 +1088,13 @@ def event_levels(rng: np.random.Generator, amp, count: int) -> np.ndarray:
     """Energies (dB) of `count` micro-events from the fitted law `amp` =
     (law, mu, sd, lo, hi): law 0 is normal in dB (log-normal energy), law 1
     exponential in dB above `lo` with mean `sd` (a power law in energy);
-    both held inside the recording's own range [lo, hi]."""
+    both held inside the recording's own range [lo, hi]. Law 2 is the
+    distribution itself, `amp` = (2, levels at the probabilities EV_PROBS):
+    the loud tail of a sparse sound (the one crackle in fifty that carries
+    the peak) is in neither of the two shapes."""
+    if int(amp[0]) == 2:
+        v = np.asarray(amp[1:], dtype=float)
+        return np.interp(rng.uniform(0.0, 1.0, count), EV_PROBS[: len(v)], v)
     law, mu, sd, lo, hi = (list(amp) + [0.0, 6.0, -1e9, 1e9])[:5] if len(amp) < 5 else amp[:5]
     if int(law) == 1:
         a = float(lo) + rng.exponential(max(float(sd), 1e-3), count)
@@ -808,9 +1149,16 @@ def _morph_texture(p: dict, q: dict, x: float) -> dict:
     def lerp(a, b):
         return ((1.0 - x) * np.asarray(a, dtype=float) + x * np.asarray(b, dtype=float)).tolist()
 
-    for k in ("lv", "q", "ms", "cs", "cf"):
+    for k in ("lv", "q", "ms", "cs", "cf", "sp"):
         if k in p and k in q and np.shape(p[k]) == np.shape(q[k]):
             out[k] = lerp(p[k], q[k])
+    sa, sb = p.get("sw"), q.get("sw")
+    if sa and sb:
+        out["sw"] = {k: lerp(sa[k], sb[k]) for k in ("j", "d", "ac", "sh") if k in sa and k in sb}
+        out["sw"]["p"] = float(np.exp((1 - x) * np.log(sa["p"]) + x * np.log(sb["p"])))
+    elif sa or sb:  # the swell of one flattens out towards the other
+        out["sw"] = copy.deepcopy(sa or sb)
+        out["sw"]["sh"] = (np.asarray(out["sw"]["sh"], dtype=float) * ((1.0 - x) if sa else x)).tolist()
     if "rms" in p and "rms" in q:
         out["rms"] = float(np.exp((1 - x) * np.log(max(p["rms"], 1e-6)) + x * np.log(max(q["rms"], 1e-6))))
     ea, eb = p.get("ev"), q.get("ev")
@@ -818,7 +1166,7 @@ def _morph_texture(p: dict, q: dict, x: float) -> dict:
         ev = out["ev"]
         ev["rate"] = float(np.exp((1 - x) * np.log(max(ea["rate"], 1e-3)) + x * np.log(max(eb["rate"], 1e-3))))
         a, b = list(ea["amp"]), list(eb["amp"])
-        if int(a[0]) == int(b[0]):
+        if int(a[0]) == int(b[0]) and len(a) == len(b):
             ev["amp"] = [a[0]] + lerp(a[1:], b[1:])
     elif ea or eb:  # the events of one fade out towards the other
         w = (1.0 - x) if ea else x
@@ -834,7 +1182,7 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
                    loop: bool = False, level: float = 1.0, rate: float = 1.0, pitch: float = 1.0, rpm: float = 1.0,
                    tilt: float = 0.0, depth: float = 1.0, vary: float = 1.0, proto: int | None = None,
                    layers: tuple[str, ...] = ("noise", "events", "harm"), gains: dict | None = None,
-                   channels: int = 2, kernel_fn=None) -> np.ndarray:
+                   channels: int = 2, kernel_fn=None, even: bool = False) -> np.ndarray:
     """A sustained sound from its fitted statistics, `n` samples at `sr`.
 
     preset  a family (`protos` + `var`: fitted clips of one class and the
@@ -854,6 +1202,11 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
     harm    the periodic layer `har` of a rotary source: harmonics of f0 with
             jitter, shimmer and drift, and the noise bands pulsing with the
             cycle (`cyd` / `cyp`).
+    (A swell `sw`, the slow cycle of a shore, belongs to the noise layer:
+    cycles of the fitted period with their spread of length and depth, every
+    band group following its fitted course through the cycle.)
+    even   (for fitting) the slowest modulation octaves at their expected
+            power and not at this draw's.
 
     loop    the output is exactly periodic in `n` samples (no fades): it can
             be played end to end. Otherwise both ends get a short fade.
@@ -882,6 +1235,10 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
     dur = N / sr
     df = 1.0 / dur
     out = np.zeros((channels, N))
+    # the recording's long-term spectrum inside the bands (`sp`): forty half-overlapping bands
+    # of noise cannot follow a spectrum that falls off a cliff within one band, and without it
+    # the loud side's noise stands in the quiet side (up to 30 dB over the source)
+    gsp = fine_gain(preset["sp"], np.fft.rfftfreq(N, 1.0 / sr)) if preset.get("sp") is not None else None
 
     # -- the cycle of a rotary source (shared by the harmonic layer and the pulsing noise)
     har = preset.get("har") if "harm" in layers else None
@@ -928,7 +1285,7 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
             sh = _from_spec(Ss, N)
             ss = float(np.std(sh))
             if ss > 0:
-                x *= 10.0 ** (sh * (float(har.get("shim", 0.0)) / ss) / 20.0)
+                x *= 10.0 ** (np.minimum(sh * (min(float(har.get("shim", 0.0)), SHIM_MAX) / ss), SWING_MAX) / 20.0)
             out += x * 10.0 ** (float(gains.get("harm", 0.0)) / 20.0)
 
     # -- noise bands with imposed envelope statistics
@@ -953,6 +1310,10 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
         cyp = np.asarray(har["cyp"], dtype=float) if har and har.get("cyp") is not None else None
         Y = [np.zeros(N // 2 + 1, dtype=complex) for _ in range(channels)]
         floor = lv.max() - 80.0
+        sw = preset.get("sw") if depth > 0.0 else None
+        if sw:  # the cycles of a swell (drawn only when there is one: other presets render as before)
+            sw_b, sw_a = swell_cycles(sw, dur, rng, loop)
+            sw_sh = np.asarray(sw["sh"], dtype=float)
         for b in range(bands):
             m = int(bk.m[b])
             own = _gauss_spec(rng, nmod)
@@ -976,6 +1337,8 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
                         S = S + np.where(is_slow, ls[kq], 0.0) * com_s[kq]
                     for kq in range(len(lf)):
                         S = S + np.where(is_slow, 0.0, lf[kq]) * com_f[kq]
+                    if even:
+                        S = _even_spec(S, fbin, fm)
                     g = _from_spec(S * np.sqrt(0.25 * dens), m)
                     if held > 0.0 and not loop:
                         g = g + np.sqrt(held) * (float(np.sum(ls * dc_s))
@@ -989,6 +1352,11 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
                     # (up to a factor two: beyond that the missing part is the band noise's own flutter)
                     g = g / np.sqrt(max(kept, 0.25))
                     env2 = 10.0 ** (np.interp(g, Q_Z, curve) / 10.0) / mean
+            if sw:
+                row = sw_sh[b * len(sw_sh) // bands]
+                # (over the mean power of the mean cycle: the band keeps its fitted level)
+                env2 = env2 * (10.0 ** (swell_db(row, sw_b, sw_a * depth, bk.times(b), dur if loop else 0.0) / 10.0)
+                               / float(np.mean(10.0 ** (depth * row / 10.0))))
             if cyd is not None and phase is not None:
                 php = np.interp(bk.times(b) * sr, np.arange(N), phase)
                 cyc = np.ones(m)
@@ -1001,7 +1369,7 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
             if channels == 2:
                 bk.add(Y[1], (coh[b] * carr[0] + np.sqrt(max(1.0 - coh[b] ** 2, 0.0)) * carr[1]) * a, b)
         for c in range(channels):
-            out[c] += bk.synth(Y[c])
+            out[c] += bk.synth(Y[c] * gsp if gsp is not None else Y[c])
 
     # -- micro-events
     ev = preset.get("ev") if "events" in layers else None
@@ -1046,6 +1414,8 @@ def render_texture(preset: dict, n: int, sr: int, rng: np.random.Generator, *, c
                     lay[c, p0:e1] += amps[i] * gl[c] * ker[: e1 - p0]
                     if loop and e1 - p0 < kl:  # wrap the tail round to the start
                         lay[c, : kl - (e1 - p0)] += amps[i] * gl[c] * ker[e1 - p0 : kl]
+            if gsp is not None:
+                lay = np.fft.irfft(np.fft.rfft(lay, axis=1) * gsp[None, :], N, axis=1)
             out += lay
 
     out = out[:, :n] * (level * float(preset.get("rms", REF_RMS)) / REF_RMS)

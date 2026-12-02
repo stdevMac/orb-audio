@@ -46,7 +46,13 @@ def cmd_family(a) -> None:
     if not kind or not classes:
         sys.exit(f"{a.name}: not in orb.fit.library.FAMILIES; pass --kind and --classes")
     ids = [s for s in a.ids.split(",") if s] if a.ids else None
-    rep = library.build(a.name, kind, classes, a.out, a.jobs, a.refs, a.cache, a.limit, a.protos, ids=ids)
+    if a.curated and ids is None:
+        cur = library.curated(a.name)
+        if cur is None:
+            sys.exit(f"{a.name}: no curated list in {library.CURATED_FILE}")
+        ids = cur["fit"]
+    rep = library.build(a.name, kind, classes, a.out, a.jobs, a.refs, a.cache, a.limit, a.protos, ids=ids, renv=a.renv,
+                        dense=a.dense or bool(fam.get("dense")))
     print(json.dumps(rep))
 
 
@@ -112,6 +118,11 @@ def main() -> None:
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--ids", default="", help="curated clip ids (comma-separated) instead of the class labels")
+    p.add_argument("--renv", default="", help="event families: stored residual envelopes, bands x hop ms (80x8)")
+    p.add_argument("--curated", action="store_true", help="fit on the fit part of the sound's curated list "
+                   "(orb/fit/curated.json, library.curated)")
+    p.add_argument("--dense", action="store_true", help="event families: take the events of clips that are a "
+                   "run of them too (a walk; the family's own `dense` flag does the same), see library.clip_events")
     p.add_argument("--refs", default=library.REFS)
     p.add_argument("--cache", default=library.CACHE)
     common(p)

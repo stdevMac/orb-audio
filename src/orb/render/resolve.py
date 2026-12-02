@@ -479,6 +479,13 @@ def _resolve_legacy_role(ev: Event, said: dict, rows: dict[str, Row]) -> Resolut
     return replace(res, row="")
 
 
+def _bed_recipe(candidate: str) -> bool:
+    """True for a layered bed recipe of `orb.render.beds` (`beds/<name>`)."""
+    from . import beds
+
+    return beds.is_recipe(candidate)
+
+
 def resolve_bed(character: str, level: str | None = None, rows: dict[str, Row] | None = None) -> Resolution:
     """A bed's resolution. A bed level is always applied (as the bed gain, `grammar.score_from_spec`)."""
     if character not in NEW_TEXTURE_SET:
@@ -486,7 +493,7 @@ def resolve_bed(character: str, level: str | None = None, rows: dict[str, Row] |
     rows = table() if rows is None else rows
     key = f"bed:{character}"
     r = rows.get(key)
-    if r is not None and r.status == ACTIVE and r.candidate and registered(r.candidate):
+    if r is not None and r.status == ACTIVE and r.candidate and (registered(r.candidate) or _bed_recipe(r.candidate)):
         return Resolution(key, ENGINE, r.candidate, key, quality=EXACT)
     if r is not None and r.stand_in:
         return Resolution(key, STAND_IN, r.stand_in, key, quality=NEAREST)
@@ -590,6 +597,17 @@ def render_resolved_bed(tx: Texture, sr: int, seed: int = 0, loop: bool = False)
 
     res = resolve_bed(tx.character, tx.level)
     n = max(1, int(tx.dur * sr))
+    if res.via == ENGINE and _bed_recipe(res.sound):
+        # A layered place (P12): circular base layers, engines crossfaded at the seam, events kept off it.
+        from . import beds
+
+        out = beds.render(res.sound.partition("/")[2], n, sr, seed=seed, level=tx.level, loop=loop)
+        mid = 0.5 * (out[:, 0] + out[:, 1])
+        side = 0.5 * (out[:, 0] - out[:, 1]) * min(1.0, tx.width / 0.7)
+        out = np.stack([mid + side, mid - side], axis=1)
+        if loop:
+            return out * db_to_gain(tx.gain_db)
+        return _edge_fades(out, sr) * db_to_gain(tx.gain_db)
     if res.via == ENGINE:
         from . import engines
 

@@ -2,11 +2,50 @@
 // small JSON Schema validator (the subset manifest.schema.json uses). No packages.
 "use strict";
 
+// An AudioParam with the Web Audio timeline rules the runtime relies on: set / linear ramp / value curve
+// events, cancelScheduledValues (which drops the events at or after the cancel time, and in Chromium also a
+// curve still running then; `keepActiveCurves` is Firefox, which keeps it), the NotSupportedError for an
+// event inside a curve, and valueAt(t) to read the automated value. `value` is the intrinsic value (what
+// the setter or the last event wrote), like a browser between renders.
 class Param {
-  constructor(v) { this.value = v; this.events = []; }
-  setValueAtTime(v, t) { this.events.push(["set", v, t]); this.value = v; }
-  linearRampToValueAtTime(v, t) { this.events.push(["ramp", v, t]); this.value = v; }
-  cancelScheduledValues(t) { this.events.push(["cancel", t]); }
+  constructor(v, keepActiveCurves = false) { this.value = v; this.default = v; this.events = []; this.tl = []; this.keepActiveCurves = keepActiveCurves; }
+  _overlap(t0, t1) {
+    for (const e of this.tl) {
+      if (e.type === "curve" && t0 < e.t + e.d && t1 > e.t) throw new Error("NotSupportedError: overlaps a value curve");
+    }
+  }
+  _add(e) { if (this._base === undefined) this._base = this.value; this.tl.push(e); this.tl.sort((a, b) => a.t - b.t); }
+  setValueAtTime(v, t) { this._overlap(t, t + 1e-12); this.events.push(["set", v, t]); this._add({ type: "set", v, t }); this.value = v; }
+  linearRampToValueAtTime(v, t) { this._overlap(t, t + 1e-12); this.events.push(["ramp", v, t]); this._add({ type: "ramp", v, t }); this.value = v; }
+  setValueCurveAtTime(curve, t, d) {
+    const c = Array.from(curve);
+    for (const e of this.tl) if (e.t >= t && e.t < t + d) throw new Error("NotSupportedError: an event inside the curve");
+    this._overlap(t, t + d);
+    this.events.push(["curve", c, t, d]);
+    this._add({ type: "curve", curve: c, t, d, v: c[c.length - 1] });
+    this.value = c[c.length - 1];
+  }
+  cancelScheduledValues(t) {
+    this.events.push(["cancel", t]);
+    this.tl = this.tl.filter((e) => e.t < t && (this.keepActiveCurves || !(e.type === "curve" && e.t + e.d > t)));
+  }
+  /** The automated value at time t. */
+  valueAt(t) {
+    let v = this._base === undefined ? this.value : this._base, tPrev = 0;
+    for (const e of this.tl) {
+      if (e.type === "curve") {
+        if (t < e.t) return v;
+        if (t >= e.t + e.d) { v = e.v; tPrev = e.t + e.d; continue; }
+        const n = e.curve.length, p = ((t - e.t) / e.d) * (n - 1), i = Math.floor(p);
+        return e.curve[i] + (e.curve[Math.min(i + 1, n - 1)] - e.curve[i]) * (p - i);
+      }
+      if (e.type === "set") { if (t < e.t) return v; v = e.v; tPrev = e.t; continue; }
+      // linear ramp from (tPrev, v) to (e.t, e.v)
+      if (t < e.t) return v + (e.v - v) * ((t - tPrev) / (e.t - tPrev || 1));
+      v = e.v; tPrev = e.t;
+    }
+    return v;
+  }
 }
 
 class Node {
@@ -24,7 +63,7 @@ class MockAudioContext {
     this.stopped = [];
     this.decoded = 0;
   }
-  createGain() { const n = new Node(this, "gain"); n.gain = new Param(1); return n; }
+  createGain() { const n = new Node(this, "gain"); n.gain = new Param(1, !!this.keepActiveCurves); return n; }
   createStereoPanner() { const n = new Node(this, "panner"); n.pan = new Param(0); return n; }
   createBufferSource() {
     const ctx = this;
@@ -32,7 +71,11 @@ class MockAudioContext {
     n.buffer = null; n.loop = false; n.loopStart = 0; n.loopEnd = 0;
     n.playbackRate = new Param(1);
     n.start = (when = 0, offset = 0) => { if (n._started) throw new Error("start twice"); n._started = true; ctx.started.push({ node: n, when, offset }); };
-    n.stop = (when = 0) => { ctx.stopped.push({ node: n, when }); };
+    n.stop = (when = 0) => {
+      // Firefox refuses a stop time past its range (9e6 s throws, 5e6 s is accepted)
+      if (ctx.maxStopTime !== undefined && when > ctx.maxStopTime) throw new RangeError("stop time outside the valid range");
+      ctx.stopped.push({ node: n, when });
+    };
     return n;
   }
   decodeAudioData(data) {

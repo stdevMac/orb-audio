@@ -56,6 +56,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from gen_freetext import spec_dict  # noqa: E402
 
 from orb import natural_prompts as nat  # noqa: E402
+from orb import natural_v11 as nv  # noqa: E402
 from orb.data.spec_dataset import index_jsonl, spec_from_row  # noqa: E402
 from orb.freetext import sample_pair  # noqa: E402
 from orb.grammar import NO_SPACE, caption, sample_score  # noqa: E402
@@ -164,15 +165,28 @@ def natural_rows(d: Path, batches: list[int], need_readback: bool, banned: froze
                 if not ln.strip():
                     continue
                 r = json.loads(ln)
-                intent = nat.intent_from_dict(r["intent"])
-                why = nat.check_text(r["text"], intent, banned)
+                v11_row = nv.is_v11(r["intent"])  # tranche 2: v11 fields, v11 checks
+                intent = (nv.intent_from_dict if v11_row else nat.intent_from_dict)(r["intent"])
+                why = (nv.check_text_v11 if v11_row else nat.check_text)(r["text"], intent, banned)
+                if why is None and not v11_row and nat.when_conflict(nat.writer_row(r["id"], intent)):
+                    why = "when fields contradict"
+                if why is None and not v11_row:
+                    why = nv.check_bg_unspecified(r["text"], intent.words.get("bed_mode"))
+                if why is None:
+                    why = nv.also_mention_conflict(intent)
+                if why is None:
+                    why = nv.b4_conflict(r["text"], intent)
                 if why:
                     dropped[why.split(" (")[0].split("'")[0][:48]] += 1
                     continue
                 if nat.norm(r["text"]) in skip:
                     dropped["a natural development text"] += 1
                     continue
-                spec = nat.natural_label(r["text"], intent)
+                spec = (nv.natural_label if v11_row else nat.natural_label)(r["text"], intent)
+                why = nv.ruling_conflict(r["text"], spec)
+                if why:
+                    dropped[why.split(" (")[0].split("'")[0][:48]] += 1
+                    continue
                 rows.append({"caption": r["text"], "spec": spec_dict(spec), "classes": r.get("classes") or [],
                              "id": r["id"], "source": "natural"})
     return rows, {"batches": {str(k): v for k, v in used.items()}, "dropped": dict(dropped)}

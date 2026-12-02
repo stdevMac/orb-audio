@@ -23,6 +23,22 @@ def load(path: str, sr: int = SR, mono: bool = True) -> np.ndarray:
     return x.mean(axis=1) if mono else x
 
 
+SUBSONIC_HZ = 20.0  # where the renderer's lowest band ends: nothing under it can be rendered
+
+
+def subsonic(x: np.ndarray, sr: int = SR) -> np.ndarray:
+    """`x` without what lies under the renderer's lowest band (DC, handling
+    rumble, wind on the microphone): a 2nd-order Butterworth high-pass at
+    SUBSONIC_HZ run forward and back (no phase shift: an onset stays where it
+    is; -0.2 dB at 50 Hz). Left in, it leaks into the lowest band of the
+    50 ms frames the background is estimated from, and that background then
+    hides the low modes of the event."""
+    x = np.asarray(x, dtype=float)
+    if len(x) <= 64:
+        return x
+    return sosfiltfilt(butter(2, SUBSONIC_HZ, btype="highpass", fs=sr, output="sos"), x)
+
+
 def envelope_db(x: np.ndarray, sr: int, hop: float = 0.001, win: float = 0.003, hp: float = 60.0):
     """Short-time RMS level (dB) every `hop` s, of the signal above `hp` Hz."""
     y = sosfiltfilt(butter(2, hp, btype="highpass", fs=sr, output="sos"), x) if len(x) > 64 else x
