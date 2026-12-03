@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .semantics import LEGACY_N_ROLES, LEGACY_N_TEXTURES, NEW_TEXTURES, SEMANTIC_FIELDS, V11_ROLES
+
 EVENT_ROLES = (
     "whoosh",
     "impact",
@@ -62,6 +64,93 @@ EVENT_ROLES = (
     "engine",
     "church_bell",
     "fireworks",
+    # household (v0.2): kit_household
+    "toilet_flush",
+    "vacuum_cleaner",
+    "washing_machine",
+    "brushing_teeth",
+    # the game kit (v2, roadmap 2.2)
+    "hooves",
+    "bow_shot",
+    "arrow_hit",
+    "gun_reload",
+    "shell_drop",
+    "sword_draw",
+    "chest_open",
+    "lever_pull",
+    "body_fall",
+    "landing",
+    # home (v0.2): kit_home
+    "doorbell",
+    "scissors_cut",
+    "tape_pull",
+    "plastic_bag_rustle",
+    "phone_vibrate",
+    "light_switch",
+    "book_close",
+    # water (v0.2): kit_water
+    "dripping_tap",
+    "tap_running",
+    "boiling_water",
+    "rain_on_window",
+    "rain_on_umbrella",
+    "bath_filling",
+    "shower",
+    # machines (v2 wave, render/kit_machines.py)
+    "helicopter",
+    "airplane",
+    "train",
+    "chainsaw",
+    "hand_saw",
+    "insects_buzz",
+    "footsteps_gravel",
+    "footsteps_snow",
+    "footsteps_wood",
+    "footsteps_leaves",
+    "footsteps_metal",
+    "footsteps_water",
+    "branch_snap",
+    "rock_fall",
+    "fire_crackle",
+    # kitchen (v0.2): kit_kitchen
+    "frying_sizzle",
+    "cutlery_clink",
+    "chopping",
+    "microwave_beep",
+    "cup_set_down",
+    "cabinet_close",
+    "bottle_open_fizz",
+    # street (v0.2): kit_street
+    "car_door",
+    "car_pass",
+    "bicycle_bell",
+    "drill",
+    "hammer_nail",
+    "lawn_mower",
+    "traffic_light_beep",
+    # pocket (v0.2): kit_pocket
+    "velcro_rip",
+    "paper_tear",
+    "match_strike",
+    "lighter_flick",
+    "coins_jingle",
+    # furniture (v0.2): kit_furniture
+    "door_open_creak",
+    "chair_scrape",
+    "sliding_door",
+    "bed_creak",
+    # sports (v0.2): kit_sports
+    "basketball_bounce",
+    "tennis_hit",
+    "ping_pong",
+    "bowling_strike",
+    "whistle_blow",
+    "skateboard_roll",
+    "bouncing_ball",
+    # v11 semantic vocabulary (`orb.semantics`): "act" (an action on an
+    # object, resolved at render time), "unknown" (silence that keeps its
+    # time), then the named roles of the physical engines. Appended.
+    *V11_ROLES,
 )
 INSTRUMENTS = ("pad", "pluck", "bass", "bell", "perc", "strings")
 TEXTURES = (
@@ -79,8 +168,15 @@ TEXTURES = (
     "forest",
     "night",
     "traffic",
+    # v11 beds (`orb.semantics.NEW_TEXTURES`), resolved at render time
+    # (`orb.render.resolve`). Appended.
+    *NEW_TEXTURES,
 )
 AMBIENCE_TEXTURES = ("ocean", "stream", "forest", "night", "traffic")
+# The v10 lists, frozen: the seeded samplers and the legacy dispatch use these.
+LEGACY_EVENT_ROLES = EVENT_ROLES[:LEGACY_N_ROLES]
+LEGACY_TEXTURES = TEXTURES[:LEGACY_N_TEXTURES]
+assert LEGACY_EVENT_ROLES[-1] == "bouncing_ball" and LEGACY_TEXTURES[-1] == "traffic"
 SECTION_ROLES = ("intro", "build", "peak", "break", "outro")
 SAMPLE_RATES = (16000, 22050, 24000, 32000, 44100, 48000)
 
@@ -143,6 +239,8 @@ class Texture:
     gain_db: float = -30.0
     width: float = 0.6
     bands: list[float] | None = None
+    # The Spec's bed level (`orb.semantics.LEVELS`), carried to the resolver.
+    level: str | None = None
 
     def __post_init__(self) -> None:
         _check(self.character in TEXTURES, f"unknown texture {self.character!r}")
@@ -164,6 +262,26 @@ class Event:
     gain_db: float = -6.0
     pan: float = 0.0
     seed: int = 0
+    # Metres from the listener in the cue's space (`orb.render.space`).
+    # None = the space's default distance.
+    distance: float | None = None
+    # v11 semantic fields (`orb.semantics`), validated by `orb.grammar.SpecEvent`
+    # and read by the render-time resolver (`orb.render.resolve`).
+    action: str | None = None
+    obj: str | None = None
+    material: str | None = None
+    on: str | None = None
+    kind: str | None = None
+    size: str | None = None
+    force: str | None = None
+    rate: str | None = None
+    pitch: str | None = None
+    tone: str | None = None
+    motion: str | None = None
+
+    def semantics(self) -> dict[str, str | None]:
+        """The v11 semantic fields, name -> value (None = not said)."""
+        return {k: getattr(self, k) for k in SEMANTIC_FIELDS}
 
     def __post_init__(self) -> None:
         _check(self.role in EVENT_ROLES, f"unknown event role {self.role!r}")
@@ -193,6 +311,9 @@ class Score:
     music: list[MusicTrack] = field(default_factory=list)
     textures: list[Texture] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
+    # The acoustic space every event sounds in (`orb.render.space`); "none"
+    # is the dry render.
+    space: str = "none"
 
     def __post_init__(self) -> None:
         _check(self.duration > 0, "duration must be > 0")
@@ -206,6 +327,15 @@ class Score:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["meter"] = list(self.meter)
+        # The v11 fields are written only when set, so a v10 score
+        # serialises exactly as before.
+        for e in d["events"]:
+            for k in SEMANTIC_FIELDS:
+                if e.get(k) is None:
+                    e.pop(k, None)
+        for x in d["textures"]:
+            if x.get("level") is None:
+                x.pop("level", None)
         return d
 
     @classmethod

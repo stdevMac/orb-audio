@@ -4,14 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] — 2026-12-02
 
 ### Added
 
+- **Planner v11 (`weights/planner.pt`):** 15.03M-parameter (`d384 × 8 × 6 heads`, `ctx=1536`) decoder-only transformer trained from scratch on 414,240 leak-checked `build4b` rows (60k steps × batch 64, GPU EMA) over the frozen **675-token v11 vocabulary** (147 roles, 31 beds, 8 rooms + distance, compositional `act` events + calibrated modifiers, and explicit `unknown` refusals). Achieves `67.2%` exact on `v11_natural_dev` (`0` decode failures), `78.6%` exact on `heldout_v8`, and one-shot blind pass `72.5%` / `50.0%` / `14.5%` on `blind` / `blind_v2` / `blind_v3`. Previous v9 planner preserved as `weights/planner_v9.pt`.
+- **Six recording-fitted physical DSP engines & resolver:** `core` (fitcore phase 5), `air`, `rotary`, `granular`, `liquids`, and `solids` (77 presets), routed via the evidence-gated resolver (`src/orb/render/resolve_table.tsv`) with calibrated per-engine `LEVEL_CONTROLS`, `accepted()` control introspection, and far stand-ins removed.
+- **31 ambience beds:** 18 new layered place beds (`src/orb/render/beds.py`), with 11 active by evidence against real recordings (`office_hvac`, `server_room`, `airplane_cabin`, `car_interior`, `blizzard`, `cafe`, `kitchen`, `workshop`, `subway`, `cave`, `campfire`).
+- **Acoustic spaces & distance:** 8 indoor rooms (`closet`, `bathroom`, `kitchen`, `living_room`, `corridor`, `stairwell`, `hall`, `cathedral`), `tunnel`, `cave`, `car`, `next_room`, and outdoor spaces (`street`, `forest`, `field`) with distance attenuation and air absorption (`src/orb/render/space.py`, `spacemix.py`; `eval_space.py` `targets: OK`).
+- **Mastering chain (`src/orb/render/master.py`):** ITU-R BS.1770 integrated LUFS + oversampled true-peak limiter with `streaming`, `mobile`, `ebu`, `atsc`, and `game` presets.
+- **Game audio export & Web Audio runtime:** `orb export` (`src/orb/export.py`) for seamless dry loops + non-repeating variation packs, zero-dependency JS runtime (`runtime/orb-audio.js`, `runtime/manifest.schema.json`), and interactive browser demo (`examples/game-demo/`).
+- **Blind v3 benchmark (`data/freetext_blind_v3.jsonl`):** 649 rows, 0 defects, plus schema v3 labels (`*_v3labels.jsonl`) and labelling/adjudication tooling (`scripts/adjudicate_labels.py`, `scripts/check_labels.py`).
+- **Training & eval improvements:** `amp: auto` (bf16/fp16+GradScaler), `grad_accum`, `dynamic=True` `torch.compile`, GPU EMA, `best_dev.pt` checkpointing, and v11 semantic + per-class breakdown in `scripts/eval_spec.py`.
 - Per-event `params` in a hand-written Spec, so a pitched sound can follow the key of the music it sits over: `{"role": "church_bell", "t": 1.0, "dur": 6.0, "params": {"f0": 293.66}}` puts the bell's strike note on D4. `bell`, `ui_pop`, `click`, `impact` and `sub_drop` take `f0` (and `t60` or `f_end`); `church_bell` takes `f0`, `ring`, `hardness`, `tierce` and `beat`. `orb.grammar.EVENT_PARAMS` is the registry, `orb_describe_grammar` lists each role's params with ranges and defaults, and `orb_validate_spec` rejects unknown or out-of-range ones by path. Like `bed_db`, params are render-only: the caption grammar and the planner do not express them, and the tokenizer refuses a Spec that carries any. A Spec without params renders bit-identically to before, and a param at its default is the same audio as leaving it out. `examples/06_tuned_bell.py`, `tests/test_params.py`.
 
 ### Changed
 
+- **Browser / site build (`site/`):** Rebuilt `site/assets/planner/planner.q8.bin` (15.1 MB int8, 48/48 parity vs torch) and `site/py/orb.zip` (172 files, 850 KB) with pure-NumPy fallbacks in `modal.py` and `kit_furniture.py` so Pyodide runs with zero `scipy` dependency.
 - Realism pass on the natural, foley and everyday sounds: 30 roles rebuilt from the physics of the real sound and checked against ESC-50 recordings and two audio judges (RESULTS.md). Thunder is a crack, then rumble arriving from the rest of the bolt and a long low tail, instead of a whoosh. Big gains for church bell, heartbeat, siren, owl, birds, applause, fireworks, gunshot and the desk sounds. Variant contract unchanged, no planner retrain. The site's pre-rendered library is re-rendered with the new sounds.
 
 ## [0.1.0] — 2026-11-16

@@ -1,0 +1,31 @@
+{
+  "_note": "v11 fine-tune: warm start from v9 remapped to the frozen vocabulary with a 1536 context (scripts/remap_planner_vocab.py --src weights/planner.pt --out runs/planner_v11_init.pt --ctx 1536). Strict init: every key must load, nothing is extended by the trainer (init_allow empty). Data: the mix picked at train time by scripts/mix_planner_data.py from the v11 build (see the GPU-day section of docs/internal/P14-GEN-NOTES.md). 30k steps x batch 32 = 960k rows, 3x the v10 rehearsal (20k x 16). On a 24-80 GB CUDA card keep batch 32 (bf16 is automatic). Restart a killed run with the same command plus --resume auto.",
+  "data": "data/planner_v11_train.jsonl",
+  "val_data": "data/planner_v11_val.jsonl",
+  "init_from": "runs/planner_v11_init.pt",
+  "init_allow": [],
+  "out": "runs/planner_v11_ft",
+  "device": "auto",
+  "amp": "auto",
+  "seed": 0,
+  "max_len": 1536,
+  "batch_size": 32,
+  "epochs": 3,
+  "max_steps": 30000,
+  "lr": 8e-05,
+  "warmup": 500,
+  "weight_decay": 0.1,
+  "workers": 4,
+  "log_every": 50,
+  "eval_every": 1000,
+  "eval_batches": 63,
+  "save_every": 1000,
+  "keep_last": 3,
+  "model": {
+    "d": 256,
+    "layers": 6,
+    "heads": 4,
+    "ctx": 1536,
+    "dropout": 0.1
+  }
+}

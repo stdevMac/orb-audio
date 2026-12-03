@@ -6,6 +6,8 @@ rendering of a 30 s cue.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
@@ -214,24 +216,67 @@ def saturate(x: np.ndarray, drive: float = 1.5) -> np.ndarray:
     return np.tanh(x * drive) / np.tanh(drive)
 
 
-def align_peak(x: np.ndarray, sr: int, target_s: float, max_shift: float = 0.05) -> np.ndarray:
-    """Shift a clip so its smoothed envelope peak lands on target_s.
+def envelope_peak(x: np.ndarray, sr: int, win_s: float = 0.02) -> int:
+    """Sample index of the peak of a smoothed amplitude envelope.
 
-    Used for continuous roles (whoosh, riser, swell) where the score's apex is
-    a promise about the envelope, not just the onset.
+    The envelope is a `win_s` moving average of the mean absolute amplitude
+    across channels (a mono signal is one channel). A 20 ms window averages out
+    the noise's own fluctuations, so the peak is defined by the envelope's
+    shape rather than by a single lucky sample.
     """
-    if len(x) == 0:
+    x = np.asarray(x, dtype=np.float64)
+    if x.size == 0:
+        return 0
+    mag = np.abs(x).mean(axis=1) if x.ndim > 1 else np.abs(x)
+    k = max(1, int(win_s * sr))
+    env = np.convolve(mag, np.ones(k) / k, mode="same")
+    return int(np.argmax(env))
+
+
+def shift_clip(x: np.ndarray, shift: int) -> np.ndarray:
+    """Shift a clip by `shift` samples (positive = later), keeping its length."""
+    x = np.asarray(x, dtype=np.float64)
+    if shift == 0 or x.size == 0:
         return x
-    k = max(1, int(0.003 * sr))
-    env = np.convolve(np.abs(x), np.ones(k) / k, mode="same")
-    peak = int(np.argmax(env))
-    target = int(np.clip(target_s, 0.0, len(x) / sr) * sr)
-    shift = target - peak
-    if abs(shift) > max_shift * sr:
-        return x
+    if x.ndim > 1:
+        if shift > 0:
+            return np.pad(x, ((shift, 0), (0, 0)))[: len(x)]
+        return np.pad(x, ((0, -shift), (0, 0)))[-shift:]
     if shift > 0:
         return np.pad(x, (shift, 0))[: len(x)]
     return np.pad(x, (0, -shift))[-shift:]
+
+
+def align_peak(x: np.ndarray, sr: int, target_s: float) -> np.ndarray:
+    """Shift a clip so its smoothed envelope peak lands on target_s.
+
+    Used for continuous roles (whoosh, riser, swell, noise_sweep) where the
+    score's apex is a promise about the envelope, not just the onset. The
+    envelope is a 20 ms moving average of the mean absolute amplitude across
+    channels, so the peak is defined by the envelope's shape rather than by a
+    single lucky noise sample. The shift is never skipped: however far the peak
+    is from the target, the clip is shifted so it lands there.
+    """
+    if len(x) == 0:
+        return x
+    target = int(np.clip(target_s, 0.0, len(x) / sr) * sr)
+    return shift_clip(x, target - envelope_peak(x, sr))
+
+
+# Set while a cue renders into a shared space (`orb.render.space`): the roles'
+# private reverbs are skipped and the dry signal goes to the room instead.
+_REVERB_BYPASS = False
+
+
+@contextmanager
+def dry_reverb():
+    """Inside this block `reverb` returns its input: one room for the whole cue."""
+    global _REVERB_BYPASS
+    before, _REVERB_BYPASS = _REVERB_BYPASS, True
+    try:
+        yield
+    finally:
+        _REVERB_BYPASS = before
 
 
 def reverb(
@@ -252,7 +297,7 @@ def reverb(
     With `tail=True` the output is `len(x) + len(ir) - 1` samples long, so the
     tail decays naturally instead of being cut at the end of the dry clip.
     """
-    if wet <= 0 or len(x) == 0:
+    if wet <= 0 or len(x) == 0 or _REVERB_BYPASS:
         return x
     rng = np.random.default_rng(seed)
     n_ir = max(8, int(decay * 2.5 * sr))

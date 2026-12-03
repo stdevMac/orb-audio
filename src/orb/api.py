@@ -30,8 +30,12 @@ from typing import Any
 import numpy as np
 
 from .eval.audit import audit_waveform, passes
-from .grammar import NO_BED, Spec, SpecEvent, parse_caption, score_from_spec
+from .grammar import NO_BED, NO_SPACE, Spec, SpecEvent, parse_caption, score_from_spec
 from .render.mix import render as _render_score
+from .semantics import SEMANTIC_FIELDS
+from .spacewords import V2_RULES, SpaceHint, apply_space, carry, read_space, strip_caption
+from .render.resolve import resolve_spec_report
+from .unknowns import Unknown, UnsupportedPrompt, find_unknowns, merge_unknowns  # noqa: F401 (Unknown: re-export)
 
 SAMPLE_RATE = 48000
 # ``None`` means "find the weights": see :func:`resolve_planner_path`.
@@ -62,12 +66,30 @@ def spec_to_dict(spec: Spec) -> dict[str, Any]:
                 "pan": float(e.pan),
                 "seed": int(e.seed),
                 **({"params": dict(e.params)} if e.params else {}),
+                **({"distance": float(e.distance)} if e.distance is not None else {}),
+                **{k: v for k, v in e.semantics().items() if v is not None},
             }
             for e in spec.events
         ],
     }
     if spec.bed_db is not None:
         out["bed_db"] = float(spec.bed_db)
+    if spec.space != NO_SPACE:
+        out["space"] = spec.space
+    if spec.bed_level is not None:
+        out["bed_level"] = spec.bed_level
+    return out
+
+
+def _semantic_kwargs(e: dict[str, Any]) -> dict[str, str]:
+    """An event dict's v11 semantic fields (`orb.semantics.SEMANTIC_FIELDS`), when set."""
+    out = {}
+    for k in SEMANTIC_FIELDS:
+        v = e.get(k)
+        if v is not None:
+            if not isinstance(v, str):
+                raise ValueError(f"{k} must be a string")
+            out[k] = v
     return out
 
 
@@ -92,15 +114,22 @@ def dict_to_spec(data: dict[str, Any]) -> Spec:
             pan=float(e.get("pan", 0.0)),
             seed=int(e.get("seed", 0)),
             params=e.get("params"),
+            distance=e.get("distance"),
+            **_semantic_kwargs(e),
         )
         for e in data.get("events", [])
     ]
+    bed_level = data.get("bed_level")
+    if bed_level is not None and not isinstance(bed_level, str):
+        raise ValueError("bed_level must be a string")
     return Spec(
         duration=float(data["duration"]),
         texture=str(data["texture"]),
         mood=str(data["mood"]),
         events=events,
         bed_db=None if bed_db is None else float(bed_db),
+        space=str(data.get("space", NO_SPACE)),
+        bed_level=bed_level,
     )
 
 
@@ -240,7 +269,10 @@ def load_planner(path: str | Path | None = DEFAULT_PLANNER, device: str = "cpu")
     import torch
 
     from .model.planner import Planner
-    from .model.spec_tokenizer import SpecTokenizer
+    import sys
+
+    from .model.spec_tokenizer import FROZEN_LAYOUTS, SpecTokenizer, token_names
+    from .model.vocab_remap import adapt_state_dict, remap_line
 
     path = resolve_planner_path(path)
     tokenizer = SpecTokenizer()
@@ -248,14 +280,27 @@ def load_planner(path: str | Path | None = DEFAULT_PLANNER, device: str = "cpu")
         from safetensors.torch import load_file
 
         cfg = json.loads((path.parent / "config.json").read_text())
-        model = Planner(cfg.get("vocab_size", tokenizer.vocab_size), **cfg["model"])
-        model.load_state_dict(load_file(str(path), device="cpu"))
+        state, names, model_cfg = load_file(str(path), device="cpu"), cfg.get("token_names"), cfg["model"]
     else:
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
-        # The checkpoint's own vocabulary: older planners (v0.3: 394 tokens)
-        # load next to a newer tokenizer and simply never emit the new ids.
-        model = Planner(int(ckpt["model"]["tok_emb.weight"].shape[0]), **ckpt["config"]["model"])
-        model.load_state_dict(ckpt["model"])
+        state, names, model_cfg = ckpt["model"], ckpt.get("token_names"), ckpt["config"]["model"]
+    rows = int(state["tok_emb.weight"].shape[0])
+    source_names = None
+    if names is not None or rows in FROZEN_LAYOUTS:
+        # Token ids move when the vocabulary grows (v11 appended roles before
+        # the beds); names do not. Carry an older planner's rows to the
+        # current layout by name, in memory. `plan` then offers it only the
+        # tokens it was trained on (`SpecGrammar.for_names`).
+        state, source_names = adapt_state_dict(state, names)
+        new_rows = int(state["tok_emb.weight"].shape[0])
+        if new_rows != rows or source_names != token_names():
+            print(remap_line(rows, new_rows, path), file=sys.stderr)
+        rows = new_rows
+    # Otherwise (an unnamed, unknown layout) the checkpoint keeps its own size,
+    # as before.
+    model = Planner(rows, **model_cfg)
+    model.load_state_dict(state)
+    model.orb_source_names = source_names
     model.to(device).eval()
     return tokenizer, model
 
@@ -290,19 +335,29 @@ def load_detail(path: str | Path | None = DEFAULT_DETAIL, device: str = "cpu"):
 
 
 def plan(caption: str, tokenizer, planner, device: str = "cpu") -> Spec:
-    """Caption -> Spec with constrained decoding, so the result is always valid."""
+    """Caption -> Spec with constrained decoding, so the result is always valid.
+
+    Raises ValueError on a prompt over `spec_tokenizer.MAX_CAPTION_BYTES`
+    (prompt + the longest Spec must fit the planner's context).
+    """
     import torch
 
-    from .model.spec_tokenizer import NOBED, SpecGrammar
+    from .model.spec_tokenizer import SpecGrammar, check_caption
 
+    check_caption(caption)
     prompt = tokenizer.prompt(caption)
+    # A planner loaded by `load_planner` knows which token names it was
+    # trained on; only those are offered.
+    names = getattr(planner, "orb_source_names", None)
+    grammar = (SpecGrammar.for_names(names) if names is not None
+               else SpecGrammar.for_vocab(planner.tok_emb.num_embeddings))
     out = planner.generate(
         torch.tensor([prompt], device=device),
         max_new_tokens=1024,
         temperature=1e-6,
         top_p=1.0,
         eos_id=tokenizer.eos_id,
-        grammar=SpecGrammar(no_bed=planner.tok_emb.num_embeddings > NOBED),
+        grammar=grammar,
     )
     return tokenizer.decode_spec(out[0, len(prompt) :].tolist())
 
@@ -312,12 +367,19 @@ def render_spec(
     detail=None,
     strength: float = 1.0,
     seed: int = 0,
+    master: str | None = None,
 ) -> np.ndarray:
     """Spec -> stereo float32 audio at 48 kHz.
 
     ``detail`` is an optional model from :func:`load_detail`. Without it this
     is pure numpy and needs no torch.
+
+    ``master`` is a delivery preset (see :func:`master_audio`), applied to the
+    finished mix. It is a render option, not part of the Spec. ``None`` (the
+    default) returns the mix as rendered.
     """
+    if master not in (None, "none"):
+        return master_audio(render_spec(spec, detail=detail, strength=strength, seed=seed), master)[0]
     if isinstance(spec, dict):
         spec = dict_to_spec(spec)
     score = score_from_spec(spec, with_music=False)
@@ -333,6 +395,34 @@ def render_spec(
     return np.asarray(audio, dtype=np.float32)
 
 
+def master_audio(audio: np.ndarray, preset: str | None, sample_rate: int = SAMPLE_RATE) -> tuple[np.ndarray, dict[str, Any]]:
+    """Master rendered audio to a delivery preset. Returns ``(audio, report)``.
+
+    Presets: ``streaming`` (-14 LUFS, -1 dBTP), ``mobile`` (-16, -1), ``game``
+    (-18, -3), ``ebu`` (R128: -23, -1), ``atsc`` (A/85: -24, -2), ``none``.
+    The report says what was reached: integrated LUFS, maximum momentary
+    loudness, true peak, gain and limiter gain reduction, and whether the
+    target was met. Short sounds are matched on their loudest 400 ms rather
+    than on integrated loudness; see :mod:`orb.render.master`.
+    """
+    from .render.master import master as _master
+
+    out, report = _master(audio, preset, sample_rate)
+    return np.asarray(out, dtype=np.float32), report
+
+
+def master_set(clips: list[np.ndarray], preset: str | None, sample_rate: int = SAMPLE_RATE, anchor: str = "loudest") -> tuple[list[np.ndarray], dict[str, Any]]:
+    """Master several clips with one common gain, keeping their relative levels.
+
+    For variation packs and game sound sets. See
+    :func:`orb.render.master.master_set`.
+    """
+    from .render.master import master_set as _master_set
+
+    out, report = _master_set(clips, preset, sample_rate, anchor=anchor)
+    return [np.asarray(o, dtype=np.float32) for o in out], report
+
+
 def generate(
     caption: str,
     planner_path: str | Path | None = DEFAULT_PLANNER,
@@ -342,6 +432,7 @@ def generate(
     seed: int = 0,
     planner=None,
     detail=None,
+    master: str | None = None,
 ) -> dict[str, Any]:
     """Caption -> audio, spec, and audit metrics in one call.
 
@@ -355,12 +446,44 @@ def generate(
     is rendered from :func:`orb.grammar.parse_caption` without the planner,
     which never saw bed-less captions and would add a noise bed to them.
     ``out["planned"]`` says which path ran.
+
+    Sounds ORB cannot make (a horse, a dog, a voice, music) are taken out of a
+    free-text prompt before planning, swapped for the closest sound when there
+    is one, and listed in ``out["unknown"]`` with a message to show; the text
+    the planner read is ``out["caption"]``. A prompt made only of those raises
+    :class:`orb.unknowns.UnsupportedPrompt`.
+
+    A place in a free-text prompt ("in a cathedral", "down the hall", "in the
+    next room", "outside") sets the Spec's ``space``, and with a place the
+    distance words ("far away", "nearby", "20 m away") set the events'
+    ``distance`` (:mod:`orb.spacewords`); ``out["space"]`` says what was read.
+    A cue in a space is longer than its Spec's ``duration``: the tail rings out.
+
+    ``master`` is a delivery preset (:func:`master_audio`); with one,
+    ``out["master"]`` is the mastering report and the audit is of the mastered
+    audio. It is applied to the whole cue, the tail of a space included.
+
+    A prompt over `spec_tokenizer.MAX_CAPTION_BYTES` raises ValueError.
     """
+    from .model.spec_tokenizer import check_caption
+
+    check_caption(caption)
     try:
         direct = parse_caption(caption)
     except ValueError:  # grammar-shaped but not a valid Spec: let the planner read it
         direct = None
     planned = direct is None or direct.texture != NO_BED
+    unknown: list = []
+    hint = SpaceHint()
+    if planned and direct is None:
+        # Say what ORB cannot make instead of mapping it onto the nearest role
+        # (a horse came out as an engine). Raises when nothing is left.
+        caption, unknown = find_unknowns(caption)
+        if not caption:
+            raise UnsupportedPrompt(unknown)
+        # The place and the distances are read by rule (`orb.spacewords`): the
+        # planner has no words for them yet.
+        caption, hint = read_space(caption, V2_RULES)  # the inventory rules (read-space-results.md)
     if detail is None and detail_path is not None:
         detail = load_detail(detail_path, device)
     if planned:
@@ -368,38 +491,102 @@ def generate(
             tokenizer, model = load_planner(planner_path, device)
         else:
             tokenizer, model = planner
-        spec = plan(caption, tokenizer, model, device)
+        if direct is not None and (direct.space != NO_SPACE or any(e.distance is not None for e in direct.events)):
+            # A grammar caption with a space: the planner reads the caption it
+            # was trained on, and the space is put back on its Spec.
+            spec = carry(plan(strip_caption(caption), tokenizer, model, device), direct)
+        else:
+            spec = apply_space(plan(caption, tokenizer, model, device), hint)
     else:
         spec = direct
     audio = render_spec(spec, detail=detail, strength=strength, seed=seed)
+    report = None
+    if master not in (None, "none"):
+        audio, report = master_audio(audio, master)
     audit = audit_waveform(audio, SAMPLE_RATE)
     audit["passes"] = passes(audit)
-    return {
+    # v11 words: what rendered each one (engine, legacy stand-in, silence).
+    # An `unknown` event the planner wrote is reported like a rule-found one,
+    # once: a kind the text check already found (or an earlier event of the
+    # same kind) is not reported again.
+    resolved = resolve_spec_report(spec)
+    unknown = merge_unknowns(unknown, resolved)
+    out = {
         "audio": audio,
         "sample_rate": SAMPLE_RATE,
         "spec": spec_to_dict(spec),
         "audit": audit,
         "planned": planned,
+        "caption": caption,
+        "unknown": [u.to_dict() for u in unknown],
+        "space": hint.to_dict() if hint else None,
+        "resolved": resolved,
     }
+    if report is not None:
+        out["master"] = report
+    return out
 
 
-def save_wav(audio: np.ndarray, path: str | Path, sample_rate: int = SAMPLE_RATE) -> None:
-    """Write a float array to a 16-bit PCM WAV.
+def save_wav(
+    audio: np.ndarray,
+    path: str | Path,
+    sample_rate: int = SAMPLE_RATE,
+    bits: int = 16,
+    dither: str | bool | None = None,
+    seed: int = 0,
+) -> None:
+    """Write a float array to a WAV: 16-bit PCM (default), 24-bit PCM or 32-bit float.
 
     Samples are rounded to the nearest step, not truncated toward zero
     (truncation adds a signal-correlated error on tails that decay through the
-    last bits). No dither is added: exact digital silence stays exactly zero.
+    last bits). By default no dither is added: exact digital silence stays
+    exactly zero.
+
+    ``dither`` (16-bit only): ``"tpdf"`` (or ``True``) adds +-1 LSB triangular
+    dither before rounding, ``"shaped"`` adds first-order noise shaping on
+    top; both are deterministic for a ``seed``. Dither is a delivery step: it
+    replaces the last-bit distortion of a mastered file with a constant noise
+    at -96 dBFS, and it also puts that noise where there was silence. Use it
+    on a mastered file, not on assets that will be mixed again. It is ignored
+    at 24 bits and for float, which do not need it.
     """
     import wave
 
     audio = np.asarray(audio, dtype=np.float64)
     if audio.ndim == 1:
         audio = audio[:, None]
-    pcm = np.rint(np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if bits == 32:
+        _write_float_wav(audio, path, int(sample_rate))
+        return
+    if bits not in (16, 24):
+        raise ValueError("bits must be 16, 24 or 32 (float)")
+    if bits == 16 and dither not in (None, False, "none"):
+        from .render.master import quantize
+
+        codes = quantize(audio, 16, dither, seed)
+    else:
+        codes = np.rint(np.clip(audio, -1.0, 1.0) * float(2 ** (bits - 1) - 1)).astype(np.int32)
+    if bits == 16:
+        frames = codes.astype("<i2").tobytes()
+    else:
+        frames = codes.astype("<i4").reshape(-1, 1).view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
     with wave.open(str(path), "wb") as w:
         w.setnchannels(audio.shape[1])
-        w.setsampwidth(2)
+        w.setsampwidth(bits // 8)
         w.setframerate(int(sample_rate))
-        w.writeframes(pcm.tobytes())
+        w.writeframes(frames)
+
+
+def _write_float_wav(audio: np.ndarray, path: Path, sample_rate: int) -> None:
+    """32-bit IEEE float WAV (format tag 3), which the `wave` module cannot write."""
+    import struct
+
+    data = np.ascontiguousarray(audio, dtype="<f4").tobytes()
+    ch = audio.shape[1]
+    fmt = struct.pack("<HHIIHH", 3, ch, sample_rate, sample_rate * ch * 4, ch * 4, 32)
+    fact = struct.pack("<I", audio.shape[0])
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"fact" + struct.pack("<I", 4) + fact
+    body += b"data" + struct.pack("<I", len(data)) + data
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)

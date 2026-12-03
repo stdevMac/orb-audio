@@ -29,6 +29,21 @@ from .score import (
     Section,
     Texture,
 )
+from .semantics import (
+    ACT_ROLE,
+    ACT_STYLE,
+    bed_level_db,
+    LEGACY_MAX_EVENTS,
+    LEGACY_N_ROLES,
+    LEGACY_N_TEXTURES,
+    NEW_ROLE_STYLE,
+    SEMANTIC_FIELDS,
+    UNKNOWN_ROLE,
+    UNKNOWN_STYLE,
+    act_style,
+    bed_level_errors,
+    event_semantic_errors,
+)
 
 MOODS = (
     "calm",
@@ -106,7 +121,96 @@ EVENT_STYLE = {
     "engine": ("low, rumbling", 0.00, -12.0, 4.00),
     "church_bell": ("deep, tolling", 0.00, -10.0, 6.00),
     "fireworks": ("booming, crackling", 0.30, -10.0, 4.00),
+    "toilet_flush": ("rushing, gurgling", 0.05, -12.0, 4.00),
+    "vacuum_cleaner": ("whining, roaring", 0.00, -14.0, 4.00),
+    "washing_machine": ("tumbling, humming", 0.00, -14.0, 4.00),
+    "brushing_teeth": ("scrubbing, foamy", 0.00, -14.0, 3.00),
+    # the game kit (v2, roadmap 2.2)
+    "hooves": ("galloping, thudding", 0.00, -12.0, 3.00),
+    "bow_shot": ("taut, twanging", 0.00, -10.0, 1.00),
+    "arrow_hit": ("sharp, woody", 0.00, -9.0, 0.80),
+    "gun_reload": ("metallic, mechanical", 0.00, -12.0, 1.60),
+    "shell_drop": ("tinkling, brassy", 0.00, -14.0, 1.50),
+    "sword_draw": ("steely, ringing", 0.00, -10.0, 1.50),
+    "chest_open": ("creaking, wooden", 0.00, -12.0, 2.00),
+    "lever_pull": ("heavy, mechanical", 0.00, -10.0, 2.00),
+    "body_fall": ("heavy, thudding", 0.00, -9.0, 1.20),
+    "landing": ("heavy, thudding", 0.00, -10.0, 0.80),
+    "doorbell": ("chiming, ding-dong", 0.00, -12.0, 3.00),
+    "scissors_cut": ("snipping, crisp", 0.10, -14.0, 1.50),
+    "tape_pull": ("screeching, sticky", 0.20, -14.0, 1.20),
+    "plastic_bag_rustle": ("crinkling, crackling", 0.00, -14.0, 2.50),
+    "phone_vibrate": ("buzzing, rattling", 0.00, -14.0, 3.00),
+    "light_switch": ("clicking, sharp", 0.00, -14.0, 0.40),
+    "book_close": ("thudding, papery", 0.15, -12.0, 0.60),
+    "dripping_tap": ("plinking, steady", 0.00, -14.0, 4.00),
+    "tap_running": ("splashing, steady", 0.00, -14.0, 4.00),
+    "boiling_water": ("bubbling, rolling", 0.00, -14.0, 5.00),
+    "rain_on_window": ("pattering, glassy", 0.00, -14.0, 5.00),
+    "rain_on_umbrella": ("pattering, close", 0.00, -14.0, 5.00),
+    "bath_filling": ("roaring, bubbly", 0.00, -14.0, 5.00),
+    "shower": ("hissing spray, tiled", 0.00, -14.0, 5.00),
+    "helicopter": ("thudding, chopping", 0.00, -10.0, 5.00),
+    "airplane": ("roaring, droning", 0.50, -12.0, 5.00),
+    "train": ("rumbling, clattering", 0.00, -10.0, 5.00),
+    "chainsaw": ("buzzing, snarling", 0.00, -10.0, 4.00),
+    "hand_saw": ("rasping, rhythmic", 0.00, -12.0, 4.00),
+    "insects_buzz": ("buzzing, droning", 0.00, -16.0, 4.00),
+    "footsteps_gravel": ("crunching, steady", 0.00, -14.0, 3.00),
+    "footsteps_snow": ("crunching, soft", 0.00, -14.0, 3.00),
+    "footsteps_wood": ("hollow, steady", 0.00, -14.0, 3.00),
+    "footsteps_leaves": ("crackling, rustling", 0.00, -14.0, 3.00),
+    "footsteps_metal": ("clanging, ringing", 0.00, -14.0, 3.00),
+    "footsteps_water": ("splashing, wet", 0.00, -14.0, 3.00),
+    "branch_snap": ("sharp, woody", 0.00, -10.0, 1.00),
+    "rock_fall": ("rocky, tumbling", 0.00, -10.0, 3.00),
+    "fire_crackle": ("crackling, warm", 0.00, -14.0, 5.00),
+    "frying_sizzle": ("sizzling, spitting", 0.00, -14.0, 4.00),
+    "cutlery_clink": ("clinking, metallic", 0.00, -12.0, 3.00),
+    "chopping": ("knocking, crisp", 0.00, -12.0, 3.00),
+    "microwave_beep": ("beeping, humming", 0.00, -14.0, 3.00),
+    "cup_set_down": ("knocking, ceramic", 0.00, -10.0, 1.00),
+    "cabinet_close": ("thudding, wooden", 0.00, -10.0, 1.50),
+    "bottle_open_fizz": ("hissing, fizzing", 0.00, -12.0, 3.00),
+    "car_door": ("thudding, solid", 0.00, -10.0, 1.20),
+    "car_pass": ("rushing, passing", 0.00, -12.0, 4.00),
+    "bicycle_bell": ("ringing, bright", 0.00, -14.0, 1.20),
+    "drill": ("whirring, whining", 0.00, -14.0, 2.50),
+    "hammer_nail": ("knocking, ringing", 0.00, -10.0, 2.50),
+    "lawn_mower": ("droning, chugging", 0.00, -14.0, 4.00),
+    "traffic_light_beep": ("beeping, ticking", 0.00, -14.0, 3.00),
+    "velcro_rip": ("ripping, crackly", 0.00, -10.0, 1.20),
+    "paper_tear": ("tearing, crisp", 0.00, -10.0, 1.50),
+    "match_strike": ("scratching, flaring", 0.00, -10.0, 2.00),
+    "lighter_flick": ("clicking, hissing", 0.00, -10.0, 2.00),
+    "coins_jingle": ("jingling, clinking", 0.00, -12.0, 2.00),
+    "door_open_creak": ("creaking, squeaking", 0.00, -12.0, 3.00),
+    "chair_scrape": ("scraping, juddering", 0.00, -12.0, 1.50),
+    "sliding_door": ("rolling, rumbling", 0.00, -12.0, 2.50),
+    "bed_creak": ("creaking, squeaky", 0.00, -12.0, 2.00),
+    "basketball_bounce": ("bouncing, booming", 0.00, -10.0, 2.00),
+    "tennis_hit": ("thwocking, crisp", 0.00, -10.0, 1.50),
+    "ping_pong": ("ticking, bouncy", 0.00, -12.0, 2.00),
+    "bowling_strike": ("rumbling, crashing", 0.00, -10.0, 4.00),
+    "whistle_blow": ("shrill, trilling", 0.00, -16.0, 2.00),
+    "skateboard_roll": ("rolling, clacking", 0.00, -12.0, 4.00),
+    "bouncing_ball": ("bouncing, boingy", 0.00, -10.0, 3.00),
+    # v11 (`orb.semantics`): an act event takes its real style from its
+    # action (`act_style`); "unknown" renders silence but keeps its time.
+    ACT_ROLE: ACT_STYLE,
+    UNKNOWN_ROLE: UNKNOWN_STYLE,
+    **{r: s[:4] for r, s in NEW_ROLE_STYLE.items()},
 }
+
+
+def event_style(role: str, action: str | None = None) -> tuple[str, float, float, float]:
+    """(character, apex fraction, default gain dB, default duration s) of an event.
+
+    An act event's style is its action's (`orb.semantics.ACTION_STYLE`).
+    """
+    if role == ACT_ROLE and action is not None:
+        return act_style(action)
+    return EVENT_STYLE[role]
 
 # The bed. Every texture is filtered noise placed `bed_db` below the
 # foreground's active loudness. The planner always emits a bed at the default
@@ -180,7 +284,23 @@ def default_bed_db(texture: str) -> float:
 
 PAN_LABELS = ("L4", "L3", "L2", "L1", "C", "R1", "R2", "R3", "R4")
 GAIN_LEVELS = 16  # -30 dB .. 0 dB in 2 dB steps
-MAX_EVENTS = 8
+# v11: 16 events per cue. The v10 samplers and text generator keep drawing at
+# most LEGACY_MAX_EVENTS (8), so their seeded data is unchanged.
+MAX_EVENTS = 16
+
+# Acoustic spaces (`orb.render.space` holds the physics; the two lists are
+# kept equal by tests/test_space.py). "none" renders dry, as before.
+SPACES = ("closet", "bathroom", "kitchen", "living_room", "corridor", "stairwell", "hall", "cathedral",
+          "tunnel", "cave", "car", "next_room", "street", "forest", "field")
+NO_SPACE = "none"
+SPACE_CHOICES = SPACES + (NO_SPACE,)
+DISTANCE_RANGE = (0.25, 300.0)  # m
+# The distances the planner can say (log-spaced metres; `spec_tokenizer` has a
+# token for each). A hand-written Spec may use any distance in DISTANCE_RANGE.
+DIST_BUCKETS = (0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0)
+# The farthest bucket that fits in each space, for sampled training Specs.
+SPACE_MAX_DIST = {"closet": 1.0, "bathroom": 2.0, "car": 1.0, "kitchen": 4.0, "living_room": 4.0, "next_room": 6.0,
+                  "corridor": 16.0, "stairwell": 12.0, "hall": 32.0, "cathedral": 48.0, "tunnel": 48.0, "cave": 32.0}
 
 
 def quantize_time(x: float) -> float:
@@ -222,10 +342,35 @@ class SpecEvent:
     # Renderer parameters for this one event (see `EVENT_PARAMS`), e.g.
     # {"f0": 440.0} to put a bell on a note. None = the role's defaults.
     params: dict[str, float] | None = None
+    # Metres from the listener (`SPACES`, `orb.render.space`). None = the
+    # space's default distance; with space "none" a distance alone renders the
+    # source in a free field at that range.
+    distance: float | None = None
+    # v11 semantic fields (`orb.semantics`; None = not said). `action` is
+    # required on role "act" and `kind` on role "unknown"; see
+    # `orb.semantics.event_semantic_errors` for every rule.
+    action: str | None = None
+    obj: str | None = None
+    material: str | None = None
+    on: str | None = None
+    kind: str | None = None
+    size: str | None = None
+    force: str | None = None
+    rate: str | None = None
+    pitch: str | None = None
+    tone: str | None = None
+    motion: str | None = None
+
+    def semantics(self) -> dict[str, str | None]:
+        """The v11 semantic fields, name -> value (None = not said)."""
+        return {k: getattr(self, k) for k in SEMANTIC_FIELDS}
 
     def __post_init__(self) -> None:
         if self.role not in EVENT_ROLES:
             raise ValueError(f"unknown event role {self.role!r}")
+        errors = event_semantic_errors(self.role, self.semantics())
+        if errors:
+            raise ValueError("; ".join(errors))
         if self.seed < 0 or self.seed > 255:
             raise ValueError("event seed must be in [0, 255]")
         errors = event_param_errors(self.role, self.params)
@@ -233,6 +378,12 @@ class SpecEvent:
             raise ValueError("; ".join(errors))
         if self.params is not None:
             self.params = {str(k): float(v) for k, v in self.params.items()} or None
+        if self.distance is not None:
+            if isinstance(self.distance, bool) or not isinstance(self.distance, (int, float)):
+                raise ValueError("distance must be a number (metres)")
+            if not np.isfinite(self.distance) or not (DISTANCE_RANGE[0] <= self.distance <= DISTANCE_RANGE[1]):
+                raise ValueError(f"distance must be in [{DISTANCE_RANGE[0]:g}, {DISTANCE_RANGE[1]:g}] m")
+            self.distance = float(self.distance)
 
 
 @dataclass
@@ -251,10 +402,20 @@ class Spec:
     mood: str
     events: list[SpecEvent] = field(default_factory=list)
     bed_db: float | None = None
+    # The acoustic space of the cue: one of `SPACES`, or "none" (dry).
+    space: str = NO_SPACE
+    # v11: how loud the bed is (`orb.semantics.LEVELS`; None = normal). Never
+    # with texture "none". `bed_db` (hand-written, in dB) wins when both are set.
+    bed_level: str | None = None
 
     def __post_init__(self) -> None:
         if self.texture not in BED_CHOICES:
             raise ValueError(f"unknown texture {self.texture!r}")
+        errors = bed_level_errors(self.texture, self.bed_level, NO_BED)
+        if errors:
+            raise ValueError("; ".join(errors))
+        if self.space not in SPACE_CHOICES:
+            raise ValueError(f"unknown space {self.space!r}")
         if self.mood not in MOODS:
             raise ValueError(f"unknown mood {self.mood!r}")
         if len(self.events) > MAX_EVENTS:
@@ -380,24 +541,50 @@ def sample_scene(rng: np.random.Generator, kind: str | None = None) -> Spec:
         for _ in range(int(rng.integers(0, 3))):
             role = str(rng.choice(("impact", "whoosh", "footsteps", "glitch", "sub_drop")))
             out.append(_event(rng, role, rng.uniform(0.0, duration - 0.5), duration))
-    events = sorted((e for e in out if e is not None), key=lambda e: e.t)[:MAX_EVENTS]
+    events = sorted((e for e in out if e is not None), key=lambda e: e.t)[:LEGACY_MAX_EVENTS]
     if not events:  # every event fell off the end; keep the scene's anchor
         events = [_event(rng, _SCENE_ANCHOR[kind], 0.0, duration)]
     return Spec(duration, texture, mood, events)
 
 
-def sample_spec(rng: np.random.Generator) -> Spec:
+def sample_spec(rng: np.random.Generator, space_p: float = 0.0) -> Spec:
+    """A random Spec. With `space_p` > 0 that share of Specs also get a space
+    and some events a distance (`with_space`); at 0 the draws are as before."""
+    spec = _sample_spec(rng)
+    if space_p > 0.0 and rng.random() < space_p:
+        spec = with_space(rng, spec)
+    return spec
+
+
+def with_space(rng: np.random.Generator, spec: Spec) -> Spec:
+    """`spec` in a random space, some of its events at a plausible distance
+    (one of `DIST_BUCKETS`); one in five gets distances in a free field instead."""
+    space = NO_SPACE if rng.random() < 0.2 else str(rng.choice(SPACES))
+    top = SPACE_MAX_DIST.get(space, DIST_BUCKETS[-1])
+    choices = [d for d in DIST_BUCKETS if d <= top]
+    p_dist = 1.0 if space == NO_SPACE else 0.5
+    events = [SpecEvent(e.role, e.t, e.dur, e.gain_db, e.pan, e.seed, e.params,
+                        float(rng.choice(choices)) if rng.random() < p_dist else None, **e.semantics())
+              for e in spec.events]
+    if space == NO_SPACE and not any(e.distance is not None for e in events):
+        return spec
+    return Spec(spec.duration, spec.texture, spec.mood, events, spec.bed_db, space=space, bed_level=spec.bed_level)
+
+
+def _sample_spec(rng: np.random.Generator) -> Spec:
     if rng.random() < SCENE_P:
         return sample_scene(rng)
     # Half-second steps from 2 s to 30 s: agents ask for short UI cues as well
     # as long beds, and the planner must copy any of them.
+    # The v10 lists and limit, frozen (`orb.semantics.LEGACY_*`), so the seeded
+    # draws, and every Spec recorded from them, stay the same as v11 appends.
     duration = float(rng.integers(4, 61)) / 2.0
-    texture = str(rng.choice(TEXTURES))
+    texture = str(rng.choice(TEXTURES[:LEGACY_N_TEXTURES]))
     mood = str(rng.choice(MOODS))
     # Agents ask for a single sound as often as for a full scene, so the
-    # planner must see 0 (pure ambience) through MAX_EVENTS.
-    n_events = int(rng.integers(0, MAX_EVENTS + 1))
-    roles = [str(x) for x in rng.choice(EVENT_ROLES, size=max(1, n_events), replace=False)][:n_events]
+    # planner must see 0 (pure ambience) through LEGACY_MAX_EVENTS.
+    n_events = int(rng.integers(0, LEGACY_MAX_EVENTS + 1))
+    roles = [str(x) for x in rng.choice(EVENT_ROLES[:LEGACY_N_ROLES], size=max(1, n_events), replace=False)][:n_events]
 
     events: list[SpecEvent] = []
     for role in roles:
@@ -458,12 +645,14 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
     if spec.texture == NO_BED:
         textures: list[Texture] = []
     else:
-        bed_db = default_bed_db(spec.texture) if spec.bed_db is None else float(spec.bed_db)
-        textures = [Texture(0.0, spec.duration, spec.texture, gain_db=bed_db, width=0.7)]
+        # A bed level (v11) moves the default bed; a hand-written bed_db wins.
+        bed_db = (default_bed_db(spec.texture) + bed_level_db(spec.bed_level) if spec.bed_db is None
+                  else float(spec.bed_db))
+        textures = [Texture(0.0, spec.duration, spec.texture, gain_db=bed_db, width=0.7, level=spec.bed_level)]
 
     events: list[Event] = []
     for se in spec.events:
-        character, apex_frac, _, _ = EVENT_STYLE[se.role]
+        character, apex_frac, _, _ = event_style(se.role, se.action)
         dur = min(se.dur, spec.duration - se.t)
         if dur <= 0.02:
             continue
@@ -479,6 +668,8 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
                 gain_db=se.gain_db,
                 pan=se.pan,
                 seed=se.seed,
+                distance=se.distance,
+                **se.semantics(),
             )
         )
 
@@ -495,11 +686,12 @@ def score_from_spec(spec: Spec, with_music: bool = False) -> Score:
         music=music,
         textures=textures,
         events=events,
+        space=spec.space,
     )
 
 
-def sample_score(rng: np.random.Generator, with_music: bool = True) -> Score:
-    return score_from_spec(sample_spec(rng), with_music=with_music)
+def sample_score(rng: np.random.Generator, with_music: bool = True, space_p: float = 0.0) -> Score:
+    return score_from_spec(sample_spec(rng, space_p), with_music=with_music)
 
 
 def caption(score: Score) -> str:
@@ -510,11 +702,14 @@ def caption(score: Score) -> str:
     # planner; `parse_caption` reads it, and `orb.api.generate` renders such a
     # caption without the planner.
     parts.append(f"{tex} bed" if tex else "no bed")
+    if score.space != NO_SPACE:
+        parts.append("in the " + score.space.replace("_", " "))
     evs = []
     for e in score.events:
         role = e.role.replace("_", " ")
         evs.append(
             f"{role} @{e.t:.2f} {e.dur:.2f}s {e.gain_db:+.0f}dB {pan_label(e.pan)} #{e.seed:02x}"
+            + (f" {e.distance:g}m" if e.distance is not None else "")
         )
     if evs:
         parts.append("with " + ", ".join(evs))
@@ -524,28 +719,36 @@ def caption(score: Score) -> str:
 def spec_from_score(score: Score) -> Spec:
     """Inverse of `score_from_spec` for the fields the Spec carries."""
     events = [
-        SpecEvent(e.role, quantize_time(e.t), quantize_time(e.dur), quantize_gain(e.gain_db), e.pan, e.seed)
+        SpecEvent(e.role, quantize_time(e.t), quantize_time(e.dur), quantize_gain(e.gain_db), e.pan, e.seed,
+                  distance=e.distance, **e.semantics())
         for e in score.events
     ]
     if not score.textures:
-        return Spec(score.duration, NO_BED, score.mood, events)
+        return Spec(score.duration, NO_BED, score.mood, events, space=score.space)
     tex = score.textures[0]
     # The training scores' level means "the planner's bed", which the Spec
     # writes as None (rendered at today's default), so held-out Specs still
     # compare equal to planner output.
     defaults = (DEFAULT_BED_DB, TRAIN_BED_DB) + ((AMBIENCE_BED_DB,) if tex.character in AMBIENCE_TEXTURES else ())
+    if tex.level is not None:  # a bed level moves the default (`score_from_spec`)
+        defaults = defaults + (default_bed_db(tex.character) + bed_level_db(tex.level),)
     bed_db = None if tex.gain_db in defaults else float(tex.gain_db)
-    return Spec(score.duration, tex.character, score.mood, events, bed_db)
+    return Spec(score.duration, tex.character, score.mood, events, bed_db, space=score.space, bed_level=tex.level)
 
 
-_ROLE_WORDS = "|".join(sorted((r.replace("_", " ") for r in EVENT_ROLES), key=len, reverse=True))
+# "act" and "unknown" need fields the caption grammar does not say, so a
+# caption cannot name them.
+_ROLE_WORDS = "|".join(sorted((r.replace("_", " ") for r in EVENT_ROLES if r not in (ACT_ROLE, UNKNOWN_ROLE)),
+                              key=len, reverse=True))
 _TEX_WORDS = "|".join(sorted((t.replace("_", " ") for t in TEXTURES), key=len, reverse=True))
 _EVENT_RE = re.compile(
     rf"({_ROLE_WORDS}) @(\d+\.\d{{2}}) (\d+\.\d{{2}})s ([+-]\d+)dB ({'|'.join(PAN_LABELS)}) #([0-9a-f]{{2}})"
+    r"(?: (\d+(?:\.\d+)?)m)?"
 )
 _CAPTION_RE = re.compile(
     rf"(\d+\.\d{{2}})-second ({'|'.join(MOODS)}) cue"
     rf"(?:, (no|{_TEX_WORDS}) bed)?"
+    rf"(?:, in the ({'|'.join(s.replace('_', ' ') for s in SPACES)}))?"
     rf"(?:, with ((?:{_EVENT_RE.pattern})(?:, (?:{_EVENT_RE.pattern}))*))?"
 )
 
@@ -562,11 +765,11 @@ def parse_caption(text: str) -> Spec | None:
     m = _CAPTION_RE.fullmatch(text.strip())
     if m is None:
         return None
-    duration, mood, bed, ev_text = m.group(1), m.group(2), m.group(3), m.group(4)
+    duration, mood, bed, space, ev_text = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
     texture = NO_BED if bed in (None, "no") else bed.replace(" ", "_")
     events = []
     for em in _EVENT_RE.finditer(ev_text or ""):
-        role, t, dur, gain, pan, seed = em.groups()
+        role, t, dur, gain, pan, seed, dist = em.groups()
         events.append(
             SpecEvent(
                 role.replace(" ", "_"),
@@ -575,9 +778,11 @@ def parse_caption(text: str) -> Spec | None:
                 float(int(gain)),
                 pan_value(PAN_LABELS.index(pan)),
                 int(seed, 16),
+                distance=None if dist is None else float(dist),
             )
         )
-    spec = Spec(float(duration), texture, mood, events)
+    spec = Spec(float(duration), texture, mood, events,
+                space=NO_SPACE if space is None else space.replace(" ", "_"))
     for e in spec.events:
         if not (0.0 <= e.t < spec.duration):
             raise ValueError(f"{e.role} @{e.t:.2f} is outside the {spec.duration:.2f} s cue")

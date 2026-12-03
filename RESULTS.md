@@ -1,4 +1,49 @@
-# Results — 2026-11-16
+# Results — 2026-12-02
+
+## ORB v2: Planner v11 (15M, 675 vocab), v2 engines, spaces, mastering & game export (2026-12-02)
+
+### Planner v11 (`weights/planner.pt`, `configs/planner_v11_big.json`)
+
+Trained from scratch on 414,240 leak-checked `build4b` rows (v11 240,000 + natural ×4 54,240 + grammar 60,000 + legacy 60,000) for 60,000 steps × batch 64 with GPU EMA (`ema.pt`, 15,033,216 params, `d384 × 8 × 6 heads`, `ctx=1536`, 675 frozen v11 tokens: 147 roles, 31 beds, 8 acoustic rooms + distance, compositional `act` events + calibrated modifiers, and explicit `unknown` refusals). Previous v9 planner is preserved as `weights/planner_v9.pt`.
+
+**Selection (dev & held-out):**
+
+| set | metric | v9 (5.1M, 468 vocab) | **v11 big EMA (15.0M, 675 vocab)** |
+|---|---|---:|---:|
+| `v11_natural_dev` (1,664) | exact match | 4.8% | **67.2%** |
+| `v11_natural_dev` (1,664) | CE / ppl | — | **0.0303** / **1.031** |
+| `v11_natural_dev` (1,664) | roles / `n_events` / semantics | — | **91.2%** / **94.1%** / **82.8%** |
+| `v11_natural_dev` (1,664) | texture / `bed_level` / mood / space | — | **99.3%** / **99.8%** / **98.9%** / **99.8%** |
+| `v11_natural_dev` (1,664) | decode failures | — | **0** |
+| `heldout_v8` (500) | exact match (`mean |t| / |dur| err`) | — | **78.6%** (`11.0 ms` / `12.9 ms`) |
+
+**One-shot blind evaluations** (run once on the selected winner; never tuned on):
+
+| blind set | pass | present | counts | other key fields |
+|---|---:|---:|---:|---|
+| `data/freetext_blind.jsonl` (40) | **72.5%** | 90.0% | 97.2% | — |
+| `data/freetext_blind_v2.jsonl` (200) | **50.0%** | 79.5% | 92.5% | duration 92.3%, typos 91.7% |
+| `data/freetext_blind_v3.jsonl` (649, 0 defects) | **14.5%** | 60.4% | 84.4% | `bed_level` 94.0%, mood 93.1%, space 80.2%, unknown 74.1%, fields 70.3% |
+
+**Honest boundary:** `freetext_blind_v3` includes multi-sentence narrative scripts with complex relative ordering, inter-event panning, and mixed vocal/non-vocal scenes; while individual fields (bed level, mood, counts, space, vocal refusals) are strong, full-row narrative script planning remains future work.
+
+### Browser / site int8 export & Pyodide compatibility
+
+- `site/assets/planner/planner.q8.bin`: **15.1 MB** (row-wise int8 + fp16 scales, 15,033,216 params).
+- `scripts/check_web_planner.py --n 15 --free 15`: **48/48** numpy-vs-torch parity, **15/15** caption → Spec exact on both numpy and torch; native CPython numpy decode median **414 ms** (vs torch 872 ms).
+- `site/py/orb.zip`: 172 files, 850 KB, verified end-to-end with `scipy` and `torch` blocked (pure-NumPy fallbacks in `modal.py` and `kit_furniture.py`).
+
+### v2 DSP engines, spaces, mastering & game export
+
+- **6 recording-fitted engines:** `core` (fitcore phase 5), `air`, `rotary`, `granular`, `liquids`, and `solids` (77 object/action presets with per-preset calibration), wired through the evidence-gated resolver (`src/orb/render/resolve_table.tsv`) with calibrated per-engine `LEVEL_CONTROLS` and far stand-ins removed.
+- **31 ambience beds:** 13 legacy + 18 new layered beds (`orb.render.beds`), with 11 active by evidence against real recordings (`office_hvac`, `server_room`, `airplane_cabin`, `car_interior`, `blizzard`, `cafe`, `kitchen`, `workshop`, `subway`, `cave`, `campfire`) and 7 kept as candidates with stand-ins.
+- **Release gates:**
+  - `scripts/eval_noise.py`: **`targets: OK`** (all roles, 31 beds, and 15 spaces).
+  - `scripts/eval_space.py`: **`targets: OK`** (all 15 spaces, T20, DRR, coherence, 0 clicks).
+  - `scripts/eval_pack.py --after`: **`pack targets: OK`** (31/31 seamless bed loops, 15/15 variation sets).
+  - `python -m orb.export examples/game-demo/pack.json` + `eval_pack.py --pack` + `ORB_PACK_DIR=... node --test`: **`pack targets: OK`**, **24/24** Node Web Audio runtime & game-demo tests passing (0 skipped, 0 failed).
+  - `scripts/eval_master.py --quick` (105 clips × 5 presets): all ITU-R BS.1770 / EBU R128 meter, true-peak, limiter, dither, pyloudnorm (`0.0033 LU` mean diff), pack-mode, and float/16-bit noise checks pass with **0 clicks added** and **0 true-peak violations**. Two high-crest layered beds (`cafe` −0.71 LU, `harbor` −0.42 LU) stop at the 6 dB GR cap under `streaming` (−14 LUFS) while hitting 0.00 LU under `mobile`/`ebu`/`atsc`/`game`, and `bed/airplane_cabin_default` sits at −52.4 dBFS unmastered (2.4 dB under the −50 dBFS limit vs 3 dB margin gate, with 0.0 dB added by mastering).
+  - `tests/test_render_baseline.py`: **bit-identical**; `tests/test_render_baseline_v11.py`: 168 cases (re-recorded for active solids & removed far stand-ins); full `pytest` suite: **2,836 tests, 0 failures** (with fresh `ORB_FIT_CACHE`).
 
 ## Realism pass: 30 natural and foley roles rebuilt (2026-11-17)
 
@@ -42,6 +87,19 @@ Judges, seeds 0–5 per role. AST: mean probability of the role's AudioSet label
 Unchanged (not reworked): door_slam, knock, explosion, metal_clang, wood_creak, sword_clash, car_horn
 
 Still weak: wind (AST hears waves), engine, clock tick (heard as a wood block), can opening (CLAP rank worse, 2.0 → 4.2), and the frog's bullfrog and peeper variants. Tests: 406 passed, 1 skipped (`test_natural`, `test_foley`, `test_render_baseline`).
+
+## Planner v9: 120 roles (2026-11-24)
+
+Planner v9 (`configs/planner_v9.json`) plans with the 120 roles of the v2 kits, up from 47. It has the same architecture as v8. The vocabulary grows 395 → 468 tokens and the planner now has 5,114,880 params. `scripts/remap_planner_vocab.py` moves v8's extended-texture and no-bed rows to their new ids and starts each new role at the mean of the old role rows; training then warm-starts from that checkpoint. The training set is 450k rows: 150k grammar pairs (`gen_scores.py --n 150000 --no-music --seed 2`) and 300k free-text pairs (`gen_freetext.py --n 300000 --seed 11`). The run was 60k steps on one H100 80GB (RunPod, deleted afterwards). The best checkpoint is step 59000, with val CE 0.017 on `data/heldout_v8.jsonl` (v8: 0.036). v8 is kept as `weights/planner_v8.pt`.
+
+| set | v8, raw text | **v9, raw text** |
+|---|---|---|
+| our set, all 209 | 58.4% | **66.0%** |
+| our set, test half (107) | 58.9% | **63.6%** |
+| blind set (40) | 70.0% | **87.5%** |
+| grammar captions, `heldout_v7.jsonl` (500) exact | **100%** | 99.6% (498/500) |
+
+On the blind set, v9 passes the "no extras" check on 87.5% of prompts (v8: 75%) and gets 95% of roles. By tag on our set, v9 scores counts 53% (v8 20%), sequences 43% (30%), typos 83% (72%), synonyms 80% (70%), scenes 68% (59%), UI/game 64% (58%), word order 85% (77%) and plain 74% (74%). Long mixed prompts stay at 15%. Two of the 500 grammar captions now decode one field wrong.
 
 ## Planner v8: plain-text prompts (2026-11-17)
 

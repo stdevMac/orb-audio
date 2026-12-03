@@ -1,5 +1,5 @@
 {
- "version": "0.1.0",
+ "version": "2.0.0",
  "sample_rate": 48000,
  "renderer": "84de95c4ed2c",
  "detail": "458b8207659e",
@@ -52289,12 +52289,12 @@
   "video": true,
   "poster": true
  },
- "py": "339315f9b06d",
+ "py": "1ab09d14ec4a",
  "planner": {
   "index": "assets/planner/planner.json",
   "bin": "assets/planner/planner.q8.bin",
-  "v": "2b34c7c40f6d",
-  "params": 5096192,
-  "bytes": 5141014
+  "v": "2349adf9dae7",
+  "params": 15033216,
+  "bytes": 15121350
  }
 }

@@ -1,0 +1,29 @@
+{
+  "_note": "v11 big (experiment): from scratch, d 384 x 8 layers x 6 heads, 1536 context: about 14.2M parameters in the blocks, about 15M with the 675-token embedding and the position table. Same v11 mix as planner_v11_ft. It ships only if it beats planner_v11_ft on the natural development set (v11_natural_dev) and does not lose on the held-out set. 60k steps x batch 64 = 3.84M rows. Restart a killed run with the same command plus --resume auto.",
+  "data": "data/planner_v11_train.jsonl",
+  "val_data": "data/planner_v11_val.jsonl",
+  "out": "runs/planner_v11_big",
+  "device": "auto",
+  "amp": "auto",
+  "seed": 0,
+  "max_len": 1536,
+  "batch_size": 64,
+  "epochs": 10,
+  "max_steps": 60000,
+  "lr": 0.0003,
+  "warmup": 2000,
+  "weight_decay": 0.1,
+  "workers": 6,
+  "log_every": 50,
+  "eval_every": 1000,
+  "eval_batches": 63,
+  "save_every": 1000,
+  "keep_last": 3,
+  "model": {
+    "d": 384,
+    "layers": 8,
+    "heads": 6,
+    "ctx": 1536,
+    "dropout": 0.1
+  }
+}

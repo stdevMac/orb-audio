@@ -247,12 +247,95 @@
 
   let actx = null;
   const decoded = new Map();
-  const player = { source: null, onEnd: null, onTick: null, start: 0, dur: 0, raf: 0, token: null };
+  const player = { source: null, fb: null, fbUrl: null, onEnd: null, onTick: null, start: 0, dur: 0, raf: 0, token: null, seq: 0 };
 
   function audio() {
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === "suspended") actx.resume();
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      // iOS can interrupt audio (a call, Siri): re-start whenever it drops out.
+      actx.addEventListener("statechange", () => {
+        if (actx.state === "interrupted" || actx.state === "suspended") {
+          const p = actx.resume();
+          if (p && p.then) p.catch(() => {});
+        }
+      });
+    }
+    if (actx.state === "suspended") {
+      const p = actx.resume();
+      if (p && p.then) p.catch(() => {});
+    }
     return actx;
+  }
+
+  let unlocked = false;
+  const unlockEvents = ["pointerdown", "touchend", "keydown"];
+
+  /** A tiny silent WAV; the fallback <audio> element plays it during the
+   * unlock gesture so iOS latches onto that SAME element and lets a later
+   * play() (outside any gesture) actually sound. */
+  let primeWavUrl = null;
+  function primeFallbackUrl() {
+    if (primeWavUrl) return primeWavUrl;
+    const pcm = new Float32Array(100);
+    primeWavUrl = URL.createObjectURL(wavBlob(pcm, 1, 8000));
+    return primeWavUrl;
+  }
+
+  /** The first touch/click/key on the page must also be the moment the
+   * AudioContext is created and started: iOS Safari otherwise leaves a lazily
+   * created context suspended and refuses to start it. Runs synchronously in
+   * a capture listener, and is safe to call from any play-triggering handler. */
+  function unlockAudio() {
+    const ctx = audio();
+    try {
+      // Play "media" audio even with the ring/silent switch on (Safari 16.4+).
+      if (navigator.audioSession && navigator.audioSession.type !== "playback") {
+        navigator.audioSession.type = "playback";
+      }
+    } catch (_) { /* not supported */ }
+    if (!unlocked) {
+      unlocked = true;
+      for (const ev of unlockEvents) document.removeEventListener(ev, unlockAudio, true);
+      // A silent one-sample buffer: WebKit latches onto a real source.
+      try {
+        const b = ctx.createBuffer(1, 1, ctx.sampleRate);
+        const s = ctx.createBufferSource();
+        s.buffer = b;
+        s.connect(ctx.destination);
+        s.start();
+      } catch (_) { /* ignore */ }
+      // Prime the HTML <audio> fallback inside the gesture: iOS only lets an
+      // element play later (outside a gesture) if it played during one.
+      try {
+        const el = fallbackAudio();
+        if (!el.src) el.src = primeFallbackUrl();
+        const p = el.play();
+        if (!p || !p.then) el.pause();
+        else {
+          el.onended = () => { try { el.pause(); } catch (_) {} };
+          p.then(() => { try { el.pause(); } catch (_) { /* ignore */ } })
+            .catch(() => { /* rejected: no audible output is expected here */ });
+        }
+      } catch (_) { /* ignore */ }
+    }
+    if (ctx.state !== "running") {
+      const p = ctx.resume();
+      if (p && p.then) p.catch(() => {});
+    }
+    return ctx;
+  }
+
+  /** Attached before any gesture can land: creates the context on the first
+   * pointerdown/touchend/keydown (capture phase) and re-starts audio when the
+   * tab becomes visible again. */
+  function installAudioUnlock() {
+    for (const ev of unlockEvents) document.addEventListener(ev, unlockAudio, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && actx && actx.state !== "running") {
+        const p = actx.resume();
+        if (p && p.then) p.catch(() => {});
+      }
+    });
   }
   async function loadBuffer(url) {
     if (decoded.has(url)) return decoded.get(url);
@@ -279,10 +362,19 @@
     return buf;
   }
   function stop() {
+    player.seq++;                       // invalidate any in-flight resume
     if (player.source) {
       player.source.onended = null;
       try { player.source.stop(); } catch (_) { /* already stopped */ }
       player.source = null;
+    }
+    if (player.fb) {
+      const el = player.fb;
+      player.fb = null;
+      el.onended = el.onerror = null;
+      try { el.pause(); } catch (_) { /* ignore */ }
+      if (player.fbUrl) { try { URL.revokeObjectURL(player.fbUrl); } catch (_) {} player.fbUrl = null; }
+      try { el.removeAttribute("src"); el.load(); } catch (_) { /* ignore */ }
     }
     cancelAnimationFrame(player.raf);
     const end = player.onEnd;
@@ -292,9 +384,15 @@
     if (end) end();
   }
   /** Play a buffer. onTick(progress 0..1, seconds) runs every frame. */
-  function play(buffer, token, onTick, onEnd) {
+  async function play(buffer, token, onTick, onEnd) {
     stop();
     const ctx = audio();
+    const seq = ++player.seq;
+    if (ctx.state !== "running") {
+      try { await ctx.resume(); } catch (_) { /* fall through to the fallback */ }
+    }
+    if (player.seq !== seq) return;    // a newer play/stop landed while resuming
+    if (ctx.state !== "running") return playFallback(buffer, token, onTick, onEnd);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
@@ -311,6 +409,64 @@
     const tick = () => {
       if (player.source !== src) return;
       const t = ctx.currentTime - player.start;
+      if (player.onTick) player.onTick(clamp(t / player.dur, 0, 1), t);
+      player.raf = requestAnimationFrame(tick);
+    };
+    player.raf = requestAnimationFrame(tick);
+  }
+
+  let fbAudio = null;
+  function fallbackAudio() {
+    if (!fbAudio) {
+      fbAudio = document.createElement("audio");
+      fbAudio.setAttribute("playsinline", "");
+      fbAudio.setAttribute("webkit-playsinline", "");
+      fbAudio.hidden = true;
+      fbAudio.style.display = "none";
+      fbAudio.preload = "auto";
+      fbAudio.src = primeFallbackUrl();   // silent: ready for the unlock gesture
+      fbAudio.load();
+      document.body.appendChild(fbAudio);
+    }
+    return fbAudio;
+  }
+
+  /** Web Audio refused to run (iOS kept it suspended): play the same buffer
+   * through a hidden <audio> element so the cue is always audible. Ticks and
+   * onEnd still fire, so the waveform and play icon keep behaving. Reuses the
+   * element primed during the unlock gesture, so iOS lets play() through. */
+  function playFallback(buffer, token, onTick, onEnd) {
+    const el = fallbackAudio();
+    const url = URL.createObjectURL(bufferWav(buffer));
+    player.fb = el;
+    player.fbUrl = url;
+    player.source = null;
+    player.token = token;
+    player.onTick = onTick;
+    player.onEnd = onEnd;
+    player.dur = buffer.duration;
+    player.start = performance.now() / 1000;
+    const done = () => {
+      if (player.fb !== el) return;
+      player.fb = null;
+      el.onended = el.onerror = null;
+      try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+      player.fbUrl = null;
+      try { el.pause(); } catch (_) { /* ignore */ }
+      el.removeAttribute("src");
+      // Re-arm the silent prime so the element stays playable in a gesture.
+      try { el.src = primeFallbackUrl(); el.load(); } catch (_) { /* ignore */ }
+      stop();
+    };
+    el.onended = done;
+    el.onerror = done;
+    el.src = url;
+    el.load();
+    const p = el.play();
+    if (p && p.catch) p.catch(done);
+    const tick = () => {
+      if (player.fb !== el) return;
+      const t = performance.now() / 1000 - player.start;
       if (player.onTick) player.onTick(clamp(t / player.dur, 0, 1), t);
       player.raf = requestAnimationFrame(tick);
     };
@@ -964,7 +1120,7 @@
       for (const w of list.slice(0, 6)) {
         const c = el("button", "gen-chip", w);
         c.type = "button";
-        c.addEventListener("click", () => { input.value = w; submit(); });
+        c.addEventListener("click", () => { unlockAudio(); input.value = w; submit(); });
         chipsEl.appendChild(c);
       }
     }
@@ -972,6 +1128,7 @@
 
     const redraw = (p = -1) => result && drawWave(wave, result.res, { progress: p });
     function playResult() {
+      unlockAudio();
       if (!result) return;
       play(result.buffer, "gen", (p) => redraw(p), () => { setPlayIcon(playBtn, false); redraw(); });
       setPlayIcon(playBtn, true);
@@ -980,6 +1137,7 @@
     const download = (r) => saveBlob(wavBlob(r.res.pcm, r.res.channels, r.res.sampleRate), fileName(r));
 
     function submit() {
+      unlockAudio();
       const text = input.value.trim();
       if (!text) {
         say("gen.empty");
@@ -1008,6 +1166,7 @@
     }
 
     async function run(caption, viaHelper, keepHelper = false, shown = null, english = null) {
+      unlockAudio();
       if (busy) return;
       caption = caption.trim();
       if (!caption) return;
@@ -1113,6 +1272,7 @@
         const draw = (p = -1) => drawWave(cv, r.res, { progress: p, bars: 24 });
         const token = `hist-${r.id}`;
         pb.addEventListener("click", () => {
+          unlockAudio();
           if (player.token === token) return stop();
           play(r.buffer, token, (p) => draw(p), () => { setPlayIcon(pb, false); draw(); });
           setPlayIcon(pb, true);
@@ -1145,6 +1305,7 @@
     wave.addEventListener("click", () => (player.token === "gen" ? stop() : playResult()));
     $("#gen-dl").addEventListener("click", () => { if (result) download(result); });
     againBtn.addEventListener("click", async () => {
+      unlockAudio();
       if (!result || busy) return;
       busy = true;
       againBtn.disabled = go.disabled = true;
@@ -1240,6 +1401,7 @@
       const btn = $(".play", card);
       const redraw = (p = -1) => drawWave(canvas, cue, { progress: p, bars: small ? 28 : 40 });
       const start = async (fromChain) => {
+        unlockAudio();
         if (!fromChain && chain) stopChain();
         if (player.token === cue.name && !fromChain) return stop();
         try {
@@ -1296,6 +1458,7 @@
       cards.get(list[i + 1].name).start(true);
     }
     playAll.addEventListener("click", () => {
+      unlockAudio();
       if (chain) { stopChain(); stop(); return; }
       const list = visible();
       if (!list.length) return;
@@ -1956,6 +2119,7 @@
 
     /* -- audio ------------------------------------------------------- */
     async function playCurrent() {
+      unlockAudio();
       const s = st;
       try {
         const buf = s.current.buffer || (s.current.buffer = await loadBuffer(s.current.url));
@@ -2226,6 +2390,7 @@
     document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
   }
 
+  installAudioUnlock();   // attach before the first gesture so iOS can start audio
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();

@@ -51,13 +51,13 @@
     "agents.kicker": "Para agentes",
     "agents.h2": "Hecho para agentes.",
     "agents.p": "Añade ORB como servidor MCP y tu agente podrá ponerle sonido a una escena, revisar la auditoría y cambiar un solo campo en lugar de regenerarlo todo.",
-    "num.1": "parámetros del planificador, 20.4&nbsp;MB. Corre en esta página.",
+    "num.1": "parámetros del planificador (15.1&nbsp;MB int8). Corre en esta página.",
     "num.2": "pasada de detalle opcional, 36.3&nbsp;MB, CC&nbsp;BY-NC&nbsp;4.0. Solo Python.",
     "num.3": "estéreo, cada evento colocado a la muestra",
     "num.4": "es todo lo que necesita el renderizador DSP",
     "foot.model": "Modelo",
-    "foot.note": "Límites honestos: ORB sintetiza, no graba, así que un portazo real sigue ganando. 47 roles de sonido (pájaros, truenos, pasos, interfaz y más) y 13 fondos; sin música y sin voces. El planificador lee su gramática de descripciones con exactitud y las palabras sueltas lo mejor que puede (en torno al 60–70% de las pruebas salen del todo bien; si pides un sonido para el que no tiene rol, puede inventar el más cercano). En español traducimos las palabras de sonido más comunes al inglés antes de planificar. El asistente de segunda opinión son reglas de palabras clave. El modelo de detalle es sutil: pasa el control de ruido pero no llega a su objetivo de restauración del 10% (+0.84%), y tarda decenas de segundos por sonido en una CPU.",
-    "foot.meta": "ORB 0.1.0 · todos los sonidos de esta página se sintetizaron a partir de una partitura JSON · fotos del vídeo de Theo Tab y Ales Nesetril en Unsplash; <a href=\"https://github.com/stdevMac/orb-audio/blob/main/NOTICE\" rel=\"noopener\">créditos</a>",
+    "foot.note": "Límites honestos: ORB sintetiza, no graba, así que una grabación real sigue ganando en timbre. 147 roles de sonido, eventos composicionales de acción/objeto/material, 31 fondos y 8 salas acústicas; sin música y sin voces (las voces se rechazan). Fuerte en SFX, ambientes, salas/distancia, secuencias contadas y paquetes para juegos; los guiones narrativos largos de varias frases siguen siendo trabajo futuro.",
+    "foot.meta": "ORB 2.0.0 · todos los sonidos de esta página se sintetizaron a partir de una partitura JSON · fotos del vídeo de Theo Tab y Ales Nesetril en Unsplash; <a href=\"https://github.com/stdevMac/orb-audio/blob/main/NOTICE\" rel=\"noopener\">créditos</a>",
   };
 
   const attr = {

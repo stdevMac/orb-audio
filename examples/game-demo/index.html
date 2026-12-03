@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Brook Cabin: ORB game pack demo</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #1c1b20; color: #f4f1ea; font: 14px system-ui, sans-serif; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+  #bar { display: flex; gap: 18px; align-items: center; padding: 8px 14px; flex-wrap: wrap; background: #26252b; }
+  #bar label { display: flex; gap: 6px; align-items: center; }
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(20,19,24,0.88); }
+  #start button { font: inherit; font-size: 18px; padding: 14px 28px; border-radius: 8px; border: 0; background: #d8452e; color: #fff; cursor: pointer; }
+  #start p { max-width: 34em; text-align: center; opacity: 0.8; }
+  #err { color: #ff8a7a; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="view"></canvas>
+  <div id="bar">
+    <span>WASD / arrows to walk</span>
+    <label>sfx <input id="v-sfx" type="range" min="0" max="1" step="0.05" value="1"></label>
+    <label>ui <input id="v-ui" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+    <label>ambience <input id="v-ambience" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+    <span id="err"></span>
+  </div>
+</div>
+<div id="start"><div style="text-align:center">
+  <button id="go">Start</button>
+  <p>Walk over snow, gravel, the metal footbridge and the cabin floor. Walk into the door to open it.
+     Pick up the six coins. Inside, the brook gives way to the hearth.</p>
+</div></div>
+<script src="../../runtime/orb-audio.js"></script>
+<script src="game.js"></script>
+<script>
+(function () {
+  const canvas = document.getElementById("view");
+  const ctx = canvas.getContext("2d");
+  const err = document.getElementById("err");
+  const audio = new OrbAudio();
+  const keys = {};
+  const map = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
+  addEventListener("keydown", (e) => { if (map[e.code]) { keys[map[e.code]] = true; e.preventDefault(); } });
+  addEventListener("keyup", (e) => { if (map[e.code]) keys[map[e.code]] = false; });
+  addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
+
+  let game = null, last = 0;
+  function frame(t) {
+    const dt = Math.min(0.05, (t - last) / 1000 || 0);
+    last = t;
+    // canvas sizes are integers: compare rounded sizes, or a fractional devicePixelRatio (1.25, 1.5)
+    // resizes (and clears) the canvas on every frame
+    const dpr = devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    game.update(dt, keys);
+    game.render(ctx, canvas.width, canvas.height);
+    requestAnimationFrame(frame);
+  }
+
+  document.getElementById("go").addEventListener("click", async () => {
+    const btn = document.getElementById("go");
+    btn.disabled = true; btn.textContent = "Loading sounds...";
+    try {
+      // resume inside the click (the user gesture), but do not wait for it: a browser that keeps the
+      // context suspended (no audio device, a muted tab) would otherwise hang here for ever
+      audio.resume().catch(() => {});
+      await audio.load("pack/manifest.json");
+    } catch (e) {
+      btn.textContent = "Could not load pack/manifest.json";
+      err.textContent = String(e.message || e) + " (render the pack first: see README.md)";
+      return;
+    }
+    for (const b of ["sfx", "ui", "ambience"]) {
+      const el = document.getElementById("v-" + b);
+      audio.setBusVolume(b, +el.value);
+      el.addEventListener("input", () => audio.setBusVolume(b, +el.value));
+      el.addEventListener("change", () => audio.play("ui_click"));
+    }
+    // headroom: every pack file peaks near -3 dBTP, and a coin on top of a footstep, a UI blip and the hearth
+    // summed above full scale in the browser check (+0.2 dBFS); the master bus at 0.7 (-3 dB) keeps the mix clean
+    audio.setBusVolume("master", 0.7);
+    audio.play("ui_click");
+    if (audio.context.state && audio.context.state !== "running") {
+      // still suspended (some mobile browsers want a second touch): say so, and resume on the next one
+      err.textContent = "Sound is paused by the browser: tap or press a key to turn it on.";
+      const again = () => audio.resume().then(() => { if (audio.context.state === "running") err.textContent = ""; }, () => {});
+      addEventListener("pointerdown", again, { once: true });
+      addEventListener("keydown", again, { once: true });
+    }
+    document.getElementById("start").remove();
+    game = BrookCabin.createGame({ audio, onEvent: (e) => { if (e.error) err.textContent = e.error; } });
+    requestAnimationFrame((t) => { last = t; frame(t); });
+  });
+})();
+</script>
+</body>
+</html>

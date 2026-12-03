@@ -1,0 +1,18 @@
+{
+  "name": "orb-game-demo",
+  "master": "game",
+  "surface_defaults": {"footsteps": "wood"},
+  "sounds": {
+    "step_wood":   {"role": "footsteps_wood",   "dur": 0.4, "variations": 6, "surface_group": "footsteps", "surface": "wood"},
+    "step_gravel": {"role": "footsteps_gravel", "dur": 0.4, "variations": 6, "surface_group": "footsteps", "surface": "gravel"},
+    "step_metal":  {"role": "footsteps_metal",  "dur": 0.4, "variations": 6, "surface_group": "footsteps", "surface": "metal"},
+    "step_snow":   {"role": "footsteps_snow",   "dur": 0.4, "variations": 6, "surface_group": "footsteps", "surface": "snow"},
+    "door_open":   {"role": "door_open_creak",  "dur": 2.0, "variations": 3},
+    "coin_pickup": {"role": "coin_drop",        "dur": 1.2, "variations": 5},
+    "bump":        {"role": "impact",           "dur": 0.7, "variations": 4, "gain_db": -9.0},
+    "ui_select":   {"role": "ui_pop",           "dur": 0.16, "variations": 4, "bus": "ui"},
+    "ui_click":    {"role": "click",            "dur": 0.1, "variations": 4, "bus": "ui"},
+    "amb_brook":   {"bed": "stream", "duration": 16.0},
+    "amb_hearth":  {"bed": "fire",   "duration": 16.0}
+  }
+}

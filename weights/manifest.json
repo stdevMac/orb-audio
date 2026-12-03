@@ -1,8 +1,8 @@
 {
   "files": {
     "planner.pt": {
-      "sha256": "4327864eff1a26f5b79497e61a9dbc76bd97527189ed81463f6c90a3f35b235c",
-      "bytes": 20407139
+      "sha256": "7e1a9d1063160222e5394846edfee6e8f8eb3cce7800d0bb4f0f86c2013df5e4",
+      "bytes": 61204361
     },
     "detail.pt": {
       "sha256": "5c59ae5271733cf00015f1ff8803d8ef0749aa41e02c984c1e567896da8acaf1",
@@ -10,10 +10,10 @@
     }
   },
   "params": {
-    "planner": 5096192,
+    "planner": 15033216,
     "detail": 9064387,
-    "total": 14160579
+    "total": 24097603
   },
-  "planner_step": 39000,
-  "planner_vocab": 395
+  "planner_step": 60000,
+  "planner_vocab": 675
 }

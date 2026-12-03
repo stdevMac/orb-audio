@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import random
 from pathlib import Path
 
@@ -20,7 +21,10 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def get_device() -> torch.device:
+def get_device(prefer: str | None = None) -> torch.device:
+    """cuda, then mps, then cpu; `prefer` ('cpu', 'cuda:1' ...) overrides."""
+    if prefer and prefer != "auto":
+        return torch.device(prefer)
     if torch.cuda.is_available():
         return torch.device("cuda")
     if torch.backends.mps.is_available():
@@ -39,18 +43,23 @@ def cosine_lr(step: int, total: int, base_lr: float, warmup: int = 100, min_rati
     return base_lr * (min_ratio + (1 - min_ratio) * 0.5 * (1 + math.cos(math.pi * progress)))
 
 
-def save_checkpoint(path: str | Path, model: torch.nn.Module, optimizer, step: int, cfg: dict) -> None:
+def save_checkpoint(path: str | Path, model: torch.nn.Module, optimizer, step: int, cfg: dict,
+                    extra: dict | None = None) -> None:
+    """Write a checkpoint atomically (a killed run never leaves a half-written file)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
     torch.save(
         {
             "model": model.state_dict(),
             "optimizer": optimizer.state_dict() if optimizer is not None else None,
             "step": step,
             "config": cfg,
+            **(extra or {}),
         },
-        path,
+        tmp,
     )
+    os.replace(tmp, path)
 
 
 def load_checkpoint(path: str | Path, model: torch.nn.Module, optimizer=None, map_location="cpu"):
@@ -62,12 +71,14 @@ def load_checkpoint(path: str | Path, model: torch.nn.Module, optimizer=None, ma
 
 
 class CSVLogger:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, append: bool = False):
+        """`append` (a resumed run) keeps the rows already logged."""
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.file = self.path.open("w", newline="")
+        keep = append and self.path.exists() and self.path.stat().st_size > 0
+        self.file = self.path.open("a" if keep else "w", newline="")
         self.writer = csv.writer(self.file)
-        self.header_written = False
+        self.header_written = keep
 
     def log(self, **values) -> None:
         if not self.header_written:

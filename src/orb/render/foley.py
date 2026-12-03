@@ -34,6 +34,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..score import EVENT_ROLES, Event
+from . import modal
 from .dsp import LN1000, TAU, bandlimit, db_to_gain, pan, reverb, saturate
 
 ROLES = ("thunder", "door_slam", "knock", "footsteps", "water_drop", "explosion")
@@ -281,7 +282,7 @@ def _thunder(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Gener
     # span more than the event allows, the whole time axis is scaled to fit
     # (a power below 1 keeps the opening a little more spread out).
     t_real = (r - r.min()) / C_AIR
-    onset = 0.03
+    onset = 0.0
     span = max(0.4, K['span'] * dur)
     t_max = float(t_real.max()) + 1e-9
     t_arr = onset + (span * (t_real / t_max) ** K['t_pow'] if t_max > span else t_real) + offsets
@@ -454,15 +455,21 @@ def _knock(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Generat
     raps = 2 + seed % 2
     size = (1.0, 0.85, 1.2)[(seed // 2) % 3]
     f0 = float(p["f0"]) / size * crng.uniform(0.95, 1.05)
-    ratios = np.array((1.0, 1.59, 2.14, 2.65, 3.61, 4.43)) * crng.uniform(0.97, 1.03, 6)
-    t60 = (0.10, 0.08, 0.06, 0.045, 0.035, 0.025)
-    gains = (1.0, 0.85, 0.7, 0.5, 0.35, 0.25)
+    # The panel's modes come from fits of real door knocks (modal.FITS
+    # "wood"): the median ratio pattern (a quarter of the measured spread
+    # around it), a T60 that falls with frequency as wood's does (T60 ~
+    # f ** -0.5), the measured gain tilt. The fitted T60s are of recordings
+    # made in rooms, so they carry some of the room's tail; the dry panel
+    # gets half of them (damping 2, the best of a sweep against ESC-50/AST)
+    # and the room comes from the reverb. A door is not a bell: `declank`
+    # keeps any one mode from ringing alone.
+    freqs, t60, gains = modal.declank(*modal.modes("wood", f0, crng, count=8, damping=2.0, spread=0.25), cap=0.25)
 
     # Spacing: a natural knock is 0.12-0.22 s apart; fit them in `dur`.
     gap = float(np.clip((dur - 0.15) / max(1, raps - 1), 0.07, crng.uniform(0.15, 0.21)))
     force = np.zeros(n)
     click = np.zeros(n)
-    tm = 0.002
+    tm = 0.0
     for i in range(raps):
         at = int(tm * sr)
         if at >= n:
@@ -472,7 +479,7 @@ def _knock(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Generat
         force += a * _pulse(n, at, width)
         click += a * _burst(rng, n, at, int(0.003 * sr), 0.0007, sr)
         tm += gap * crng.uniform(0.92, 1.05)
-    panel = _ring(force, f0 * ratios, t60, gains, sr)
+    panel = _ring(force, freqs, t60, gains, sr)
     # the whole door moves a little: one low mode under the panel
     door = _ring(force, (crng.uniform(55, 75) / size,), (0.12,), (1.0,), sr)
     click = bandlimit(click, sr, 1200.0, 6000.0, order=4)
@@ -524,7 +531,7 @@ def _footsteps(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Gen
         s, e = _step_env(n, sr, at, rise, tau, length)
         dst[s : s + len(e)] += a * e
 
-    tm = crng.uniform(0.02, 0.12)
+    tm = 0.0
     step = 0
     while tm < dur - 0.2 or step == 0:
         foot = step % 2
@@ -649,7 +656,7 @@ def _water_drop(ev: Event, sr: int, rng: np.random.Generator, crng: np.random.Ge
     n_ev = max(1, int(ev.dur * sr))
     # everything has died away within 0.6 s: render that much, then pad
     n = min(n_ev, int(0.6 * sr))
-    t0 = 0.004
+    t0 = 0.0
     if seed % 2 == 0:
         # drip: a 3-4 mm drop, bubble ~1 mm: 1.2 - 2.6 kHz
         f0 = crng.uniform(1200.0, 2600.0)
@@ -746,37 +753,191 @@ def _smooth_lowpass(x: np.ndarray, sr: int, f_pass: float = HI_PASS, f_stop: flo
     return np.fft.irfft(np.fft.rfft(np.pad(x, (pad, pad)), m) * mag, m)[pad : pad + n]
 
 
-def _edges(x: np.ndarray, sr: int) -> np.ndarray:
-    """Raised-cosine fades: 1.5 ms in, 12 ms out, both ends exactly zero."""
+def _edges(x: np.ndarray, sr: int, fade_in: float = 0.0015) -> np.ndarray:
+    """Raised-cosine fades: `fade_in` in, 12 ms out, both ends exactly zero."""
     n = len(x)
-    a = min(n, max(2, int(0.0015 * sr)))
+    a = min(n, max(2, int(fade_in * sr)))
     b = min(n, max(2, int(0.012 * sr)))
     x[:a] *= 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, a))
     x[-b:] *= 0.5 + 0.5 * np.cos(np.linspace(0.0, np.pi, b))
     return x
 
 
-def _finish(x: np.ndarray, sr: int) -> np.ndarray:
+# -- air (1.1 full band) --------------------------------------------------------
+# Every generator is band-limited (most to 9 kHz) and `_finish` caps at 12 kHz,
+# which killed the fizz but left everything dull next to a real recording.
+# Rather than open the synthesis up again, each role that has air in real life
+# gets an "air" band the way audio codecs rebuild their top octave: noise from
+# 11 to 19 kHz, shaped in time by the clip's own 5-9 kHz envelope, so it lives
+# only on the sound's own attacks and textures (silence stays silent; no hiss
+# floor) and is set to the level of the matching ESC-50 class (median energy
+# above 12 kHz, in dB of the total). Roles not listed keep the 12 kHz cap.
+# Full band (roadmap 1.1). Most generators stop near 9 kHz and the chain caps
+# everything at 12 kHz. A role here gets an "air" band (11-19 kHz noise that
+# follows the clip's own 5-9 kHz envelope), rolling off like a recording, and
+# never louder at 12-16 kHz than the clip's own 8-12 kHz.
+#
+# Only roles whose real top octave is diffuse noise are here. Judged by CLAP
+# similarity to the ESC-50 class (AST hears nothing above 8 kHz), air helped
+# applause (0.355 -> 0.431), footsteps (0.249 -> 0.271) and waves (0.554 ->
+# 0.564), and hurt every transient role tried (knock, clicks, typing, clock
+# tick, splash, glass, fireworks, can, pouring water, wind) by 0.01-0.07,
+# whether the air was noise or harmonics of the clip itself: a real click's
+# top octave is the impulse, not a halo around it. Those keep the cap.
+#
+# role -> (air level asked of _air on the dry clip, ESC-50 class median), dB
+# of energy above 12 kHz; ESC-50 measured on active frames, calibrated over
+# seeds 0-5. Footsteps' own 8-12 kHz is dull, so it lands under its median.
+AIR: dict[str, tuple[float, float]] = {
+    "footsteps": (-22.5, -27.7),
+    "wave_crash": (-20.6, -27.6),
+    "applause": (-20.7, -28.7),
+}
+AIR_DB: dict[str, float] = {r: v[0] for r, v in AIR.items()}
+# role -> dB the air falls from 12-16 kHz to 16-20 kHz (ESC-50 class median;
+# sea waves measure -26, many of those recordings stop at 16 kHz: -15 here).
+AIR_TILT: dict[str, float] = {"footsteps": -9.4, "wave_crash": -15.0, "applause": -10.0}
+AIR_LO, AIR_HI = 11000.0, 19000.0  # the air band (raised-cosine edges 1.5 kHz wide)
+AIR_SHELF = 3.0  # dB the air's 12-16 kHz stays under the clip's own 8-12 kHz
+AIR_STOP = 20000.0  # the final low-pass of an air role: flat to 18.5 kHz, zero at 20 kHz
+
+
+def _cos_band(x: np.ndarray, sr: int, lo: float, hi: float, edge: float = 1500.0, pad: int = 2048,
+              tilt: float = 0.0) -> np.ndarray:
+    """Zero-phase band-pass with raised-cosine skirts `edge` Hz wide (no ringing).
+    `tilt` dB per 4 kHz, 0 dB at 14 kHz: the roll-off of a real recording."""
+    n = len(x)
+    m = n + 2 * pad
+    f = np.fft.rfftfreq(m, 1.0 / sr)
+    up = np.clip((f - (lo - edge)) / edge, 0.0, 1.0)
+    dn = np.clip(((hi + edge) - f) / edge, 0.0, 1.0)
+    mag = (0.5 - 0.5 * np.cos(np.pi * up)) * (0.5 - 0.5 * np.cos(np.pi * dn))
+    if tilt:
+        mag = mag * 10.0 ** (tilt * (f - 14000.0) / 4000.0 / 20.0)
+    return np.fft.irfft(np.fft.rfft(np.pad(x, (pad, pad)), m) * mag, m)[pad : pad + n]
+
+
+def _air(x: np.ndarray, sr: int, db: float, seed: int, tilt: float = 0.0) -> np.ndarray:
+    """`x` plus an air band at `db` (energy above 12 kHz / total, in dB),
+    rolling off `tilt` dB per 4 kHz, and never louder at 12-16 kHz than
+    the clip's own 8-12 kHz less AIR_SHELF dB (a rising shelf is hiss)."""
+    n = len(x)
+    if n < 256 or sr < 2 * (AIR_HI + 1500.0):
+        return x
+    # the envelope of the clip's own top band, 2 ms smoothing, gated 50 dB down
+    src = _cos_band(x, sr, 5000.0, 9000.0)
+    w = np.hanning(max(3, int(0.002 * sr)))
+    env = np.sqrt(np.convolve(src * src, w / w.sum(), mode="same"))
+    peak = float(env.max())
+    if peak <= 0.0:
+        return x
+    env = np.maximum(env - peak * 10 ** (-50 / 20), 0.0)
+    rng = np.random.default_rng((seed * 1_597_334_677 + 0xA1B) & 0xFFFFFFFF)
+    air = _cos_band(rng.standard_normal(n) * env, sr, AIR_LO, AIR_HI, tilt=tilt)
+    e_air = float(np.dot(air, air))
+    if e_air <= 0.0:
+        return x
+    r = 10.0 ** (db / 10.0)
+    e_x = float(np.dot(x, x))
+    g2 = e_x * r / max(1.0 - r, 1e-6) / e_air
+    lo = _cos_band(x, sr, 8750.0, 11250.0)
+    hi = _cos_band(air, sr, 12750.0, 15250.0)
+    e_hi = float(np.dot(hi, hi))
+    if e_hi > 0.0:
+        g2 = min(g2, float(np.dot(lo, lo)) * 10.0 ** (-AIR_SHELF / 10.0) / e_hi)
+    return x + air * np.sqrt(g2)
+
+
+# Per-role low-pass: a role listed here is cut at its own frequency instead of
+# the global 12 kHz (flat to `stop - 1500` Hz, zero at `stop`). This is not
+# air: no band is added, the cap only stops cutting what the model already
+# radiates. Opening the cap to 16-20 kHz was measured (CLAP to ESC-50, 8
+# seeds) on every bright role and lowered the score for all but footsteps
+# (heel and grit clicks: +0.012); everywhere else the brightness has to come
+# from the generator below 12 kHz.
+HI_CAP: dict[str, float] = {"footsteps": 16000.0}
+
+
+def _stop(role: str) -> tuple[float, float]:
+    """(flat-to, zero-at) of a role's final low-pass."""
+    f = HI_CAP.get(role)
+    return (f - 1500.0, f) if f else (HI_PASS, HI)
+
+
+def _finish(x: np.ndarray, sr: int, stop: tuple[float, float] = (HI_PASS, HI)) -> np.ndarray:
     """High-pass, smooth low-pass (after every envelope and attack), remove
     DC, and fade both ends to exactly zero."""
     x = bandlimit(x, sr, LO, None, order=4)
-    x = _smooth_lowpass(x, sr)
+    x = _smooth_lowpass(x, sr, *stop)
     return _edges(x - x.mean(), sr)
 
 
-def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: int, tail: bool) -> np.ndarray:
-    """Render one foley event to stereo, shape (n, 2). See `render_event`."""
+# Objects whose pitch is fixed: a phone, an alarm, a horn or a bell sounds the
+# same note every time, and a struck metal object keeps its modes (only where
+# it is hit changes). These vary in tilt and level only. (A coin dropped again
+# is usually another coin, so coin_drop does change pitch.)
+FIXED_PITCH = frozenset({"phone_ring", "clock_alarm", "car_horn", "siren", "church_bell", "engine", "clock_tick",
+                         "metal_clang", "sword_clash", "camera_shutter"})
+
+
+def _round_robin(left: np.ndarray, right: np.ndarray, sr: int, seed: int, idx: int, hit: int, role: str = ""):
+    """The same object struck again: a little higher or lower (pitch 1-3 %),
+    a little brighter or darker (a gentle tilt), a little louder or softer
+    (up to 1 dB). Hit 0 is returned untouched. Its own random stream, so the
+    object (the variant, the modes) is exactly the first hit's. No timing
+    jitter: an event still starts at its `t`. `FIXED_PITCH` roles keep their
+    pitch."""
+    if hit <= 0:
+        return left, right
+    r = np.random.default_rng((seed * 2_246_822_519 + idx * 3_266_489_917 + hit * 668_265_263) & 0xFFFFFFFF)
+    ratio = 1.0 + r.choice((-1.0, 1.0)) * r.uniform(0.01, 0.03)
+    tilt = r.uniform(-0.25, 0.25)
+    gain = 10.0 ** (r.uniform(-1.0, 1.0) / 20.0)
+
+    def vary(x: np.ndarray) -> np.ndarray:
+        n = len(x)
+        # play it back `ratio` times faster from sample 0, so the onset stays put
+        y = x if role in FIXED_PITCH else np.interp(np.arange(n) * ratio, np.arange(n), x, right=0.0)
+        lp = bandlimit(y, sr, None, 2500.0, order=2)
+        return gain * (y + tilt * (y - lp))  # tilt > 0 brighter, < 0 darker
+
+    return vary(left), vary(right)
+
+
+def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: int, tail: bool,
+                 hit: int = 0) -> np.ndarray:
+    """Render one foley event to stereo, shape (n, 2). See `render_event`.
+
+    `hit` > 0 is a repeat of the same object in the cue (see `_round_robin`)."""
     idx = EVENT_ROLES.index(ev.role)
     # The variant (distance, surface, door size...) depends on the seed only,
     # not on where the event sits in the cue.
     crng = np.random.default_rng((seed * 2_654_435_761 + idx * 40_503 + 0x0F01E) & 0xFFFFFFFF)
     fn = _FNS.get(ev.role)
-    if fn is None:  # the everyday / nature / action library (v0.3)
+    if fn is None:  # the everyday / nature / action library (v0.3), the game kit (v2), water
+        from .kit_game import FNS as _KIT
+        from .kit_home import FNS as _HOME
+        from .kit_water import FNS as _KW
+        from .kit_machines import FNS as _MACH
+        from .kit_surfaces import FNS as _SURF
+        from .kit_kitchen import FNS as _KK
+        from .kit_street import FNS as _KST
+        from .kit_pocket import FNS as _KP
+        from .kit_furniture import FNS as _KF
+        from .kit_sports import FNS as _KSP
         from .natural import FNS as _NAT
 
-        fn = _NAT[ev.role]
+        fn = (_NAT.get(ev.role) or _KIT.get(ev.role) or _HOME.get(ev.role) or _KW.get(ev.role)
+              or _MACH.get(ev.role) or _SURF.get(ev.role) or _KK.get(ev.role) or _KST.get(ev.role)
+              or _KP.get(ev.role) or _KF.get(ev.role) or _KSP[ev.role])
     left, right = fn(ev, sr, rng, crng, p, int(seed))
-    left, right = _finish(left, sr), _finish(right, sr)
+    left, right = _round_robin(left, right, sr, int(seed), idx, int(hit), ev.role)
+    cap = _stop(ev.role)
+    left, right = _finish(left, sr, cap), _finish(right, sr, cap)
+    air = AIR_DB.get(ev.role)
+    if air is not None:
+        tilt = AIR_TILT.get(ev.role, 0.0)
+        left, right = _air(left, sr, air, int(seed), tilt), _air(right, sr, air, int(seed) + 1, tilt)
     peak = max(float(np.abs(left).max()), float(np.abs(right).max()), 1e-12)
     left, right = left / peak, right / peak
 
@@ -788,9 +949,12 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
         right = reverb(right, sr, decay=decay, wet=wet, seed=s2, tail=tail)
 
     # The reverb follows the band limit; band-limit and fade once more at the
-    # very end, so nothing added after `_finish` can reach past HI.
-    left = _edges(_smooth_lowpass(left, sr), sr)
-    right = _edges(_smooth_lowpass(right, sr), sr)
+    # very end, so nothing added after `_finish` can reach past HI. The onset
+    # is already faded by `_finish`; fading it in again would only delay the
+    # first sample, so this pass fades the tail only.
+    stop = (AIR_STOP - 1500.0, AIR_STOP) if air is not None else cap
+    left = _edges(_smooth_lowpass(left, sr, *stop), sr, fade_in=0.0)
+    right = _edges(_smooth_lowpass(right, sr, *stop), sr, fade_in=0.0)
 
     # Narrow the image as it is panned, then place the mid with the same
     # constant-power law as the mono roles (centre = 0.707 per channel).
@@ -799,3 +963,10 @@ def render_foley(ev: Event, sr: int, rng: np.random.Generator, p: dict, seed: in
     side = 0.5 * (left - right) * width * np.sqrt(0.5)
     out_l, out_r = pan(mid, ev.pan)
     return np.stack([out_l + side, out_r - side], axis=1) * db_to_gain(ev.gain_db)
+
+# home (v0.2): a doorbell's chime bars are tuned; round robin must not detune them.
+FIXED_PITCH = FIXED_PITCH | {"doorbell"}
+# street (v0.2): a bicycle bell's dome and a crossing's tone generator keep their note.
+FIXED_PITCH = FIXED_PITCH | {"bicycle_bell", "traffic_light_beep"}
+# sports (v0.2): a pea whistle is tuned by its chamber; round robin must not detune it.
+FIXED_PITCH = FIXED_PITCH | {"whistle_blow"}

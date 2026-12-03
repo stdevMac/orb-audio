@@ -2,9 +2,9 @@
 
 # ORB
 
-**Sound as code. A from-scratch audio engine for agents: a 5.1M-parameter planner and a NumPy DSP renderer.**
+**Sound as code. A from-scratch audio engine for agents: a 15M-parameter planner and a NumPy DSP renderer.**
 
-Caption in, 48 kHz stereo out: exact to the frame, editable as JSON, no samples, no pretrained weights.
+Caption or plain text in, 48 kHz stereo out: exact to the frame, editable as JSON, no samples, no pretrained weights.
 
 [![tests](https://github.com/stdevMac/orb-audio/actions/workflows/tests.yml/badge.svg)](https://github.com/stdevMac/orb-audio/actions/workflows/tests.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -29,17 +29,18 @@ Caption in, 48 kHz stereo out: exact to the frame, editable as JSON, no samples,
 </div>
 
 ```
-caption ──► planner (5.1M) ──► Spec (JSON) ──► DSP render ──► [detail (9.1M)] ──► WAV + audit
+prompt ──► planner (15.0M) ──► Spec (JSON) ──► DSP engines + space + master ──► WAV / game pack
 ```
 
-- the open engine is a **5.1M-parameter planner (20 MB)** plus NumPy DSP, 48 kHz stereo;
-  the bracketed detail model is optional, separate and non-commercial (see below)
-- planner: **100% exact** on the held-out grammar captions, 0 decode failures; since v8 it also reads plain words (58% of our free-text prompts and 70% of a blind set planned fully right)
-- the DSP path needs **only NumPy**: no torch, no weights, no GPU
-- timing is a property of the score, so it is **exact**
-- every output is an editable **`Spec`**, not a blob
+- the open engine is a **15.0M-parameter planner (58 MB fp32; 15.1 MB int8 in the browser)** plus pure-NumPy DSP engines, 48 kHz stereo; the optional detail model remains separate and non-commercial (see below)
+- **v2 vocabulary (675 tokens):** 147 roles, 31 ambience beds (including 11 recording-fitted layered places), 8 acoustic rooms + near/far distance, compositional `act` events (`action/object/material/on` + calibrated `force/size/tone/rate/pitch`), and explicit `unknown` refusals for unsupported/vocal sounds
+- **planner v11:** `67.2%` exact on `v11_natural_dev` (roles `91.2%`, `n_events 94.1%`, texture `99.3%`, space `99.8%`, `0` decode failures), `78.6%` exact on `heldout_v8`, and one-shot blind pass `72.5%` (`blind`, 40) / `50.0%` (`blind_v2`, 200) / `14.5%` (`blind_v3`, 649; present `60.4%`, counts `84.4%`, space `80.2%`, unknown `74.1%`)
+- **mastering & game audio:** ITU-R BS.1770 LUFS + oversampled true-peak limiter (`streaming`, `mobile`, `ebu`, `atsc`, `game`), seamless loop export (`orb export`), and a zero-dependency Web Audio runtime (`runtime/orb-audio.js`)
+- the DSP path needs **only NumPy**: no torch, no scipy in Pyodide, no GPU
+- timing is a property of the score, so it is **exact**; every output is an editable **`Spec`**, not a blob
 - built for **agents**: ships an MCP server, `orb-mcp`
 - **Apache-2.0** code and planner weights
+- **honest boundaries:** strong at SFX, ambience beds, rooms/distance, counted sequences, and game-audio packs; multi-sentence narrative scripts with complex relative ordering/panning and vocal/speech sounds remain out of scope / future work
 
 ## The idea
 
@@ -294,7 +295,7 @@ Further reading: [`docs/architecture.md`](docs/architecture.md) (how it works),
 [`docs/agents.md`](docs/agents.md) (MCP server and agent workflows),
 [`docs/training.md`](docs/training.md) (GPU runbook),
 [`docs/eval.md`](docs/eval.md) (gates),
-[`docs/internal/`](docs/internal/) (original plan and pre-build red-team).
+[`docs/internal/`](docs/internal/) (engine specs, evaluation reports, and evidence tables).
 
 ## Training
 
@@ -310,6 +311,17 @@ python scripts/train_spec.py --config configs/planner_v8.json
 python scripts/eval_spec.py --checkpoint runs/planner_v8/best.pt --data data/heldout_v7.jsonl --n 500
 python scripts/eval_freetext.py --planner runs/planner_v8/best.pt                      # 209 prompts
 python scripts/eval_freetext.py --planner runs/planner_v8/best.pt --data data/freetext_blind.jsonl
+```
+
+`gen_freetext.py` never writes a prompt that is in a hand-written evaluation
+set (`--exclude`, by default all four: `freetext_eval`, `freetext_blind`,
+`freetext_blind_v2`, `feedback_eval`). For the 120-role planner, score against
+`data/*_v2labels.jsonl` (the same prompts, labels widened for the new roles)
+and `data/freetext_blind_v2.jsonl` (200 prompts), with `--detail` for per-tag
+counts and 95% Wilson intervals:
+
+```bash
+python scripts/eval_freetext.py --data data/freetext_blind_v2.jsonl --detail
 ```
 
 The data files rebuild byte for byte from these seeds. GPU training is not

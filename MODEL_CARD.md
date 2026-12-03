@@ -1,38 +1,37 @@
-# Model card — ORB v1
+# Model card — ORB v2
 
 Published on the Hugging Face Hub as
 [marcosmaceo/orb-planner](https://huggingface.co/marcosmaceo/orb-planner)
 (Apache-2.0) and [marcosmaceo/orb-detail](https://huggingface.co/marcosmaceo/orb-detail)
-(CC BY-NC-4.0). The planner's training data (300k synthetic rows) and held-out
-sets are [marcosmaceo/orb-planner-data](https://huggingface.co/datasets/marcosmaceo/orb-planner-data).
+(CC BY-NC-4.0). The planner's training data and held-out sets are
+[marcosmaceo/orb-planner-data](https://huggingface.co/datasets/marcosmaceo/orb-planner-data).
 
 ## Artifacts
 
 | file | params | bytes | license | what |
 |---|---|---|---|---|
-| `weights/planner.pt` | 5,096,192 | 20.4 MB | Apache-2.0 | caption or plain text → compact Spec (v8) |
+| `weights/planner.pt` | 15,033,216 | 61.2 MB | Apache-2.0 | caption or plain text → v2 Spec (v11 big EMA, 675 vocab) |
+| `site/assets/planner/planner.q8.bin` | 15,033,216 | 15.1 MB | Apache-2.0 | row-wise int8 browser export (48/48 parity vs torch) |
+| `weights/planner_v9.pt` | 5,114,880 | 20.5 MB | Apache-2.0 | previous v9 planner (468 vocab, 120 roles), kept for comparison |
 | `weights/detail.pt` | 9,064,387 | 36.3 MB | CC BY-NC-4.0 | high-band detail residual, detail v6 (separate download) |
-| total, both models | 14,160,579 | 56.7 MB | mixed | the Apache-2.0 release is the planner alone (5.1M, 20.4 MB) |
 
-Both are plain `torch.save` dicts (`model`/`generator` + `config`), no optimizer state, no pretrained weights. `weights/manifest.json` records the SHA-256 of each file. Safetensors copies for the Hub are produced by `scripts/to_safetensors.py`.
+All checkpoints are plain `torch.save` dicts (`model`/`generator` + `config`), no optimizer state, no pretrained weights. `weights/manifest.json` records the SHA-256 of each file. Safetensors copies for the Hub are produced by `scripts/to_safetensors.py`.
 
 The detail weights are **not** part of the open-source release: they were trained on ESC-50 (CC BY-NC 3.0) and are published separately under non-commercial terms (CC BY-NC-4.0). See `weights/README.md`.
 
-## Planner
+## Planner (v11)
 
-- 6-layer decoder-only transformer, d=256, 4 heads, ctx 1024, byte-level tokenizer (395 tokens: 342 shared, one per role and per texture (47 roles, 13 textures), and `NOBED` for texture `none`).
-- Input: a caption in the grammar format, e.g. `4.00-second playful cue, vinyl bed, with ui pop @0.60 0.16s -12dB R1 #73`, or, since v8, plain words, e.g. `rain on a tin roof with distant thunder`.
-- Output: `Spec(duration, texture, mood, events=[SpecEvent(role, t, dur, gain_db, pan, seed)])`.
-- Constrained decoding: structural tokens, categorical ranges, `t + dur <= duration`, and `END_EVENTS` at the event limit are enforced by a mask, so a decoded Spec is always valid.
-- Planner v8 (`configs/planner_v8.json`, 5,096,192 params, step 39000 of 40000, batch 32, one H100 80GB on RunPod, about 35 minutes). Warm-started from v7; one new token (`NOBED`). Trained on the 150k v7 grammar pairs plus 150k synthetic plain-text pairs (`orb.freetext`).
-- Grammar captions with v8: 500/500 on `heldout_v7.jsonl` (every field 100%), 2000/2000 (100%) on the 2,000 set, 500/500 (100%) on the v6 set.
-- Plain-text prompts (`scripts/eval_freetext.py`; a prompt passes only if roles, extra roles, texture, mood, intensity and duration are all right). On our 209-prompt set (frozen, sha256 `7950a21c…`), v8 scores **58.4%**, against 45.0% for v7 behind the site's keyword helper. On a 40-prompt blind set written by someone else, v8 scores **70.0%**, against 77.5% for the helper. The gap between the two sets is real: the templates were written next to our set, and v8 generalises less than our set suggests. The main blind-set failure is an invented extra role for a noun ORB has no sound for.
-- Planner v7 (`configs/planner_v7.json`, 5,095,936 params, step 28500 of 30000, kept as `weights/planner_v7.pt`). Same architecture as v5/v6; only the vocabulary grew (31 role and 5 texture tokens).
-- Held-out (`data/heldout_v7.jsonl`, 500 captions, 390 using an everyday role): **500/500 exact (100%)**, 0 decode failures, token CE < 0.0001. Every role and scene bed is 100%.
-- 2,000-caption held-out set: 2000/2000 (100%), 0 decode failures. The v6 held-out set (500, old captions): 500/500 (the v6 planner scored 98.8% on it).
-- On a grammar this regular a perfect held-out score means the parser is solved, not that it understands language: anything outside the caption grammar is still out of distribution.
-- Previous planners are kept as `weights/planner_v7.pt` (394 tokens), `weights/planner_v6.pt` (358 tokens) and `weights/planner_v5.pt` (352 tokens); v6 and v5 cannot emit the v7 roles.
-- Training data (v8): 150k synthetic plain-text (prompt, Spec) pairs from `orb.freetext` (templates, synonyms, typos and word-order variants; no eval prompt included), plus 150k procedurally generated (caption, Spec) pairs from `orb.grammar.sample_spec` (25% are small scenes: storm, arrival, cave, battle, beach, forest morning, night camp, kitchen, office, city street, sword fight, haunted house); no audio, no external corpus.
+- **Architecture:** 8-layer decoder-only transformer, `d=384`, 6 heads, `ctx=1536`, tied token embeddings, **15,033,216 params**. Byte-level prompt input with **675 frozen v11 tokens**: 147 roles (120 legacy + 27 new), 31 ambience beds (13 legacy + 18 new), 8 acoustic rooms + outdoor spaces + distance, compositional `act` events (`action/object/material/on` + `force/size/tone/rate/pitch`), and explicit `unknown` refusals.
+- **Training:** `configs/planner_v11_big.json`, 60,000 steps × batch 64 on 414,240 leak-checked `build4b` rows (v11 240k + natural ×4 54,240 + grammar 60k + legacy 60k) with GPU EMA (`ema.pt`), zero external audio, zero pretrained weights.
+- **Constrained decoding:** `SpecGrammar` masks every decode step so every output Spec is structurally valid (0 decode failures).
+- **Dev & held-out results:**
+  - `v11_natural_dev` (1,664): CE `0.0303` (ppl `1.031`), exact **67.2%** (vs v9 `4.8%`), roles `91.2%`, `n_events 94.1%`, texture `99.3%`, `bed_level 99.8%`, mood `98.9%`, space `99.8%`, semantics `82.8%`, `0` decode failures.
+  - `heldout_v8` (500): exact **78.6%** (`mean |t| err 11.0 ms`, `mean |dur| err 12.9 ms`).
+- **One-shot blind evaluations** (scored once on the selected winner; never tuned on):
+  - `data/freetext_blind.jsonl` (40): pass **72.5%**, present `90.0%`, counts `97.2%`.
+  - `data/freetext_blind_v2.jsonl` (200): pass **50.0%**, present `79.5%`, counts `92.5%`, duration `92.3%`, typos `91.7%`.
+  - `data/freetext_blind_v3.jsonl` (649, 0 defects): pass **14.5%**, present `60.4%`, counts `84.4%`, `bed_level 94.0%`, mood `93.1%`, space `80.2%`, unknown `74.1%`, fields `70.3%`.
+- **Previous planners:** kept in `weights/` as `planner_v9.pt` (468 vocab), `planner_v8.pt` (395), `planner_v7.pt` (394), `planner_v6.pt` (358), `planner_v5.pt` (352).
 
 ## Detail model
 
@@ -65,24 +64,20 @@ only add risk (the one G1 near-miss it ever had was a foley cue; see below).
 
 ## Intended use
 
-- Generating short sound-design cues (transitions, UI sounds, impacts, risers,
-  ambience beds), common natural, foley and everyday sounds (thunder, doors, footsteps,
-  birds, waves, glass, phones, clocks, sirens, applause, …) and scene beds (ocean, stream,
-  forest, night, traffic) from a structured caption or a Spec, including by software
-  agents through the `orb-mcp` server.
-- Research on small, structured, controllable audio generation.
+- Generating SFX cues, ambience beds, room/distance-spatialized audio, counted sequences, and game-audio variation/loop packs (`orb export` + `runtime/orb-audio.js`) from plain text, structured captions, or editable JSON Specs, including by software agents through `orb-mcp`.
+- Research on small, structured, controllable, pure-DSP audio generation.
 
-Out of scope: open-vocabulary text-to-audio (plain words are read since v8, but only
-into the 47 roles and 13 textures; anything else is approximated or invented), music,
-speech, and imitating specific recorded sounds or voices.
+**Honest capability boundaries / out of scope:**
+- Multi-sentence narrative scripts with complex relative timing, causal ordering, or per-event spatial panning remain challenging (`freetext_blind_v3` full-row pass is 14.5%, while individual fields like present 60.4%, counts 84.4%, space 80.2%, bed level 94.0%, and unknown refusal 74.1% are much stronger) and are future work.
+- Voices, speech, and vocal animals (barking, meowing, laughter, shouting, walla): intentionally excluded; the v11 planner emits explicit `unknown` refusals rather than hallucinating unrelated sounds.
+- Music generation and studio-recorded sample imitation.
 
 ## What is not here
 
-- Music (v2).
+- Music (deferred).
 - A CC0 detail dataset and a generative objective that passes the 10% MR-STFT gate.
-- Voices and vocal animals (speech, laughter, crying, coughing, dogs, cats, cows, roosters, sheep): these need recordings or a learned model and are left out. ORB ships 47 roles (10 core + 37 physically modelled) and 13 textures (8 noise beds + 5 scene beds).
-- Recorded realism: the natural, foley and everyday roles are physical models, cleaner and more regular than field recordings.
-- A learned critic / best-of-N search.
+- Voices and vocal animals (no speech, no walla, no vocal animal calls).
+- Unproved engine candidates: engine rows in `src/orb/render/resolve_table.tsv` stay `candidate` (falling back to their measured stand-in or silence) until they beat the incumbent on real recordings.
 
 ## License
 

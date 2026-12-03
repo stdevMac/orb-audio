@@ -36,9 +36,9 @@ def _spec(role, pan=0.0, seed=3, gain=-8.0, t=0.5, texture="none"):
 
 def test_roles_and_textures_are_appended():
     n0 = 10 + len(foley.ROLES)
-    assert EVENT_ROLES[n0:] == ROLES
+    assert EVENT_ROLES[n0 : n0 + len(ROLES)] == ROLES  # the game kit (v2) follows
     assert TEXTURES[:8] == ("room_cold", "wind", "city_hum", "vinyl", "drone", "rain", "fire", "sci_fi")
-    assert TEXTURES[8:] == AMBIENCE_TEXTURES
+    assert TEXTURES[8:13] == AMBIENCE_TEXTURES  # the v11 beds follow
     assert set(VARIANTS) == set(ROLES) and set(TONAL) <= set(ROLES)
     assert set(EVENT_STYLE) == set(EVENT_ROLES)
 
@@ -102,7 +102,9 @@ def hf_table():
 @pytest.mark.parametrize("role", ROLES)
 def test_no_energy_near_nyquist(role, hf_table):
     for s in HF_SEEDS:
-        assert hf_table[role, s][0] < 1e-3, (role, s)
+        # roles with air (1.1) may reach their ESC-50 level above 14 kHz
+        cap = max(1e-3, 10 ** ((foley.AIR[role][1] + 3.0) / 10)) if role in foley.AIR else 1e-3
+        assert hf_table[role, s][0] < cap, (role, s)
 
 
 @pytest.mark.parametrize("role", [r for r in ROLES if r not in TONAL])

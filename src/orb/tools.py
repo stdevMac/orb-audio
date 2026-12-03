@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -42,22 +43,49 @@ from .grammar import (
     BED_CHOICES,
     BED_DB_RANGE,
     DEFAULT_BED_DB,
+    DISTANCE_RANGE,
     EVENT_PARAMS,
     EVENT_STYLE,
     MAX_EVENTS,
     MOODS,
     NO_BED,
+    NO_SPACE,
     PAN_LABELS,
+    SPACE_CHOICES,
     Spec,
     SpecEvent,
     event_param_errors,
+    event_style,
+)
+from .semantics import (
+    ACTION_STYLE,
+    ACTIONS,
+    LEVELS,
+    MATERIALS,
+    MODIFIERS,
+    MOTIONS,
+    OBJECTS,
+    SEMANTIC_FIELDS,
+    UNKNOWN_KINDS,
+    bed_level_errors,
+    event_semantic_errors,
 )
 from .render.events import ROLE_PARAMS as _ROLE_PARAMS
 from .render.foley import VARIANTS as _FOLEY_VARIANTS
 from .render.natural import VARIANTS as _NATURAL_VARIANTS
+from .render.kit_kitchen import VARIANTS as _KITCHEN_VARIANTS
+from .render.kit_street import VARIANTS as _STREET_VARIANTS
+from .render.kit_pocket import VARIANTS as _POCKET_VARIANTS
+from .render.kit_furniture import VARIANTS as _FURNITURE_VARIANTS
+from .render.kit_sports import VARIANTS as _SPORTS_VARIANTS
 from .score import AMBIENCE_TEXTURES, EVENT_ROLES, TEXTURES
 
 FOLEY_VARIANTS = {**_FOLEY_VARIANTS, **_NATURAL_VARIANTS}
+FOLEY_VARIANTS.update(_KITCHEN_VARIANTS)
+FOLEY_VARIANTS.update(_STREET_VARIANTS)
+FOLEY_VARIANTS.update(_POCKET_VARIANTS)
+FOLEY_VARIANTS.update(_FURNITURE_VARIANTS)
+FOLEY_VARIANTS.update(_SPORTS_VARIANTS)
 
 SAMPLE_RATE = 48000
 
@@ -71,8 +99,8 @@ MIN_GAIN_DB = -60.0
 MAX_GAIN_DB = 0.0
 MAX_VARIANTS = 32
 
-_SPEC_KEYS = {"duration", "texture", "mood", "events", "bed_db"}
-_EVENT_KEYS = {"role", "t", "dur", "gain_db", "pan", "seed", "params"}
+_SPEC_KEYS = {"duration", "texture", "mood", "events", "bed_db", "space", "bed_level"}
+_EVENT_KEYS = {"role", "t", "dur", "gain_db", "pan", "seed", "params", "distance", *SEMANTIC_FIELDS}
 
 
 class OrbToolError(ValueError):
@@ -122,6 +150,29 @@ EVENT_SCHEMA: dict[str, Any] = {
                 "caption cannot express params."
             ),
         },
+        "distance": {
+            "type": "number",
+            "minimum": DISTANCE_RANGE[0],
+            "maximum": DISTANCE_RANGE[1],
+            "description": (
+                "Metres from the listener, in the Spec's space. The direct sound falls 6 dB per doubling and "
+                "loses highs to the air, while the room's reverberation stays: far sounds are quieter, duller "
+                "and wetter. Omit for the space's default distance (level unchanged). pan is the direction. "
+                "With space \"none\" a distance alone renders the source in a free field."
+            ),
+        },
+        "action": {"type": "string", "enum": list(ACTIONS),
+                   "description": "role \"act\" only (required there): what is done to the object."},
+        "obj": {"type": "string", "enum": list(OBJECTS), "description": "role \"act\" only: the object."},
+        "material": {"type": "string", "enum": list(MATERIALS), "description": "What the sounding object is made of."},
+        "on": {"type": "string", "enum": list(MATERIALS),
+               "description": "The surface it lands on or is struck against (\"drop a coin on wood\")."},
+        "kind": {"type": "string", "enum": list(UNKNOWN_KINDS),
+                 "description": "role \"unknown\" only (required there): what ORB cannot make. Renders silence."},
+        **{m: {"type": "string", "enum": list(LEVELS), "description": f"{m} relative to normal (omit = normal)."}
+           for m in MODIFIERS},
+        "motion": {"type": "string", "enum": list(MOTIONS),
+                   "description": "How the source moves over the event: a gain (and, for a pass, pan) curve."},
     },
     "required": ["role", "t"],
     "additionalProperties": False,
@@ -159,6 +210,22 @@ SPEC_SCHEMA: dict[str, Any] = {
             ),
         },
         "mood": {"type": "string", "enum": list(MOODS), "description": "Overall energy and colour."},
+        "bed_level": {
+            "type": "string",
+            "enum": list(LEVELS),
+            "description": "How loud the bed is against the events (omit = normal). bed_db wins when both are set. "
+                           "Not allowed with texture \"none\".",
+        },
+        "space": {
+            "type": "string",
+            "enum": list(SPACE_CHOICES),
+            "description": (
+                "The acoustic space every event sounds in: a physical room or outdoor model (early "
+                "reflections, reverberation time per octave band, air absorption), shared by the whole cue. "
+                "\"none\" (default) is the dry studio render. With a space the audio runs past `duration` "
+                "until the tail has rung out. \"next_room\" is heard through a wall."
+            ),
+        },
         "events": {"type": "array", "maxItems": MAX_EVENTS, "items": EVENT_SCHEMA},
     },
     "required": ["duration", "texture", "mood"],
@@ -176,6 +243,24 @@ _OUT = {
     "name": {
         "type": "string",
         "description": "Base file name without extension. Defaults to a content hash of the Spec.",
+    },
+}
+
+# Mastering is a render option, like the seed: it is not part of the Spec.
+MASTER_PRESETS = ("none", "streaming", "mobile", "game", "ebu", "atsc")
+_MASTER = {
+    "master": {
+        "type": "string",
+        "enum": list(MASTER_PRESETS),
+        "default": "none",
+        "description": (
+            "Delivery preset: loudness target and true-peak limiter applied to the finished mix. "
+            "streaming -14 LUFS / -1 dBTP, mobile -16 / -1, game -18 / -3, ebu (R128) -23 / -1, "
+            "atsc (A/85) -24 / -2, none = as rendered. Short sounds are matched on their loudest "
+            "400 ms, and the limiter takes at most 6 dB, so a click may land under the target: the "
+            "result's `master` report gives the LUFS, true peak and gain reduction reached. The "
+            "file name gets a _<preset> suffix."
+        ),
     },
 }
 
@@ -211,6 +296,7 @@ TOOLS: list[dict[str, Any]] = [
                         "roughly 80-95 s for a 6 s cue on CPU. The file name gets a _detail suffix."
                     ),
                 },
+                **_MASTER,
                 **_OUT,
             },
             "additionalProperties": False,
@@ -228,6 +314,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "spec": SPEC_SCHEMA,
                 "seed": {"type": "integer", "minimum": 0, "default": 0, "description": "Render seed."},
+                **_MASTER,
                 **_OUT,
             },
             "required": ["spec"],
@@ -250,6 +337,14 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "boolean",
                     "default": True,
                     "description": "Also change each event's seed per take, for bigger differences.",
+                },
+                "master": {
+                    **_MASTER["master"],
+                    "description": (
+                        "Delivery preset for the whole set (see orb_render_spec). The takes get ONE "
+                        "common gain, so their levels relative to each other are kept; the loudest "
+                        "take is at the target."
+                    ),
                 },
                 **_OUT,
             },
@@ -350,9 +445,18 @@ def validate_spec(data: Any) -> dict[str, Any]:
         elif texture == NO_BED:
             errors.append('bed_db: has no effect with texture "none"; drop one of them')
             bed_db = None
+    bed_level = data.get("bed_level")
+    level_errors = bed_level_errors(texture, bed_level, NO_BED) if isinstance(bed_level, (str, type(None))) \
+        else [f"bed_level={bed_level!r} is not one of {', '.join(LEVELS)}"]
+    if level_errors:
+        errors.extend(f"bed_level: {e}" for e in level_errors)
+        bed_level = None
     mood = data.get("mood")
     if mood not in MOODS:
         errors.append(f"mood: {mood!r} is not one of {list(MOODS)}")
+    space = data.get("space", NO_SPACE)
+    if space not in SPACE_CHOICES:
+        errors.append(f"space: {space!r} is not one of {list(SPACE_CHOICES)}")
 
     raw_events = data.get("events", [])
     if not isinstance(raw_events, list):
@@ -374,7 +478,13 @@ def validate_spec(data: Any) -> dict[str, Any]:
         if role not in EVENT_ROLES:
             errors.append(f"{p}.role: {role!r} is not one of {list(EVENT_ROLES)}")
             continue
-        _, _, gain0, dur0 = EVENT_STYLE[role]
+        semantics = {k: ev.get(k) for k in SEMANTIC_FIELDS}
+        bad = [k for k, v in semantics.items() if v is not None and not isinstance(v, str)]
+        sem_errors = [f"{k}: must be a string" for k in bad] or event_semantic_errors(role, semantics)
+        if sem_errors:
+            errors.extend(f"{p}: {e}" for e in sem_errors)
+            continue
+        _, _, gain0, dur0 = event_style(role, semantics["action"])
 
         t = ev.get("t")
         if not _num(t) or t < 0:
@@ -416,10 +526,17 @@ def validate_spec(data: Any) -> dict[str, Any]:
         if param_errors:
             errors.extend(f"{p}.{e}" for e in param_errors)
             continue
+        distance = ev.get("distance")
+        if distance is not None and (not _num(distance) or not (DISTANCE_RANGE[0] <= distance <= DISTANCE_RANGE[1])):
+            errors.append(f"{p}.distance: must be a number of metres in [{DISTANCE_RANGE[0]:g}, {DISTANCE_RANGE[1]:g}]")
+            continue
         event = {"role": role, "t": float(t), "dur": float(dur), "gain_db": float(gain), "pan": float(pan), "seed": seed}
         if params:
             event["params"] = {k: float(v) for k, v in params.items()}
             has_params = True
+        if distance is not None:
+            event["distance"] = float(distance)
+        event.update({k: v for k, v in semantics.items() if v is not None})
         events.append(event)
 
     if texture == NO_BED and not raw_events:
@@ -442,6 +559,15 @@ def validate_spec(data: Any) -> dict[str, Any]:
     spec = {"duration": float(duration), "texture": texture, "mood": mood, "events": events}
     if bed_db is not None:
         spec["bed_db"] = float(bed_db)
+    if space != NO_SPACE:
+        spec["space"] = space
+    if bed_level is not None:
+        spec["bed_level"] = bed_level
+    if bed_level is not None or any(k in e for e in events for k in SEMANTIC_FIELDS):
+        warnings.append(
+            "the v11 fields (act, unknown, action, obj, material, on, kind, the levels, motion, bed_level) "
+            "are not in the caption grammar: the caption leaves them out"
+        )
     return {"valid": True, "errors": [], "warnings": warnings, "spec": spec, "caption": spec_caption(spec)}
 
 
@@ -457,8 +583,12 @@ def spec_caption(spec: dict[str, Any]) -> str:
         spec["duration"],
         spec["texture"],
         spec["mood"],
-        [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"]) for e in spec["events"]],
+        [SpecEvent(e["role"], e["t"], e["dur"], e["gain_db"], e["pan"], e["seed"], distance=e.get("distance"),
+                   **{k: e[k] for k in SEMANTIC_FIELDS if e.get(k) is not None})
+         for e in spec["events"]],
         spec.get("bed_db"),
+        spec.get("space", NO_SPACE),
+        bed_level=spec.get("bed_level"),
     )
     return caption(score_from_spec(s, with_music=False))
 
@@ -507,8 +637,46 @@ def _output_dir(arg: str | None) -> Path:
     return real
 
 
-def _file_name(name: str | None, spec: dict[str, Any], seed: int, suffix: str = "", detail: bool = False) -> str:
-    """Base file name. Hash-based names cover the Spec, the seed and the detail flag."""
+def _master_arg(args: dict[str, Any]) -> str | None:
+    m = args.get("master")
+    if m is None or m == "none":
+        return None
+    if not isinstance(m, str) or m not in MASTER_PRESETS:
+        raise OrbToolError(f"master: must be one of {', '.join(MASTER_PRESETS)}")
+    return m
+
+
+def _json_report(report: Any) -> Any:
+    """A mastering report with JSON-safe numbers (silence reads -inf)."""
+    if isinstance(report, dict):
+        return {k: _json_report(v) for k, v in report.items()}
+    if isinstance(report, list):
+        return [_json_report(v) for v in report]
+    if isinstance(report, float) and not math.isfinite(report):
+        return None
+    return report
+
+
+def _save(audio, path: Path, seed: int, master: str | None) -> None:
+    from .api import save_wav
+    from .render.master import default_dither
+
+    save_wav(audio, path, dither=default_dither(master), seed=int(seed))
+
+
+def _audit(audio) -> dict[str, Any]:
+    from .eval.audit import audit_waveform, passes
+
+    audit = audit_waveform(audio, SAMPLE_RATE)
+    audit = {k: round(float(v), 6) for k, v in audit.items()}
+    audit["passes"] = bool(passes(audit))
+    return audit
+
+
+def _file_name(
+    name: str | None, spec: dict[str, Any], seed: int, suffix: str = "", detail: bool = False, master: str | None = None
+) -> str:
+    """Base file name. Hash-based names cover the Spec, the seed, the detail flag and the preset."""
     if name:
         base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(name)).name).strip("._") or "cue"
         if base.lower().endswith(".wav"):
@@ -518,19 +686,26 @@ def _file_name(name: str | None, spec: dict[str, Any], seed: int, suffix: str = 
         base = f"orb_{digest}_s{seed}"
     if detail:
         base += "_detail"
+    if master:
+        base += f"_{master}"
     return f"{base}{suffix}.wav"
 
 
-def _render_to_file(spec: dict[str, Any], seed: int, path: Path, detail=None) -> dict[str, Any]:
-    from .api import render_spec, save_wav
-    from .eval.audit import audit_waveform, passes
+def _render_to_file(spec: dict[str, Any], seed: int, path: Path, detail=None, master: str | None = None) -> dict[str, Any]:
+    from .api import master_audio, render_spec, save_wav
 
     audio = render_spec(spec, detail=detail, seed=int(seed))
-    save_wav(audio, path)
-    audit = audit_waveform(audio, SAMPLE_RATE)
-    audit = {k: round(float(v), 6) for k, v in audit.items()}
-    audit["passes"] = bool(passes(audit))
-    return {"path": str(path), "duration_s": round(audio.shape[0] / SAMPLE_RATE, 4), "audit": audit}
+    if master is None:
+        save_wav(audio, path)
+        return {"path": str(path), "duration_s": round(audio.shape[0] / SAMPLE_RATE, 4), "audit": _audit(audio)}
+    audio, report = master_audio(audio, master)
+    _save(audio, path, seed, master)
+    return {
+        "path": str(path),
+        "duration_s": round(audio.shape[0] / SAMPLE_RATE, 4),
+        "audit": _audit(audio),
+        "master": _json_report(report),
+    }
 
 
 def _seed_arg(args: dict[str, Any], key: str = "seed") -> int:
@@ -628,8 +803,11 @@ def _tool_generate(args: dict[str, Any]) -> dict[str, Any]:
     warnings += report["warnings"]
     spec = report["spec"]
     detail = _detail() if args.get("detail") else None
-    path = _output_dir(args.get("output_dir")) / _file_name(args.get("name"), spec, seed, detail=detail is not None)
-    out = _render_to_file(spec, seed, path, detail=detail)
+    master = _master_arg(args)
+    path = _output_dir(args.get("output_dir")) / _file_name(
+        args.get("name"), spec, seed, detail=detail is not None, master=master
+    )
+    out = _render_to_file(spec, seed, path, detail=detail, master=master)
     return {
         **out,
         "sample_rate": SAMPLE_RATE,
@@ -646,8 +824,9 @@ def _tool_render_spec(args: dict[str, Any]) -> dict[str, Any]:
     report = _require_valid(args.get("spec"))
     seed = _seed_arg(args)
     spec = report["spec"]
-    path = _output_dir(args.get("output_dir")) / _file_name(args.get("name"), spec, seed)
-    out = _render_to_file(spec, seed, path)
+    master = _master_arg(args)
+    path = _output_dir(args.get("output_dir")) / _file_name(args.get("name"), spec, seed, master=master)
+    out = _render_to_file(spec, seed, path, master=master)
     return {
         **out,
         "sample_rate": SAMPLE_RATE,
@@ -667,17 +846,38 @@ def _tool_variants(args: dict[str, Any]) -> dict[str, Any]:
     base = _seed_arg(args, "base_seed")
     vary = bool(args.get("vary_event_seeds", True))
     out_dir = _output_dir(args.get("output_dir"))
-    stem = _file_name(args.get("name"), spec, base)[:-4]
+    master = _master_arg(args)
+    stem = _file_name(args.get("name"), spec, base, master=master)[:-4]
     takes = []
+    rendered = []
     for i in range(n):
         seed = base + i
         take = json.loads(json.dumps(spec))
         if vary:
             for j, ev in enumerate(take["events"]):
                 ev["seed"] = (ev["seed"] + 37 * i + 11 * j * (i > 0)) % 256
-        r = _render_to_file(take, seed, out_dir / f"{stem}_v{i:02d}.wav")
+        path = out_dir / f"{stem}_v{i:02d}.wav"
+        if master is None:
+            r = _render_to_file(take, seed, path)
+        else:
+            from .api import render_spec
+
+            rendered.append(render_spec(take, seed=seed))
+            r = {"path": str(path)}
         takes.append({**r, "seed": seed, "event_seeds": [e["seed"] for e in take["events"]]})
-    return {"n": n, "spec": spec, "variants": takes, "sample_rate": SAMPLE_RATE, "warnings": report["warnings"]}
+    out = {"n": n, "spec": spec, "variants": takes, "sample_rate": SAMPLE_RATE, "warnings": report["warnings"]}
+    if master is not None:
+        # One gain for the whole set: the takes keep their relative levels.
+        from .api import master_set
+
+        clips, set_report = master_set(rendered, master)
+        set_report = _json_report(set_report)
+        per_clip = set_report.pop("clips")
+        for take, audio, clip in zip(takes, clips, per_clip):
+            _save(audio, Path(take["path"]), take["seed"], master)
+            take.update(duration_s=round(audio.shape[0] / SAMPLE_RATE, 4), audit=_audit(audio), master=clip)
+        out["master"] = set_report
+    return out
 
 
 EXAMPLE_SPEC: dict[str, Any] = {
@@ -730,6 +930,18 @@ def describe_grammar() -> dict[str, Any]:
                               "placed close to the events" for t in AMBIENCE_TEXTURES},
         },
         "moods": list(MOODS),
+        "semantics": {
+            "act": "role \"act\": action (required), obj, material, on; rendered by the resolver "
+                   "(an engine preset when active, else the nearest legacy role)",
+            "unknown": "role \"unknown\": kind (required); renders silence and is listed in out['unknown']",
+            "actions": {a: {"kind": s[0], "default_dur": s[1], "default_gain_db": s[2]} for a, s in ACTION_STYLE.items()},
+            "objects": list(OBJECTS),
+            "materials": list(MATERIALS),
+            "unknown_kinds": list(UNKNOWN_KINDS),
+            "levels": list(LEVELS),
+            "level_fields": list(MODIFIERS),
+            "motions": list(MOTIONS),
+        },
         "limits": {
             "max_events": MAX_EVENTS,
             "duration_s": [MIN_DURATION, MAX_DURATION],
@@ -750,12 +962,15 @@ def describe_grammar() -> dict[str, Any]:
             "A few roles take per-event params (roles.<role>.params): set params.f0 to put a bell, church bell, "
             "pop, click, impact or sub drop on a pitch, so a cue can follow the key of the music it sits over. "
             "Params are Spec-only: a caption cannot express them.",
+            "space puts the whole cue in one acoustic space and events[].distance (metres) places each event in "
+            "it; pan is the direction. The audio is then longer than duration (the tail rings out). In a caption: "
+            "', in the {space}' after the bed clause and ' {metres}m' after an event's seed.",
         ],
         "caption_grammar": (
             "{duration:.2f}-second {mood} cue, {texture} bed[, with {role} @{t:.2f} {dur:.2f}s "
-            "{gain:+.0f}dB {pan} #{seed:02x}, ...]  (role/texture underscores become spaces; "
+            "{gain:+.0f}dB {pan} #{seed:02x}[ {distance:g}m], ...]  (role/texture underscores become spaces; "
             "gain even dB in [-30, 0]; duration in 0.5 s steps). '{texture} bed' may be 'no bed': "
-            "such a caption is read exactly, without the planner."
+            "such a caption is read exactly, without the planner. ', in the {space}' may follow the bed clause."
         ),
         "pan_labels": {label: round(i / (len(PAN_LABELS) - 1) * 2 - 1, 2) for i, label in enumerate(PAN_LABELS)},
         "spec_schema": SPEC_SCHEMA,
