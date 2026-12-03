@@ -51,7 +51,7 @@ jobs:
           EOF
 
       - name: Tests
-        run: pytest -q
+        run: OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 pytest -n auto -q
 
       - name: Examples
         run: |
