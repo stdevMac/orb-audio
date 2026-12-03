@@ -535,7 +535,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         k = max(8, int(PEAK_MS * 1e-3 * sr))
         amp = 10.0 ** ((float(p["lev"].get("a0", 0.0)) + lv + adb[which] + g_db) / 20.0) * np.sqrt(k)
         pan = rng.uniform(-1.0, 1.0, m) * width
-        idx = np.minimum((t * sr).astype(np.int64), n - 1)
+        idx = np.minimum((t * sr).astype(np.intp), n - 1)
         place(out, kers, idx, which, var, amp, pan)
     if bed and p.get("bed") is not None and kind != "steps":
         y = _bed(p, n, sr, rng, crng, channels) * np.sqrt(intensity) * 10.0 ** (4.0 * wet / 20.0)

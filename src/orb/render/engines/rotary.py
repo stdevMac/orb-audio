@@ -378,7 +378,7 @@ def _pulse_train(pu: dict, phase: np.ndarray, ts: np.ndarray, tc: np.ndarray, fc
     g_lo = g * 10.0 ** (-1.5 * tl / 20.0)
     g_hi = g * 10.0 ** (1.5 * tl / 20.0)
     Lt = len(lo)
-    start = np.rint((t_ph0 + u0 / f_nom) * sr).astype(np.int64) + Lt  # the template is fixed in time
+    start = np.rint((t_ph0 + u0 / f_nom) * sr).astype(np.intp) + Lt  # the template is fixed in time
     ok = (start >= 0) & (start < n + 2 * Lt) & (g > 0)
     L = n + 2 * Lt
     nf = 1 << int(np.ceil(np.log2(L + Lt)))
@@ -452,7 +452,7 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
     # a firing source times each pulse on its own (pulse["tj"]): no period jitter on top
     jit = 0.0 if pu else min(float(p["jit"]), 3.0) / 100.0
     jc = 1.0 + jit * np.clip(rng.standard_normal(ncyc), -3, 3)
-    phase = np.cumsum(fs * jc[ph0.astype(np.int64)]) / sr
+    phase = np.cumsum(fs * jc[ph0.astype(np.intp)]) / sr
     ncyc = int(phase[-1]) + 3
     gcyc = 10.0 ** (min(float(p["cyc"]), 4.0) * np.clip(rng.standard_normal(ncyc), -3, 3) / 20.0)
     blk = max(1, int(np.ceil(ncyc / 8)))
@@ -591,14 +591,14 @@ def render(name_or_params, n: int, sr: int, rng: np.random.Generator, *, crng: n
         rate = bk.rate(b)
         if pu:
             psi = np.interp(tb, tq, cidx)
-            ci = np.clip(np.floor(psi).astype(np.int64) + 1, 0, len(cyc_lin) - 1)
+            ci = np.clip(np.floor(psi).astype(np.intp) + 1, 0, len(cyc_lin) - 1)
             fr = (psi - np.floor(psi)) * nbins - 0.5 + nbins  # bin j holds phase (j + 0.5) / nbins
             # the envelope keeps only the cycle harmonics this band's rate can carry
             hmax = int(np.clip(np.floor(0.4 * rate / max(fmax, 1.0)), 0, nbins // 2))
             Fe = np.fft.rfft(nenv[grp[b]])
             Fe[hmax + 1 :] = 0.0
             e_g = np.maximum(np.fft.irfft(Fe, nbins), 0.0)
-            j0 =np.floor(fr).astype(np.int64) % nbins
+            j0 = np.floor(fr).astype(np.intp) % nbins
             wv = fr - np.floor(fr)
             e2 = e_g[j0] * (1.0 - wv) + e_g[(j0 + 1) % nbins] * wv
             # after a stop the pulsing goes with the firing: the coasting noise is steady

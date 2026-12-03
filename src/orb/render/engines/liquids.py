@@ -330,7 +330,7 @@ def _to_samples(g: np.ndarray, N: int) -> np.ndarray:
     if M == 0:
         return np.zeros(N)
     pos = np.arange(N) * (M / N)
-    i0 = np.floor(pos).astype(np.int64)
+    i0 = np.floor(pos).astype(np.intp)
     fr = pos - i0
     return g[i0 % M] * (1.0 - fr) + g[(i0 + 1) % M] * fr
 
@@ -499,16 +499,16 @@ def bubbles(b: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: n
                      + tail_size_db(size, float(sp["t60"][0])) + gain_db)
     amp = 10.0 ** (lev / 20.0)
     pan = rng.uniform(-1.0, 1.0, m) * width
-    idx = np.minimum((np.asarray(t) * sr).astype(np.int64), N - 1)
+    idx = np.minimum((np.asarray(t) * sr).astype(np.intp), N - 1)
     kers: list = []
-    which = np.zeros(m, dtype=np.int64)
+    which = np.zeros(m, dtype=np.intp)
     if ton.any():
         grid = _radius_bank(float(lr[ton].min()), float(lr[ton].max()))
         xi, xsd = float(b.get("xi", 0.1)), float(b.get("xsd", 0.0))
         kd = float(b.get("kd", 1.0))
         for g in grid:
             kers.append(bubble_kernel(float(np.exp(g)), sr, max(xi * 2.0 ** (xsd * crng.standard_normal()), 0.0), kd))
-        which[ton] = np.clip(np.rint((lr[ton] - grid[0]) / max(grid[1] - grid[0], 1e-9)).astype(np.int64) if len(grid) > 1
+        which[ton] = np.clip(np.rint((lr[ton] - grid[0]) / max(grid[1] - grid[0], 1e-9)).astype(np.intp) if len(grid) > 1
                              else 0, 0, len(grid) - 1)
     if (~ton).any() and b.get("splat"):
         sp = b["splat"]
@@ -549,7 +549,7 @@ def drops(d: dict, out: np.ndarray, sr: int, rng: np.random.Generator, crng: np.
     lev = float(lev_m) + two_piece(rng, m, lev_sd, d.get("lsu")) + tick_db + gain_db
     pan_c = (crng.uniform(-1.0, 1.0) * width) if d.get("fixed_pan", True) else 0.0
     pan = np.clip(pan_c + rng.normal(0.0, 0.1 * width, m), -1.0, 1.0)
-    idx = np.minimum((np.asarray(t) * sr).astype(np.int64), N - 1)
+    idx = np.minimum((np.asarray(t) * sr).astype(np.intp), N - 1)
     place(out, kers, idx, rng.integers(0, nv, m), 10.0 ** (lev / 20.0), pan, wrap)
     b = d.get("bub")
     if b and float(d.get("p", 0.0)) > 0:

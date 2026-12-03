@@ -131,7 +131,7 @@ class NumpyPlanner:
             if len(allowed) == 1:
                 tok = next(iter(allowed))  # forced by the grammar: argmax of a one-token mask
             else:
-                cand = np.fromiter(sorted(allowed), dtype=np.int64)
+                cand = np.fromiter(sorted(allowed), dtype=np.intp)
                 tok = int(cand[int(np.argmax(logits[cand]))])
             out.append(tok)
             if tok == EOS:

@@ -878,7 +878,7 @@ _SINC_K = 16
 
 def _deposit(n: int, delay: np.ndarray, amp: np.ndarray) -> np.ndarray:
     """Impulse trains per band, (NB, n): each tap a Hann-windowed sinc at a fractional delay (samples)."""
-    i0 = np.floor(delay).astype(np.int64) - (_SINC_K // 2 - 1)
+    i0 = np.floor(delay).astype(np.intp) - (_SINC_K // 2 - 1)
     x = np.arange(_SINC_K)[None, :] + (i0 - delay)[:, None]
     taps = np.sinc(x) * (0.5 + 0.5 * np.cos(np.pi * np.clip(x / (_SINC_K // 2), -1.0, 1.0)))
     idx = i0[:, None] + np.arange(_SINC_K)[None, :]
@@ -1163,7 +1163,7 @@ def _outdoor_ir(name: str, distance: float, azimuth: float, seed: int, src_h, re
             for e in range(2):
                 ir[:, e] += _bands_to_signal(_deposit(n, (delay[e] - t0) * SR + LAT, amp[e]))
             # Scattered energy: arrives with the echo it was taken from, spread over 10 ms, as noise.
-            idx = np.clip(((delay.mean(axis=0) - t0) * SR + LAT).astype(np.int64), 0, n - 1)
+            idx = np.clip(((delay.mean(axis=0) - t0) * SR + LAT).astype(np.intp), 0, n - 1)
             rate = np.stack([np.bincount(idx, weights=lost[:, b] ** 2, minlength=n) for b in range(NB)])
             env = np.sqrt(_smooth(rate, 0.010))
             ir += np.stack([(env * noise[e]).sum(axis=0) for e in range(2)], axis=1)
